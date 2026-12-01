@@ -11,6 +11,18 @@ fn main() {
     let cmd = std::env::args().nth(1).unwrap_or_else(|| "status".into());
     match cmd.as_str() {
         "status" => {
+            if let Some(live) = live_status() {
+                println!("graft is running: usbmuxd {}, build {}, {}", if live["usbmuxd"] == true { "ok" } else { "not answering" }, live["buildId"].as_str().unwrap_or("?"),
+                    match live["running"].as_str() { Some(_) => format!("installing ({} {}%)", live["stage"].as_str().unwrap_or(""), live["percent"]), None => "idle".into() });
+                for p in live["phones"].as_array().into_iter().flatten() {
+                    println!("  {}: {}, installed {} ({}), {}", p["name"].as_str().unwrap_or("?"), if p["attached"] == true { "plugged in" } else { "not plugged in" },
+                        p["installedText"].as_str().unwrap_or(""), p["installedBuild"].as_str().unwrap_or(""), if p["upToDate"] == true { "up to date" } else { "out of date" });
+                }
+                for l in live["log"].as_array().into_iter().flatten().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
+                    println!("  | {}", l.as_str().unwrap_or(""));
+                }
+                println!();
+            }
             let cfg = graft_core::Config::load();
             println!("project: {}", cfg.project.display());
             let saved = Saved::load();
@@ -75,4 +87,17 @@ fn main() {
             println!("graft-cli status | watch | install");
         }
     }
+}
+
+/// The running graft's live state, through its socket.
+fn live_status() -> Option<serde_json::Value> {
+    use std::io::{Read, Write};
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let mut s = std::os::unix::net::UnixStream::connect(dir.join("graft.sock")).ok()?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(3))).ok()?;
+    s.write_all(b"status\n").ok()?;
+    s.shutdown(std::net::Shutdown::Write).ok()?;
+    let mut out = String::new();
+    s.read_to_string(&mut out).ok()?;
+    serde_json::from_str(&out).ok()
 }

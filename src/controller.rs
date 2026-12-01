@@ -63,10 +63,19 @@ impl ffi::Graft {
         let _ = std::fs::remove_file(&path);
         let Ok(listener) = std::os::unix::net::UnixListener::bind(&path) else { return };
         let qt = self.qt_thread();
+        let engine = self.rust().engine.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for mut stream in listener.incoming().flatten() {
                 let mut line = String::new();
-                let _ = BufReader::new(stream).take(64).read_line(&mut line);
+                let _ = BufReader::new(&stream).take(64).read_line(&mut line);
+                // "status": the live state as JSON (graft-cli status); else show the window.
+                if line.trim() == "status" {
+                    if let Some(e) = &engine {
+                        use std::io::Write;
+                        let _ = stream.write_all(e.snapshot().to_string().as_bytes());
+                    }
+                    continue;
+                }
                 let _ = qt.queue(|mut s| s.as_mut().show_requested());
             }
         });
