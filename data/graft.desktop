@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=graft
+GenericName=iPhone App Installer
+Comment=Keeps your xtool-built iOS app installed: plug in your iPhone and graft reinstalls it before the 7-day signing runs out
+Exec=graft
+Icon=graft
+Terminal=false
+Categories=Development;Utility;
+Keywords=iPhone;iOS;sideload;xtool;install;
+StartupWMClass=graft

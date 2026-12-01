@@ -1,0 +1,17 @@
+[package]
+name = "graft-core"
+version = "0.1.0"
+edition = "2021"
+description = "graft's engine: watches usbmuxd for iPhones, runs xtool, remembers installs (no Qt)"
+license = "MIT"
+
+[[bin]]
+name = "graft-cli"
+path = "src/bin/graft-cli.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+plist = "1"
+parking_lot = "0.12"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
