@@ -15,6 +15,7 @@ pub mod ffi {
         fn graft_create_app();
         fn graft_run(url: &QString, import_path: &QString) -> i32;
         fn graft_grab_windows(path: &QString);
+        fn graft_set_icon_theme(dark: bool);
     }
 
     extern "RustQt" {
@@ -51,6 +52,9 @@ pub mod ffi {
         /// Open the folder with every install's full output.
         #[qinvokable]
         fn open_logs(self: &Graft);
+        /// Light or dark theme icons.
+        #[qinvokable]
+        fn set_icon_theme(self: &Graft, dark: bool);
         #[qinvokable]
         fn env(self: &Graft, name: &QString) -> QString;
         /// Test hook: save the windows to `path`.

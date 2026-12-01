@@ -57,6 +57,16 @@ fn main() {
     if let Some(d) = icons.iter().find(|d| d.join("graft.svg").is_file()) {
         std::env::set_var("GRAFT_ICONS", d);
     }
+    // hearth's light/dark mode and accent, so graft matches the shell.
+    let hearth = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+        .join("hearth/settings.json");
+    if let Ok(t) = std::fs::read_to_string(hearth) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
+            std::env::set_var("GRAFT_HEARTH", v["appearance"].to_string());
+        }
+    }
     set_qt_env("QT_QUICK_CONTROLS_STYLE", "Basic");
     // Its own Qt's plugins first (a desktop QT_PLUGIN_PATH from another Qt
     // build would stop the window from opening).

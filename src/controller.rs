@@ -114,6 +114,10 @@ impl ffi::Graft {
         });
     }
 
+    pub fn set_icon_theme(&self, dark: bool) {
+        ffi::graft_set_icon_theme(dark);
+    }
+
     pub fn env(&self, name: &QString) -> QString {
         qs(&std::env::var(name.to_string()).unwrap_or_default())
     }

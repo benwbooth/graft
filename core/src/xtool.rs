@@ -197,9 +197,10 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
     }
 }
 
-/// A fingerprint of what would be built: the commit plus any uncommitted
-/// edits (the working tree's content as a git tree, untracked files too),
-/// so an unchanged checkout never reinstalls and any edit does.
+/// A fingerprint of what would be built: the working tree's content as a
+/// git tree (uncommitted edits and untracked files included, ignored files
+/// not), so an unchanged checkout never reinstalls, any edit does, and
+/// committing what's already installed doesn't.
 pub fn build_id(project: &Path) -> Option<String> {
     let git = |args: &[&str], index: Option<&Path>| {
         let mut c = Command::new("git");
@@ -209,10 +210,9 @@ pub fn build_id(project: &Path) -> Option<String> {
         }
         c.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
-    let head = git(&["rev-parse", "--short=12", "HEAD"], None)?;
     let dirty = !git(&["status", "--porcelain"], None)?.is_empty();
     if !dirty {
-        return Some(head);
+        return git(&["rev-parse", "--short=12", "HEAD^{tree}"], None);
     }
     let index = std::env::temp_dir().join(format!("graft-index-{}", std::process::id()));
     let real = git(&["rev-parse", "--git-path", "index"], None)?;
@@ -220,7 +220,7 @@ pub fn build_id(project: &Path) -> Option<String> {
     let _ = std::fs::copy(&real, &index);
     let tree = git(&["add", "-A"], Some(&index)).and_then(|_| git(&["write-tree"], Some(&index)));
     let _ = std::fs::remove_file(&index);
-    Some(format!("{head}+{}", &tree?[..12]))
+    Some(tree?[..12].to_string())
 }
 
 #[cfg(test)]

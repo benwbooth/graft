@@ -7,6 +7,8 @@
 
 // The application object: native text rendering, names, icons.
 void graft_create_app();
+// The icon theme to match light or dark.
+void graft_set_icon_theme(bool dark);
 // Create the QML engine, load `url`, run the event loop.
 int graft_run(const QString& url, const QString& importPath);
 // Test hook: save every visible window (the first to `path`, others to

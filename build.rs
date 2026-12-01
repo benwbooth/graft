@@ -39,7 +39,10 @@ fn main() {
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     files.sort();
-    let qml_files: Vec<QmlFile> = files.iter().map(|f| QmlFile::from(f.as_str())).collect();
+    let qml_files: Vec<QmlFile> = files
+        .iter()
+        .map(|f| QmlFile::from(f.as_str()).singleton(f.ends_with("/Theme.qml")))
+        .collect();
 
     let builder = CxxQtBuilder::new_qml_module(QmlModule::new("Graft").qml_files(qml_files))
         .crate_include_root(None)
