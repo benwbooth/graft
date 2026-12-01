@@ -297,7 +297,7 @@ impl Engine {
                     }
                     self.log(format!("{name} plugged in"));
                     self.changed();
-                    self.consider(&udid, false);
+                    self.consider(&udid, false, false);
                 }
             }
             usbmux::Event::Detached { id } => {
@@ -322,7 +322,7 @@ impl Engine {
     fn watch_project(&self) {
         use notify::{RecursiveMode, Watcher};
         let (tx, rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
-        let mut watched: Option<PathBuf> = None;
+        let mut watched: Vec<PathBuf> = Vec::new();
         let mut watcher = match notify::recommended_watcher(move |ev| {
             let _ = tx.send(ev);
         }) {
@@ -332,36 +332,64 @@ impl Engine {
                 return;
             }
         };
-        let mut dirty_since: Option<std::time::Instant> = None;
+        // Changed paths since the last look, and whether a commit happened.
+        let mut pending: std::collections::BTreeSet<PathBuf> = Default::default();
+        let mut committed = false;
+        let mut last_check = std::time::Instant::now();
         loop {
-            let project = self.inner.lock().config.project.clone();
-            if watched.as_ref() != Some(&project) {
-                if let Some(old) = watched.take() {
-                    let _ = watcher.unwatch(&old);
-                }
-                if watcher.watch(&project, RecursiveMode::Recursive).is_ok() {
-                    watched = Some(project.clone());
+            // The project and the folders it lists (.graft-watch), again
+            // every minute in case either changed.
+            if watched.is_empty() || last_check.elapsed() > Duration::from_secs(60) {
+                last_check = std::time::Instant::now();
+                let project = self.inner.lock().config.project.clone();
+                let want = xtool::sources(&project);
+                if want != watched {
+                    for old in watched.drain(..) {
+                        let _ = watcher.unwatch(&old);
+                    }
+                    for d in &want {
+                        if watcher.watch(d, RecursiveMode::Recursive).is_ok() {
+                            watched.push(d.clone());
+                        }
+                    }
                 }
             }
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(Ok(ev)) => {
                     // Only writes count: git (ours included) reading files
                     // would otherwise look like changes, forever.
-                    let writes = matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_));
-                    if writes && ev.paths.iter().any(|p| is_source_change(&project, p)) {
-                        dirty_since = Some(std::time::Instant::now());
+                    if matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_)) {
+                        for p in ev.paths {
+                            match git_internal(&p) {
+                                Some(true) => committed = true,
+                                Some(false) => {}
+                                None if pending.len() < 5000 => {
+                                    pending.insert(p);
+                                }
+                                None => {}
+                            }
+                        }
                     }
                 }
                 Ok(Err(_)) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    // Settled for 2 s: look at it.
-                    if dirty_since.take().is_some() {
-                        self.project_changed();
+                    // Settled for 2 s: anything git doesn't ignore (build
+                    // output, target/, xtool's staging are ignored)?
+                    if committed || !pending.is_empty() {
+                        let paths: Vec<PathBuf> = std::mem::take(&mut pending).into_iter().collect();
+                        let real = committed || watched.iter().any(|d| {
+                            let mine: Vec<PathBuf> = paths.iter().filter(|p| p.starts_with(d)).cloned().collect();
+                            !mine.is_empty() && !xtool::not_ignored(d, &mine).is_empty()
+                        });
+                        committed = false;
+                        if real {
+                            self.project_changed();
+                        }
                     }
                 }
                 Err(_) => return,
             }
-            if watched.is_none() {
+            if watched.is_empty() {
                 std::thread::sleep(Duration::from_secs(5));
             }
         }
@@ -383,8 +411,10 @@ impl Engine {
         if !attached.is_empty() {
             self.log(format!("The project changed ({build})"));
         }
+        // Edits while developing: no notifications for each one (the
+        // window and the tray icon still show how it went).
         for udid in &attached {
-            self.consider(udid, false);
+            self.consider(udid, false, true);
         }
     }
 
@@ -397,7 +427,7 @@ impl Engine {
         self.changed();
         let attached: Vec<String> = self.inner.lock().attached.values().cloned().collect();
         for udid in &attached {
-            self.consider(udid, false);
+            self.consider(udid, false, false);
         }
         let (cfg, phones) = {
             let i = self.inner.lock();
@@ -432,7 +462,7 @@ impl Engine {
     }
 
     /// Installs on `udid` if it's due (or `force`d), on a worker thread.
-    pub fn consider(&self, udid: &str, force: bool) {
+    pub fn consider(&self, udid: &str, force: bool, quiet: bool) {
         let (cfg, phone, busy) = {
             let i = self.inner.lock();
             (i.config.clone(), i.saved.phones.get(udid).cloned().unwrap_or_default(), i.running.is_some())
@@ -465,7 +495,7 @@ impl Engine {
         }
         let e = self.clone();
         let udid = udid.to_string();
-        std::thread::spawn(move || e.install(&udid, &cfg, &phone.name));
+        std::thread::spawn(move || e.install(&udid, &cfg, &phone.name, quiet));
     }
 
     /// Install now on the phone plugged in (the first one, if several).
@@ -473,14 +503,14 @@ impl Engine {
         let udid = self.inner.lock().attached.values().next().cloned();
         match udid {
             Some(u) => {
-                self.consider(&u, true);
+                self.consider(&u, true, false);
                 true
             }
             None => false,
         }
     }
 
-    fn install(&self, udid: &str, cfg: &Config, name: &str) {
+    fn install(&self, udid: &str, cfg: &Config, name: &str, quiet: bool) {
         let app = cfg.app_name();
         let build = xtool::build_id(&cfg.project).unwrap_or_default();
         {
@@ -540,7 +570,9 @@ impl Engine {
         match result {
             Ok(()) => {
                 self.log(format!("Installed {app} on {name}. It runs until {}.", fmt_date(t + SIGNING_DAYS * 86400)));
-                notify(&format!("{app} installed on {name}"), &format!("Signed for 7 days, until {}.", fmt_date(t + SIGNING_DAYS * 86400)), false);
+                if !quiet {
+                    notify(&format!("{app} installed on {name}"), &format!("Signed for 7 days, until {}.", fmt_date(t + SIGNING_DAYS * 86400)), false);
+                }
             }
             Err(f) => {
                 self.log(format!("Install failed: {}", f.message));
@@ -554,7 +586,11 @@ impl Engine {
                     xtool::FailureKind::Build => (format!("{app} didn't build"), format!("The project has a compile error; graft tries again when it changes. ({})", f.message)),
                     xtool::FailureKind::Other => (format!("Couldn't install {app}"), f.message.clone()),
                 };
-                notify(&title, &body, true);
+                // A half-finished edit that doesn't compile isn't news;
+                // anything else (sign-in, the phone) still is.
+                if !(quiet && f.kind == xtool::FailureKind::Build) {
+                    notify(&title, &body, true);
+                }
             }
         }
         self.changed();
@@ -620,17 +656,13 @@ impl Engine {
     }
 }
 
-/// A change that can alter the app: not build output, xtool's staging, the
-/// project's own tool folder or git's object store (HEAD and refs count:
-/// that's a commit).
-fn is_source_change(project: &Path, path: &Path) -> bool {
-    let Ok(rel) = path.strip_prefix(project) else { return false };
-    let mut parts = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned());
-    match parts.next().as_deref() {
-        Some(".build" | "xtool" | ".tools" | ".swiftpm" | ".bsp" | "Packages") | None => false,
-        Some(".git") => matches!(parts.next().as_deref(), Some("HEAD" | "refs")),
-        Some(_) => true,
-    }
+/// For a path inside a `.git` folder: Some(true) when it's HEAD or a ref (a
+/// commit or checkout), Some(false) for the rest of git's own files; None
+/// for any other path.
+fn git_internal(path: &Path) -> Option<bool> {
+    let comps: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let i = comps.iter().position(|c| c == ".git")?;
+    Some(matches!(comps.get(i + 1).map(String::as_str), Some("HEAD" | "refs")))
 }
 
 /// "Mon Dec 8, 9:30 PM" in local time.

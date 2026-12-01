@@ -6,7 +6,7 @@
 //! ("Continue? (yes/no):") is answered "no" and reported, never guessed.
 
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,30 +197,96 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
     }
 }
 
-/// A fingerprint of what would be built: the working tree's content as a
-/// git tree (uncommitted edits and untracked files included, ignored files
-/// not), so an unchanged checkout never reinstalls, any edit does, and
-/// committing what's already installed doesn't.
-pub fn build_id(project: &Path) -> Option<String> {
-    let git = |args: &[&str], index: Option<&Path>| {
-        let mut c = Command::new("git");
-        c.arg("-C").arg(project).args(args).stderr(Stdio::null());
-        if let Some(i) = index {
-            c.env("GIT_INDEX_FILE", i);
+/// The folders a build reads: the project, plus each folder listed in its
+/// `.graft-watch` (one per line, relative to the project; `#` comments), such
+/// as a Rust backend in a sibling checkout.
+pub fn sources(project: &Path) -> Vec<PathBuf> {
+    let mut out = vec![project.to_path_buf()];
+    if let Ok(t) = std::fs::read_to_string(project.join(".graft-watch")) {
+        for line in t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            if let Ok(p) = project.join(line).canonicalize() {
+                if p.is_dir() && !out.contains(&p) {
+                    out.push(p);
+                }
+            }
         }
-        c.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    };
-    let dirty = !git(&["status", "--porcelain"], None)?.is_empty();
-    if !dirty {
-        return git(&["rev-parse", "--short=12", "HEAD^{tree}"], None);
     }
-    let index = std::env::temp_dir().join(format!("graft-index-{}", std::process::id()));
-    let real = git(&["rev-parse", "--git-path", "index"], None)?;
-    let real = if Path::new(&real).is_absolute() { real.into() } else { project.join(real) };
+    out
+}
+
+fn git_in(dir: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
+    let mut c = Command::new("git");
+    c.arg("-C").arg(dir).args(args).stderr(Stdio::null());
+    if let Some(i) = index {
+        c.env("GIT_INDEX_FILE", i);
+    }
+    c.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+}
+
+/// One folder's content as a git tree id (uncommitted edits and untracked
+/// files included, ignored files not).
+fn tree_id(dir: &Path) -> Option<String> {
+    let prefix = git_in(dir, &["rev-parse", "--show-prefix"], None)?;
+    let dirty = !git_in(dir, &["status", "--porcelain", "--", "."], None)?.is_empty();
+    if !dirty {
+        let spec = if prefix.is_empty() { "HEAD^{tree}".to_string() } else { format!("HEAD:{}", prefix.trim_end_matches('/')) };
+        return git_in(dir, &["rev-parse", &spec], None);
+    }
+    let index = std::env::temp_dir().join(format!("graft-index-{}-{}", std::process::id(), prefix.replace('/', "_")));
+    let real = git_in(dir, &["rev-parse", "--git-path", "index"], None)?;
+    let real = if Path::new(&real).is_absolute() { PathBuf::from(real) } else { dir.join(real) };
     let _ = std::fs::copy(&real, &index);
-    let tree = git(&["add", "-A"], Some(&index)).and_then(|_| git(&["write-tree"], Some(&index)));
+    let tree = git_in(dir, &["add", "-A", "--", "."], Some(&index)).and_then(|_| {
+        let p = format!("--prefix={prefix}");
+        let args: Vec<&str> = if prefix.is_empty() { vec!["write-tree"] } else { vec!["write-tree", &p] };
+        git_in(dir, &args, Some(&index))
+    });
     let _ = std::fs::remove_file(&index);
-    Some(tree?[..12].to_string())
+    tree
+}
+
+/// A fingerprint of what would be built: the content of the project and of
+/// every folder it lists in `.graft-watch`, as git trees, so an unchanged
+/// checkout never reinstalls, any edit does, and committing what's already
+/// installed doesn't.
+pub fn build_id(project: &Path) -> Option<String> {
+    let ids: Vec<String> = sources(project).iter().map(|d| tree_id(d)).collect::<Option<_>>()?;
+    if ids.len() == 1 {
+        return Some(ids[0][..12].to_string());
+    }
+    // FNV-1a over all of them, shown like a tree id.
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in ids.join("+").bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    Some(format!("{h:016x}")[..12].to_string())
+}
+
+/// Which of `paths` (all inside `dir`'s repository) git doesn't ignore.
+pub fn not_ignored(dir: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
+    use std::io::Write;
+    let Ok(mut child) = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["check-ignore", "--stdin", "-z"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return paths.to_vec();
+    };
+    if let Some(mut w) = child.stdin.take() {
+        for p in paths {
+            let _ = w.write_all(p.as_os_str().as_encoded_bytes());
+            let _ = w.write_all(b"\0");
+        }
+    }
+    let out = child.wait_with_output().map(|o| o.stdout).unwrap_or_default();
+    let ignored: std::collections::HashSet<PathBuf> =
+        out.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())).collect();
+    paths.iter().filter(|p| !ignored.contains(*p)).cloned().collect()
 }
 
 #[cfg(test)]
