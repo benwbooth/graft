@@ -561,7 +561,7 @@ impl Engine {
             p.last_attempt = t;
             p.last_attempt_build = build.clone();
             match &result {
-                Ok(()) => {
+                Ok(_) => {
                     p.installed_at = t;
                     p.installed_build = build.clone();
                     p.last_error.clear();
@@ -575,7 +575,13 @@ impl Engine {
             i.saved.save();
         }
         match result {
-            Ok(()) => {
+            Ok(xtool::Installed::WhenClosed) => {
+                self.log(format!("{app} is open on {name}, so iOS will finish updating it when it's closed (swipe it away in the app switcher). It then runs until {}.", fmt_date(t + SIGNING_DAYS * 86400)));
+                if !quiet {
+                    notify(&format!("Close {app} to finish updating it"), &format!("The new version is on {name}; iOS applies it once {app} is closed. Swipe it away in the app switcher."), false);
+                }
+            }
+            Ok(xtool::Installed::Now) => {
                 self.log(format!("Installed {app} on {name}. It runs until {}.", fmt_date(t + SIGNING_DAYS * 86400)));
                 if !quiet {
                     notify(&format!("{app} installed on {name}"), &format!("Signed for 7 days, until {}.", fmt_date(t + SIGNING_DAYS * 86400)), false);

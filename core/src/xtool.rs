@@ -30,6 +30,17 @@ pub enum FailureKind {
     Other,
 }
 
+/// How an install ended well.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Installed {
+    /// The new version is on the phone.
+    Now,
+    /// The app was open, so iOS staged the new version and applies it once
+    /// the app is closed (iOS 27 "Stage (New Update)"; xtool waits on it
+    /// forever, so graft stops waiting).
+    WhenClosed,
+}
+
 #[derive(Debug, Clone)]
 pub struct Failure {
     pub kind: FailureKind,
@@ -119,10 +130,13 @@ pub fn classify(output: &[String], asked: Option<&str>) -> Failure {
 
 /// Seconds without any output before an install counts as stuck.
 const STALL_SECS: u64 = 300;
+/// Once the copy to the phone is past 90%: quiet this long means iOS staged
+/// the update because the app is open.
+const STAGED_SECS: u64 = 45;
 
 /// Builds the project and installs it on the phone `udid` over USB.
 /// `on_line` sees every line as it comes. Blocks until xtool exits.
-pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: impl FnMut(Line)) -> Result<(), Failure> {
+pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: impl FnMut(Line)) -> Result<Installed, Failure> {
     let inner = format!(
         "{} dev run --configuration {} --usb --udid {}",
         xtool_command(project),
@@ -157,15 +171,18 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
     use std::sync::Arc;
     let secs = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let last_output = Arc::new(AtomicU64::new(secs()));
+    // How far the copy to the phone got: past ~90% and quiet means staged.
+    let install_pct = Arc::new(AtomicU64::new(0));
     let finished = Arc::new(AtomicBool::new(false));
     let timed_out = Arc::new(AtomicBool::new(false));
     {
-        let (last_output, finished, timed_out) = (last_output.clone(), finished.clone(), timed_out.clone());
+        let (last_output, finished, timed_out, install_pct) = (last_output.clone(), finished.clone(), timed_out.clone(), install_pct.clone());
         let pid = child.id();
         std::thread::spawn(move || {
             while !finished.load(Ordering::Relaxed) {
                 std::thread::sleep(std::time::Duration::from_secs(5));
-                if secs().saturating_sub(last_output.load(Ordering::Relaxed)) > STALL_SECS {
+                let limit = if install_pct.load(Ordering::Relaxed) >= 90 { STAGED_SECS } else { STALL_SECS };
+                if secs().saturating_sub(last_output.load(Ordering::Relaxed)) > limit {
                     timed_out.store(true, Ordering::Relaxed);
                     // script's pseudo-terminal closes and xtool gets SIGHUP.
                     let _ = Command::new("kill").arg(pid.to_string()).status();
@@ -195,8 +212,11 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
                 if let Line::Text(t) = &l {
                     output.push(t.clone());
                 }
-                if let Line::Progress(stage, 100) = &l {
-                    if stage == "Installing" || stage == "Verifying" {
+                if let Line::Progress(stage, pct) = &l {
+                    if stage == "Installing" {
+                        install_pct.fetch_max(*pct as u64, Ordering::Relaxed);
+                    }
+                    if *pct == 100 && (stage == "Installing" || stage == "Verifying") {
                         installed = true;
                     }
                 }
@@ -227,6 +247,9 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
             output.push(t);
         }
     }
+    if timed_out.load(Ordering::Relaxed) && install_pct.load(Ordering::Relaxed) >= 90 {
+        return Ok(Installed::WhenClosed);
+    }
     if timed_out.load(Ordering::Relaxed) {
         return Err(Failure {
             kind: FailureKind::Device,
@@ -234,7 +257,7 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
         });
     }
     if status.success() && asked.is_none() && installed {
-        Ok(())
+        Ok(Installed::Now)
     } else if status.success() && asked.is_none() {
         Err(Failure { kind: FailureKind::Other, message: "xtool finished without the phone confirming the install".into() })
     } else {
