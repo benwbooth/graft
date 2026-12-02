@@ -291,32 +291,17 @@ fn git_in(dir: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
     c.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
 }
 
-/// One folder's content as a git tree id (uncommitted edits and untracked
-/// files included, ignored files not).
+/// One folder's committed content (at HEAD) as a git tree id.
 fn tree_id(dir: &Path) -> Option<String> {
     let prefix = git_in(dir, &["rev-parse", "--show-prefix"], None)?;
-    let dirty = !git_in(dir, &["status", "--porcelain", "--", "."], None)?.is_empty();
-    if !dirty {
-        let spec = if prefix.is_empty() { "HEAD^{tree}".to_string() } else { format!("HEAD:{}", prefix.trim_end_matches('/')) };
-        return git_in(dir, &["rev-parse", &spec], None);
-    }
-    let index = std::env::temp_dir().join(format!("graft-index-{}-{}", std::process::id(), prefix.replace('/', "_")));
-    let real = git_in(dir, &["rev-parse", "--git-path", "index"], None)?;
-    let real = if Path::new(&real).is_absolute() { PathBuf::from(real) } else { dir.join(real) };
-    let _ = std::fs::copy(&real, &index);
-    let tree = git_in(dir, &["add", "-A", "--", "."], Some(&index)).and_then(|_| {
-        let p = format!("--prefix={prefix}");
-        let args: Vec<&str> = if prefix.is_empty() { vec!["write-tree"] } else { vec!["write-tree", &p] };
-        git_in(dir, &args, Some(&index))
-    });
-    let _ = std::fs::remove_file(&index);
-    tree
+    let spec = if prefix.is_empty() { "HEAD^{tree}".to_string() } else { format!("HEAD:{}", prefix.trim_end_matches('/')) };
+    git_in(dir, &["rev-parse", &spec], None)
 }
 
-/// A fingerprint of what would be built: the content of the project and of
-/// every folder it lists in `.graft-watch`, as git trees, so an unchanged
-/// checkout never reinstalls, any edit does, and committing what's already
-/// installed doesn't.
+/// A fingerprint of what graft installs: the committed content (HEAD) of
+/// the project and of every folder it lists in `.graft-watch`, as git
+/// trees. A commit that changes any of them changes it; saved edits don't,
+/// and committing elsewhere in those repositories doesn't either.
 pub fn build_id(project: &Path) -> Option<String> {
     let ids: Vec<String> = sources(project).iter().map(|d| tree_id(d)).collect::<Option<_>>()?;
     if ids.len() == 1 {
@@ -331,34 +316,42 @@ pub fn build_id(project: &Path) -> Option<String> {
     Some(format!("{h:016x}")[..12].to_string())
 }
 
-/// Which of `paths` (all inside `dir`'s repository) git doesn't ignore.
-pub fn not_ignored(dir: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
-    use std::io::Write;
-    let Ok(mut child) = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["check-ignore", "--stdin", "-z"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return paths.to_vec();
-    };
-    // Feed the paths from another thread: git answers while it reads, and
-    // with thousands of ignored paths its output pipe fills before our input
-    // is written (both sides then wait forever; the watcher hung this way).
-    let input: Vec<u8> = paths.iter().flat_map(|p| p.as_os_str().as_encoded_bytes().iter().copied().chain(std::iter::once(0))).collect();
-    let writer = child.stdin.take().map(|mut w| std::thread::spawn(move || {
-        let _ = w.write_all(&input);
-    }));
-    let out = child.wait_with_output().map(|o| o.stdout).unwrap_or_default();
-    if let Some(t) = writer {
-        let _ = t.join();
+/// The sources with edits not committed yet (changed, new or deleted files
+/// git doesn't ignore): a build now would mix them in.
+pub fn uncommitted(project: &Path) -> Vec<PathBuf> {
+    sources(project)
+        .into_iter()
+        .filter(|d| git_in(d, &["status", "--porcelain", "--", "."], None).map_or(true, |s| !s.is_empty()))
+        .collect()
+}
+
+/// Where a commit or checkout in `dir`'s repository shows up: its git
+/// folder (HEAD, packed-refs) and the shared refs/heads (worktrees keep
+/// those in the main repository's git folder).
+pub fn ref_dirs(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for arg in ["--absolute-git-dir", "--git-common-dir"] {
+        let Some(d) = git_in(dir, &["rev-parse", "--path-format=absolute", arg], None) else { continue };
+        let d = PathBuf::from(d);
+        for p in [d.clone(), d.join("refs/heads")] {
+            if p.is_dir() && !out.contains(&p) {
+                out.push(p);
+            }
+        }
     }
-    let ignored: std::collections::HashSet<PathBuf> =
-        out.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())).collect();
-    paths.iter().filter(|p| !ignored.contains(*p)).cloned().collect()
+    out
+}
+
+/// Whether a changed path in a git folder is a commit or checkout: HEAD,
+/// packed-refs or a branch (not git's .lock files on the way there).
+pub fn is_ref_change(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if name.ends_with(".lock") {
+        return false;
+    }
+    name == "HEAD" || name == "packed-refs" || path.components().collect::<Vec<_>>().windows(2).any(|w| {
+        w[0].as_os_str() == "refs" && w[1].as_os_str() == "heads"
+    })
 }
 
 #[cfg(test)]
@@ -384,19 +377,13 @@ mod tests {
     }
 
     #[test]
-    fn many_ignored_paths_dont_hang() {
-        let dir = std::env::temp_dir().join(format!("graft-ignore-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("build")).unwrap();
-        let ok = Command::new("git").arg("-C").arg(&dir).args(["init", "-q"]).status().map(|s| s.success()).unwrap_or(false);
-        if !ok {
-            return; // no git here
-        }
-        std::fs::write(dir.join(".gitignore"), "build/\n").unwrap();
-        let mut paths: Vec<PathBuf> = (0..20000).map(|i| dir.join(format!("build/some/long/intermediate/path/object-{i:05}.o"))).collect();
-        paths.push(dir.join("src.swift"));
-        let kept = not_ignored(&dir, &paths);
-        assert_eq!(kept, vec![dir.join("src.swift")]);
-        let _ = std::fs::remove_dir_all(&dir);
+    fn ref_changes() {
+        assert!(is_ref_change(Path::new("/r/.git/HEAD")));
+        assert!(is_ref_change(Path::new("/r/.git/packed-refs")));
+        assert!(is_ref_change(Path::new("/r/.git/refs/heads/main")));
+        assert!(is_ref_change(Path::new("/r/.git/refs/heads/feature/x")));
+        assert!(!is_ref_change(Path::new("/r/.git/refs/heads/main.lock")));
+        assert!(!is_ref_change(Path::new("/r/.git/index")));
+        assert!(!is_ref_change(Path::new("/r/.git/FETCH_HEAD")));
     }
 }

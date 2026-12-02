@@ -4,8 +4,11 @@ Keeps an [xtool](https://github.com/xtool-org/xtool)-built iOS app installed on 
 
 A free Apple ID signs sideloaded apps for 7 days. graft sits in the tray, watches usbmuxd for
 your iPhone, and whenever it's plugged in (overnight while charging) it rebuilds and reinstalls
-the app if the last install is getting old or the project changed. While the phone stays plugged
-in, new commits are installed too. When the app is close to expiring and the phone hasn't been
+the app if the last install is getting old or there are new commits. While the phone stays plugged
+in, new commits are installed too. Only commits count, in the project or in the folders its
+`.graft-watch` lists: saved edits never start an install, and an install waits while any of those
+folders has uncommitted edits, which the build would otherwise mix in (unless the app is about to
+expire; Install Now always builds the working tree as it is). When the app is close to expiring and the phone hasn't been
 plugged in, graft reminds you; when Apple wants your password again, it tells you and opens a
 terminal for `xtool auth login`.
 

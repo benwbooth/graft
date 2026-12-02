@@ -18,6 +18,10 @@ fn main() {
                     println!("  {}: {}, installed {} ({}), {}", p["name"].as_str().unwrap_or("?"), if p["attached"] == true { "plugged in" } else { "not plugged in" },
                         p["installedText"].as_str().unwrap_or(""), p["installedBuild"].as_str().unwrap_or(""), if p["upToDate"] == true { "up to date" } else { "out of date" });
                 }
+                let waiting: Vec<&str> = live["waitingOn"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).collect();
+                if !waiting.is_empty() {
+                    println!("  waiting for uncommitted edits to be committed: {}", waiting.join(", "));
+                }
                 for l in live["log"].as_array().into_iter().flatten().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
                     println!("  | {}", l.as_str().unwrap_or(""));
                 }

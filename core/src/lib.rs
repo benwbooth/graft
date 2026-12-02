@@ -3,9 +3,11 @@
 //!
 //! A free Apple ID signs apps for 7 days. Whenever a phone is plugged in
 //! over USB, graft reinstalls the project if the last install is older
-//! than `refresh_after_hours` or the project changed since; while it stays
-//! plugged in, new commits are installed too. Phones that are close to
-//! expiring and not plugged in get a reminder.
+//! than `refresh_after_hours` or there are new commits; while it stays
+//! plugged in, new commits are installed too. Only commits count: saved
+//! edits never trigger an install, and an install waits while any of the
+//! project's folders has uncommitted edits (a build would mix them in).
+//! Phones that are close to expiring and not plugged in get a reminder.
 
 pub mod usbmux;
 pub mod xtool;
@@ -197,6 +199,8 @@ struct Inner {
     stage: String,
     percent: u8,
     build_id: String,
+    /// The folders with uncommitted edits holding up an install.
+    waiting_on: Vec<PathBuf>,
     log: VecDeque<String>,
 }
 
@@ -219,6 +223,7 @@ impl Engine {
                 stage: String::new(),
                 percent: 0,
                 build_id: String::new(),
+                waiting_on: Vec::new(),
                 log: VecDeque::new(),
             })),
             sink: Arc::new(sink),
@@ -316,9 +321,11 @@ impl Engine {
         }
     }
 
-    /// Watches the project: any edit or commit installs the new version on
-    /// the phones plugged in, a couple of seconds after the changes settle
-    /// (an install already running gets one more afterwards).
+    /// Watches for commits: a commit (or checkout) in the repository of
+    /// the project or of any folder it lists installs the new version on
+    /// the phones plugged in, a couple of seconds after it settles (an
+    /// install already running gets one more afterwards). Only the git
+    /// folders are watched, not the working trees.
     fn watch_project(&self) {
         use notify::{RecursiveMode, Watcher};
         let (tx, rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
@@ -328,28 +335,35 @@ impl Engine {
         }) {
             Ok(w) => w,
             Err(e) => {
-                self.log(format!("Can't watch the project for changes ({e}); checking every 10 minutes instead"));
+                self.log(format!("Can't watch the project for commits ({e}); checking every 10 minutes instead"));
                 return;
             }
         };
-        // Changed paths since the last look, and whether a commit happened.
-        let mut pending: std::collections::BTreeSet<PathBuf> = Default::default();
         let mut committed = false;
         let mut last_check = std::time::Instant::now();
         let debug = std::env::var_os("GRAFT_DEBUG_WATCH").is_some();
         loop {
-            // The project and the folders it lists (.graft-watch), again
-            // every minute in case either changed.
+            // The repositories of the project and the folders it lists
+            // (.graft-watch), again every minute in case either changed.
             if watched.is_empty() || last_check.elapsed() > Duration::from_secs(60) {
                 last_check = std::time::Instant::now();
                 let project = self.inner.lock().config.project.clone();
-                let want = xtool::sources(&project);
+                let mut want: Vec<PathBuf> = Vec::new();
+                for d in xtool::sources(&project) {
+                    for r in xtool::ref_dirs(&d) {
+                        if !want.contains(&r) {
+                            want.push(r);
+                        }
+                    }
+                }
                 if want != watched {
                     for old in watched.drain(..) {
                         let _ = watcher.unwatch(&old);
                     }
                     for d in &want {
-                        if watcher.watch(d, RecursiveMode::Recursive).is_ok() {
+                        // refs/heads: branches with slashes are folders.
+                        let mode = if d.ends_with("refs/heads") { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
+                        if watcher.watch(d, mode).is_ok() {
                             watched.push(d.clone());
                         }
                     }
@@ -360,38 +374,19 @@ impl Engine {
                     if debug {
                         eprintln!("watch: {:?} {:?}", ev.kind, ev.paths);
                     }
-                    // Only writes count: git (ours included) reading files
-                    // would otherwise look like changes, forever.
-                    if matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_)) {
-                        for p in ev.paths {
-                            match git_internal(&p) {
-                                Some(true) => committed = true,
-                                Some(false) => {}
-                                None if pending.len() < 5000 => {
-                                    pending.insert(p);
-                                }
-                                None => {}
-                            }
-                        }
+                    if matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_))
+                        && ev.paths.iter().any(|p| xtool::is_ref_change(p))
+                    {
+                        committed = true;
                     }
                 }
                 Ok(Err(_)) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    // Settled for 2 s: anything git doesn't ignore (build
-                    // output, target/, xtool's staging are ignored)?
-                    if committed || !pending.is_empty() {
-                        let paths: Vec<PathBuf> = std::mem::take(&mut pending).into_iter().collect();
-                        let real = committed || watched.iter().any(|d| {
-                            let mine: Vec<PathBuf> = paths.iter().filter(|p| p.starts_with(d)).cloned().collect();
-                            !mine.is_empty() && !xtool::not_ignored(d, &mine).is_empty()
-                        });
-                        committed = false;
+                    if std::mem::take(&mut committed) {
                         if debug {
-                            eprintln!("watch: settled, {} paths, counts: {real}", paths.len());
+                            eprintln!("watch: settled after a commit");
                         }
-                        if real {
-                            self.project_changed();
-                        }
+                        self.project_changed();
                     }
                 }
                 Err(_) => return,
@@ -416,9 +411,9 @@ impl Engine {
         self.changed();
         let attached: Vec<String> = self.inner.lock().attached.values().cloned().collect();
         if !attached.is_empty() {
-            self.log(format!("The project changed ({build})"));
+            self.log(format!("New commits ({build})"));
         }
-        // Edits while developing: no notifications for each one (the
+        // Commits while developing: no notifications for each one (the
         // window and the tray icon still show how it went).
         for udid in &attached {
             self.consider(udid, false, true);
@@ -488,8 +483,19 @@ impl Engine {
             // change, a replug... or an hour.
             let failed_recently = !phone.last_error.is_empty() && phone.last_attempt_build == build && now() - phone.last_attempt < 3600;
             if !(old || changed) || failed_recently {
+                self.set_waiting(Vec::new());
                 return;
             }
+            // Uncommitted edits would go into the build: wait for them to
+            // be committed (that commit starts the install). Unless the app
+            // is about to expire: a working app with them beats none.
+            let dirty = xtool::uncommitted(&cfg.project);
+            let expiring = phone.installed_at != 0 && phone.expires_at() - now() < cfg.remind_hours as i64 * 3600;
+            if !dirty.is_empty() && !expiring {
+                self.set_waiting(dirty);
+                return;
+            }
+            self.set_waiting(Vec::new());
         }
         // Claim the phone under one lock: an automatic install and "Install
         // Now" can both get here (two xtools at once share .build and fail).
@@ -503,6 +509,23 @@ impl Engine {
         let e = self.clone();
         let udid = udid.to_string();
         std::thread::spawn(move || e.install(&udid, &cfg, &phone.name, quiet));
+    }
+
+    /// Records (and logs, when it changes) the folders an install waits on.
+    fn set_waiting(&self, dirty: Vec<PathBuf>) {
+        let new = {
+            let mut i = self.inner.lock();
+            if i.waiting_on == dirty {
+                return;
+            }
+            i.waiting_on = dirty.clone();
+            !dirty.is_empty()
+        };
+        if new {
+            let names: Vec<String> = dirty.iter().map(|d| short_path(d)).collect();
+            self.log(format!("Waiting for uncommitted edits to be committed before installing: {}", names.join(", ")));
+        }
+        self.changed();
     }
 
     /// Install now on the phone plugged in (the first one, if several).
@@ -520,6 +543,9 @@ impl Engine {
     fn install(&self, udid: &str, cfg: &Config, name: &str, quiet: bool) {
         let app = cfg.app_name();
         let build = xtool::build_id(&cfg.project).unwrap_or_default();
+        // (Install Now, or an app about to expire, can build with
+        // uncommitted edits.)
+        let dirty_before = !xtool::uncommitted(&cfg.project).is_empty();
         {
             let mut i = self.inner.lock();
             i.stage = "Starting".into();
@@ -550,6 +576,10 @@ impl Engine {
                 e.log(t);
             }
         });
+        // Uncommitted edits before or during the build may be in it: then
+        // it isn't the commit, and committing them installs again.
+        let mixed = dirty_before || !xtool::uncommitted(&cfg.project).is_empty();
+        let installed = if mixed { format!("{build}+edits") } else { build.clone() };
         let t = now();
         {
             let mut i = self.inner.lock();
@@ -563,7 +593,7 @@ impl Engine {
             match &result {
                 Ok(_) => {
                     p.installed_at = t;
-                    p.installed_build = build.clone();
+                    p.installed_build = installed.clone();
                     p.last_error.clear();
                     p.last_error_kind.clear();
                 }
@@ -663,19 +693,19 @@ impl Engine {
             "stage": i.stage,
             "percent": i.percent,
             "buildId": i.build_id,
+            "waitingOn": i.waiting_on.iter().map(|d| short_path(d)).collect::<Vec<_>>(),
             "log": i.log.iter().collect::<Vec<_>>(),
             "signInCommand": format!("{} auth login", xtool::xtool_command(&i.config.project)),
         })
     }
 }
 
-/// For a path inside a `.git` folder: Some(true) when it's HEAD or a ref (a
-/// commit or checkout), Some(false) for the rest of git's own files; None
-/// for any other path.
-fn git_internal(path: &Path) -> Option<bool> {
-    let comps: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    let i = comps.iter().position(|c| c == ".git")?;
-    Some(matches!(comps.get(i + 1).map(String::as_str), Some("HEAD" | "refs")))
+/// A folder as "~/src/acorn".
+fn short_path(p: &Path) -> String {
+    match p.strip_prefix(home()) {
+        Ok(r) => format!("~/{}", r.display()),
+        Err(_) => p.display().to_string(),
+    }
 }
 
 /// "Mon Dec 8, 9:30 PM" in local time.

@@ -341,7 +341,10 @@ ApplicationWindow {
                                 : !p.installedAt ? (p.attached ? "Choose Install Now, or wait: graft installs by itself." : "Plug it in to install.")
                                 : (p.expired ? "Plug it in to reinstall. " : p.expiresText.charAt(0).toUpperCase() + p.expiresText.slice(1) + " · ")
                                   + "installed " + p.installedText
-                                  + (!win.st.buildId ? "" : p.upToDate ? " · up to date" : " · the project has changed since")
+                                  + (!win.st.buildId ? "" : p.upToDate ? " · up to date"
+                                     : p.installedBuild.endsWith("+edits") && p.installedBuild.startsWith(win.st.buildId) ? " · with edits not committed yet"
+                                     : " · there are new commits")
+                                  + (win.st.waitingOn && win.st.waitingOn.length ? " · waiting for edits in " + win.st.waitingOn.join(", ") + " to be committed" : "")
                         }
                         GLabel {
                             visible: p.lastError !== "" && p.lastErrorKind !== "signIn" && !card.installingHere
