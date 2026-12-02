@@ -117,6 +117,9 @@ pub fn classify(output: &[String], asked: Option<&str>) -> Failure {
     Failure { kind, message: last_error }
 }
 
+/// Seconds without any output before an install counts as stuck.
+const STALL_SECS: u64 = 300;
+
 /// Builds the project and installs it on the phone `udid` over USB.
 /// `on_line` sees every line as it comes. Blocks until xtool exits.
 pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: impl FnMut(Line)) -> Result<(), Failure> {
@@ -147,15 +150,43 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
         s
     });
 
+    // Watchdog: xtool can wait forever on a phone that stopped answering
+    // (stuck at "Installing 91%", 2026-12-01). No output for STALL_SECS:
+    // stop it and report it.
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Arc;
+    let secs = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let last_output = Arc::new(AtomicU64::new(secs()));
+    let finished = Arc::new(AtomicBool::new(false));
+    let timed_out = Arc::new(AtomicBool::new(false));
+    {
+        let (last_output, finished, timed_out) = (last_output.clone(), finished.clone(), timed_out.clone());
+        let pid = child.id();
+        std::thread::spawn(move || {
+            while !finished.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                if secs().saturating_sub(last_output.load(Ordering::Relaxed)) > STALL_SECS {
+                    timed_out.store(true, Ordering::Relaxed);
+                    // script's pseudo-terminal closes and xtool gets SIGHUP.
+                    let _ = Command::new("kill").arg(pid.to_string()).status();
+                    return;
+                }
+            }
+        });
+    }
+
     let mut output: Vec<String> = Vec::new();
     let mut asked: Option<String> = None;
     let mut pending = String::new();
     let mut buf = [0u8; 4096];
+    // A real install ends with the phone confirming it.
+    let mut installed = false;
     loop {
         let n = match stdout.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
+        last_output.store(secs(), Ordering::Relaxed);
         pending.push_str(&String::from_utf8_lossy(&buf[..n]));
         // Lines end in \n, progress redraws end in \r.
         while let Some(pos) = pending.find(['\n', '\r']) {
@@ -163,6 +194,11 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
             if let Some(l) = parse_line(&line) {
                 if let Line::Text(t) = &l {
                     output.push(t.clone());
+                }
+                if let Line::Progress(stage, 100) = &l {
+                    if stage == "Installing" || stage == "Verifying" {
+                        installed = true;
+                    }
                 }
                 on_line(l);
             }
@@ -182,6 +218,7 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
         }
     }
     drop(stdin);
+    finished.store(true, Ordering::Relaxed);
     let status = child.wait().map_err(|e| Failure { kind: FailureKind::Other, message: e.to_string() })?;
     let err = err_thread.join().unwrap_or_default();
     for l in err.lines().filter(|l| !l.contains("is dirty")) {
@@ -190,8 +227,16 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
             output.push(t);
         }
     }
-    if status.success() && asked.is_none() {
+    if timed_out.load(Ordering::Relaxed) {
+        return Err(Failure {
+            kind: FailureKind::Device,
+            message: format!("xtool stopped responding for {} minutes (last: {}), so graft stopped it", STALL_SECS / 60, output.last().cloned().unwrap_or_default()),
+        });
+    }
+    if status.success() && asked.is_none() && installed {
         Ok(())
+    } else if status.success() && asked.is_none() {
+        Err(Failure { kind: FailureKind::Other, message: "xtool finished without the phone confirming the install".into() })
     } else {
         Err(classify(&output, asked.as_deref()))
     }
@@ -277,13 +322,17 @@ pub fn not_ignored(dir: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
     else {
         return paths.to_vec();
     };
-    if let Some(mut w) = child.stdin.take() {
-        for p in paths {
-            let _ = w.write_all(p.as_os_str().as_encoded_bytes());
-            let _ = w.write_all(b"\0");
-        }
-    }
+    // Feed the paths from another thread: git answers while it reads, and
+    // with thousands of ignored paths its output pipe fills before our input
+    // is written (both sides then wait forever; the watcher hung this way).
+    let input: Vec<u8> = paths.iter().flat_map(|p| p.as_os_str().as_encoded_bytes().iter().copied().chain(std::iter::once(0))).collect();
+    let writer = child.stdin.take().map(|mut w| std::thread::spawn(move || {
+        let _ = w.write_all(&input);
+    }));
     let out = child.wait_with_output().map(|o| o.stdout).unwrap_or_default();
+    if let Some(t) = writer {
+        let _ = t.join();
+    }
     let ignored: std::collections::HashSet<PathBuf> =
         out.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())).collect();
     paths.iter().filter(|p| !ignored.contains(*p)).cloned().collect()
@@ -309,5 +358,22 @@ mod tests {
         assert_eq!(classify(&[], Some("Continue? (yes/no):")).kind, FailureKind::Question);
         let out = vec!["/x/ContentView.swift:6:17: error: 'buildBlock' is only available".to_string(), "error: Build failed".to_string()];
         assert_eq!(classify(&out, None).kind, FailureKind::Build);
+    }
+
+    #[test]
+    fn many_ignored_paths_dont_hang() {
+        let dir = std::env::temp_dir().join(format!("graft-ignore-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("build")).unwrap();
+        let ok = Command::new("git").arg("-C").arg(&dir).args(["init", "-q"]).status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            return; // no git here
+        }
+        std::fs::write(dir.join(".gitignore"), "build/\n").unwrap();
+        let mut paths: Vec<PathBuf> = (0..20000).map(|i| dir.join(format!("build/some/long/intermediate/path/object-{i:05}.o"))).collect();
+        paths.push(dir.join("src.swift"));
+        let kept = not_ignored(&dir, &paths);
+        assert_eq!(kept, vec![dir.join("src.swift")]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

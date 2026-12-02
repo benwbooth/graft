@@ -336,6 +336,7 @@ impl Engine {
         let mut pending: std::collections::BTreeSet<PathBuf> = Default::default();
         let mut committed = false;
         let mut last_check = std::time::Instant::now();
+        let debug = std::env::var_os("GRAFT_DEBUG_WATCH").is_some();
         loop {
             // The project and the folders it lists (.graft-watch), again
             // every minute in case either changed.
@@ -356,6 +357,9 @@ impl Engine {
             }
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(Ok(ev)) => {
+                    if debug {
+                        eprintln!("watch: {:?} {:?}", ev.kind, ev.paths);
+                    }
                     // Only writes count: git (ours included) reading files
                     // would otherwise look like changes, forever.
                     if matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_)) {
@@ -382,6 +386,9 @@ impl Engine {
                             !mine.is_empty() && !xtool::not_ignored(d, &mine).is_empty()
                         });
                         committed = false;
+                        if debug {
+                            eprintln!("watch: settled, {} paths, counts: {real}", paths.len());
+                        }
                         if real {
                             self.project_changed();
                         }
