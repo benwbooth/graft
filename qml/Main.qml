@@ -30,7 +30,9 @@ ApplicationWindow {
     readonly property int remindHours: cfg.remindHours || 36
     readonly property var apps: st.apps || []
     // Every app on every phone, flattened.
-    readonly property var installs: phones.reduce((all, p) => all.concat((p.apps || []).map(a => Object.assign({ phone: p }, a))), [])
+    // (only the apps switched on).
+    readonly property var installs: phones.reduce((all, p) => all.concat((p.apps || []).filter(a => a.enabled !== false).map(a => Object.assign({ phone: p }, a))), [])
+    readonly property var activeApps: apps.filter(a => a.enabled !== false)
     readonly property bool signInNeeded: installs.some(a => a.lastErrorKind === "signIn")
     readonly property bool warn: signInNeeded || installs.some(a => a.expired || (a.hoursLeft >= 0 && a.hoursLeft < remindHours))
     property string logText: ""
@@ -67,12 +69,14 @@ ApplicationWindow {
     function quitApp() { quitting = true; Qt.quit() }
 
     function summary() {
+        if (running && st.removing) return "Removing " + (st.runningApp || "the app") + "…" + (st.queued ? " (" + st.queued + " more waiting)" : "")
         if (running) return "Installing " + (st.runningApp || appName) + "… " + (st.stage || "") + (st.percent ? " " + st.percent + "%" : "")
             + (st.queued ? " (" + st.queued + " more waiting)" : "")
         if (!phones.length) return "Plug your iPhone in to install " + appName
         if (!apps.length) return "Add an xtool project in graft's settings"
+        if (!activeApps.length) return "Every app is switched off in Settings"
         const p = plugged.length ? plugged[0] : phones[0]
-        const list = p.apps || []
+        const list = (p.apps || []).filter(a => a.enabled !== false)
         if (list.some(a => a.lastErrorKind === "signIn")) return "Sign in to Apple again to keep " + appName + " installed"
         const missing = list.filter(a => !a.installedAt)
         if (missing.length) return missing.map(a => a.app).join(", ") + (missing.length > 1 ? " aren't" : " isn't") + " on " + p.name + " yet"
@@ -103,7 +107,7 @@ ApplicationWindow {
             Platform.MenuSeparator {}
             Platform.MenuItem {
                 text: win.running ? "Installing…" : "Install " + win.appName + " Now"
-                enabled: !win.running && win.plugged.length > 0 && win.apps.length > 0
+                enabled: !win.running && win.plugged.length > 0 && win.activeApps.length > 0
                 onTriggered: graft.installNow("")
             }
             Platform.MenuItem { text: "Open graft"; onTriggered: win.showWindow() }
@@ -326,6 +330,7 @@ ApplicationWindow {
                                 readonly property bool soon: a.hoursLeft >= 0 && a.hoursLeft < win.remindHours
                                 readonly property color tone: a.expired ? Theme.danger : soon ? win.caution : (Theme.dark ? Theme.good : "#248a3d")
                                 readonly property var info: win.apps.find(x => x.project === a.project) || {}
+                                readonly property bool off: a.enabled === false
                                 Layout.fillWidth: true
                                 spacing: 6
                                 RowLayout {
@@ -333,15 +338,17 @@ ApplicationWindow {
                                     spacing: 8
                                     GLabel {
                                         Layout.fillWidth: true
-                                        text: a.installing ? "Installing " + a.app + "…"
+                                        text: a.removing ? "Removing " + a.app + "…"
+                                            : off ? a.app + " is switched off"
+                                            : a.installing ? "Installing " + a.app + "…"
                                             : !a.installedAt ? a.app + " isn't installed yet"
                                             : a.expired ? a.app + " expired " + a.expiresText
                                             : a.app + " works until " + a.expiresDate
                                         font.weight: Font.Medium
-                                        color: a.installing ? Theme.fg : a.installedAt ? appRow.tone : Theme.fgSecondary
+                                        color: a.installing || a.removing ? Theme.fg : off ? Theme.fgSecondary : a.installedAt ? appRow.tone : Theme.fgSecondary
                                     }
                                     GButton {
-                                        visible: p.attached
+                                        visible: p.attached && !off
                                         text: a.queued ? "Waiting" : "Install"
                                         capsule: true
                                         flat: false
@@ -356,7 +363,7 @@ ApplicationWindow {
                                     implicitHeight: 6
                                     radius: 3
                                     color: Theme.field
-                                    visible: a.installing || a.installedAt > 0
+                                    visible: !off && (a.installing || a.installedAt > 0)
                                     Rectangle {
                                         height: parent.height
                                         radius: 3
@@ -372,7 +379,11 @@ ApplicationWindow {
                                     color: Theme.fgSecondary
                                     wrapMode: Text.WordWrap
                                     elide: Text.ElideNone
-                                    text: a.installing ? (win.st.stage || "Starting") + (win.st.percent ? " · " + win.st.percent + "%" : "") + " · keep the phone plugged in"
+                                    text: a.removing ? "Taking it off " + p.name + " · keep the phone plugged in"
+                                        : off ? (a.queued ? "Removed after the job running now."
+                                                 : a.installedAt ? "Removed from " + p.name + " when it's plugged in."
+                                                 : "Not on " + p.name + ". Switch it on in Settings to install it.")
+                                        : a.installing ? (win.st.stage || "Starting") + (win.st.percent ? " · " + win.st.percent + "%" : "") + " · keep the phone plugged in"
                                         : !a.installedAt ? (a.queued ? "Installs after the one running now." : p.attached ? "Choose Install, or wait: graft installs by itself." : "Plug it in to install.")
                                         : (a.expired ? "Plug it in to reinstall. " : a.expiresText.charAt(0).toUpperCase() + a.expiresText.slice(1) + " · ")
                                           + "installed " + a.installedText
@@ -383,7 +394,7 @@ ApplicationWindow {
                                           + (info.waitingOn && info.waitingOn.length ? " · waiting for edits in " + info.waitingOn.join(", ") + " to be committed" : "")
                                 }
                                 GLabel {
-                                    visible: a.lastError !== "" && a.lastErrorKind !== "signIn" && !a.installing
+                                    visible: a.lastError !== "" && a.lastErrorKind !== "signIn" && !a.installing && !a.removing && (off === (a.lastErrorKind === "remove"))
                                     Layout.fillWidth: true
                                     font.pixelSize: Theme.small
                                     color: Theme.danger
@@ -403,9 +414,9 @@ ApplicationWindow {
                 spacing: 8
                 PushButton {
                     primary: true
-                    text: win.running ? "Installing…" : win.apps.length > 1 ? "Install All Now" : "Install Now"
-                    enabled: !win.running && win.plugged.length > 0 && win.apps.length > 0
-                    tip: win.plugged.length ? "Build " + win.appName + " and install " + (win.apps.length > 1 ? "them, one after another," : "it") + " on the phone now" : "Plug your iPhone in first"
+                    text: win.running ? (win.st.removing ? "Removing…" : "Installing…") : win.activeApps.length > 1 ? "Install All Now" : "Install Now"
+                    enabled: !win.running && win.plugged.length > 0 && win.activeApps.length > 0
+                    tip: win.plugged.length ? "Build " + win.appName + " and install " + (win.activeApps.length > 1 ? "them, one after another," : "it") + " on the phone now" : "Plug your iPhone in first"
                     onClicked: graft.installNow("")
                 }
                 PushButton {
@@ -429,7 +440,14 @@ ApplicationWindow {
                     delegate: Row_ {
                         required property var modelData
                         title: modelData.name
-                        detail: modelData.path
+                        detail: modelData.path + (modelData.enabled === false ? " · switched off" : "")
+                        GSwitch {
+                            anchors.verticalCenter: parent.verticalCenter
+                            checked: modelData.enabled !== false
+                            tip: checked ? "On: kept installed. Turn off to remove " + modelData.name + " from your iPhone (now if it's plugged in, else next time)"
+                                         : "Off: not installed. Turn on to install " + modelData.name + " on your iPhone now"
+                            onToggled: graft.setEnabled(modelData.project, checked)
+                        }
                         PushButton {
                             text: "Remove"
                             tip: "Stop keeping " + modelData.name + " installed (it stays on the phone until it expires)"
@@ -553,6 +571,7 @@ ApplicationWindow {
                     + "graft watches for your iPhone on USB. When it's plugged in, every app (" + win.appName + ") installed more than "
                     + (win.cfg.refreshAfterHours || 20) + " hours ago is built with xtool and installed again, one at a time.<br><br>"
                     + "While the phone is plugged in, a commit to a project installs that app a few seconds later. Saved edits don't; graft waits until they're committed.<br><br>"
+                    + "Each app has a switch in Settings. Turn it off and graft takes the app off your iPhone (right away if it's plugged in, else next time); turn it on and graft installs it right away.<br><br>"
                     + "If the phone hasn't been plugged in and the app is about to expire, graft reminds you. When Apple asks for your password again, graft tells you and <b>Sign In to Apple…</b> opens a terminal for it.<br><br>"
                     + "Closing the window keeps graft running in the tray."
             }

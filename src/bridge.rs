@@ -44,6 +44,9 @@ pub mod ffi {
         /// when ""; false when no phone is plugged in.
         #[qinvokable]
         fn install_now(self: Pin<&mut Graft>, project: &QString) -> bool;
+        /// Switch `project` on (install it now) or off (take it off the phones).
+        #[qinvokable]
+        fn set_enabled(self: Pin<&mut Graft>, project: &QString, on: bool);
         /// Save the settings (graft_core::Config as JSON).
         #[qinvokable]
         fn save_config(self: Pin<&mut Graft>, json: &QString);

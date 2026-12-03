@@ -48,6 +48,9 @@ pub fn state_dir() -> PathBuf {
 pub struct Config {
     /// The xtool projects to keep installed.
     pub projects: Vec<PathBuf>,
+    /// Projects switched off: never installed, and taken off the phones
+    /// (now, or when each is next plugged in).
+    pub disabled: Vec<PathBuf>,
     /// Older configs kept one project here (read, never written).
     #[serde(skip_serializing)]
     pub project: Option<PathBuf>,
@@ -65,6 +68,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             projects: vec![home().join("src/acorn")],
+            disabled: Vec::new(),
             project: None,
             refresh_after_hours: 20,
             configuration: "release".into(),
@@ -100,6 +104,17 @@ impl Config {
             }
         }
         self.projects = out;
+        let projects = &self.projects;
+        self.disabled.retain(|p| projects.contains(p));
+        self.disabled.dedup();
+    }
+    /// Whether graft keeps `project` on the phones (not switched off).
+    pub fn enabled(&self, project: &Path) -> bool {
+        !self.disabled.iter().any(|p| p == project)
+    }
+    /// The projects switched on.
+    pub fn enabled_projects(&self) -> Vec<PathBuf> {
+        self.projects.iter().filter(|p| self.enabled(p)).cloned().collect()
     }
     pub fn save(&self) -> std::io::Result<()> {
         write_atomic(&Self::path(), &serde_json::to_vec_pretty(self).unwrap())
@@ -313,6 +328,8 @@ struct Inner {
     /// The phone and project being installed (one xtool at a time), the
     /// step and how far.
     running: Option<(String, PathBuf)>,
+    /// The running job takes the app off the phone (the project is off).
+    removing: bool,
     queue: VecDeque<Job>,
     stage: String,
     percent: u8,
@@ -343,6 +360,7 @@ impl Engine {
                 usbmuxd_ok: false,
                 projects: BTreeMap::new(),
                 running: None,
+                removing: false,
                 queue: VecDeque::new(),
                 stage: String::new(),
                 percent: 0,
@@ -595,7 +613,7 @@ impl Engine {
             }
             for project in &projects {
                 let a = p.app(project);
-                if a.installed_at == 0 {
+                if a.installed_at == 0 || !cfg.enabled(project) {
                     continue;
                 }
                 let left = a.expires_at() - t;
@@ -630,7 +648,17 @@ impl Engine {
             let i = self.inner.lock();
             (i.config.clone(), i.saved.phones.get(udid).cloned().unwrap_or_default())
         };
-        if !force {
+        let remove = !cfg.enabled(project);
+        if remove {
+            // Switched off: take it off the phone if graft put it there
+            // (or always, when forced: the switch was just turned off).
+            let a = phone.app(project);
+            let failed_recently = a.last_error_kind == "remove" && now() - a.last_attempt < 3600;
+            if !force && (a.installed_at == 0 || failed_recently) {
+                self.set_waiting(project, Vec::new());
+                return;
+            }
+        } else if !force {
             if !cfg.automatic {
                 return;
             }
@@ -676,11 +704,88 @@ impl Engine {
                 return;
             }
             i.running = Some((udid.to_string(), project.to_path_buf()));
+            i.removing = remove;
         }
         let e = self.clone();
         let udid = udid.to_string();
         let project = project.to_path_buf();
-        std::thread::spawn(move || e.install(&udid, &project, &cfg, &phone.name, quiet));
+        if remove {
+            std::thread::spawn(move || e.remove(&udid, &project, &phone.name, quiet));
+        } else {
+            std::thread::spawn(move || e.install(&udid, &project, &cfg, &phone.name, quiet));
+        }
+    }
+
+    /// Switches `project` on or off. On: installs it now on the phones
+    /// plugged in (others get it when plugged in). Off: takes it off the
+    /// phones plugged in now, and off the others when they're plugged in.
+    pub fn set_enabled(&self, project: &Path, on: bool) {
+        let c = {
+            let mut i = self.inner.lock();
+            if i.config.enabled(project) == on {
+                return;
+            }
+            if on {
+                i.config.disabled.retain(|p| p != project);
+            } else {
+                i.config.disabled.push(project.to_path_buf());
+            }
+            i.config.normalize();
+            i.config.clone()
+        };
+        let _ = c.save();
+        let app = app_name(project);
+        self.log(if on { format!("{app} switched on") } else { format!("{app} switched off") });
+        self.changed();
+        for udid in self.attached() {
+            self.consider(&udid, project, true, false);
+        }
+    }
+
+    /// Takes `project`'s app off the phone (it was switched off).
+    fn remove(&self, udid: &str, project: &Path, name: &str, quiet: bool) {
+        let app = app_name(project);
+        {
+            let mut i = self.inner.lock();
+            i.stage = "Removing".into();
+            i.percent = 0;
+        }
+        self.changed();
+        self.log(format!("Removing {app} from {name}…"));
+        let result = match xtool::bundle_id(project) {
+            Some(b) => xtool::uninstall(udid, &b),
+            None => Err(format!("no bundleID in {}", short_path(&project.join("xtool.yml")))),
+        };
+        let t = now();
+        {
+            let mut i = self.inner.lock();
+            i.running = None;
+            i.removing = false;
+            i.stage.clear();
+            let p = i.saved.phones.entry(udid.to_string()).or_default();
+            p.udid = udid.to_string();
+            let a = p.apps.entry(project_key(project)).or_default();
+            match &result {
+                // Gone: nothing to reinstall or remind about.
+                Ok(()) => *a = AppInstall::default(),
+                Err(e) => {
+                    a.last_attempt = t;
+                    a.last_error = format!("Couldn't remove it: {e}");
+                    a.last_error_kind = "remove".into();
+                }
+            }
+            i.saved.save();
+        }
+        match result {
+            Ok(()) => self.log(format!("Removed {app} from {name}")),
+            Err(e) => {
+                self.log(format!("Removing {app} from {name} failed: {e}"));
+                if !quiet {
+                    notify(&format!("Couldn't remove {app} from {name}"), &format!("Unlock the phone and keep it plugged in; graft tries again when it's plugged in. ({e})"), true);
+                }
+            }
+        }
+        self.next_job(false);
     }
 
     /// Records (and logs, when it changes) the folders an install waits on.
@@ -707,7 +812,7 @@ impl Engine {
         let Some(udid) = self.attached().into_iter().next() else { return false };
         let projects = match project {
             Some(p) => vec![p.to_path_buf()],
-            None => self.projects(),
+            None => self.config().enabled_projects(),
         };
         if projects.is_empty() {
             return false;
@@ -823,8 +928,14 @@ impl Engine {
                 }
             }
         }
-        // The next install waiting, if any (the same phone needs the same
-        // sign-in, so after a sign-in failure only forced ones go ahead).
+        self.next_job(sign_in);
+    }
+
+    /// Starts the next job waiting, if any (the same phone needs the same
+    /// sign-in, so after a sign-in failure only forced ones go ahead).
+    /// Each is decided afresh: a project switched off meanwhile is removed
+    /// instead, and one switched back on is installed.
+    fn next_job(&self, sign_in: bool) {
         loop {
             let job = {
                 let mut i = self.inner.lock();
@@ -836,7 +947,7 @@ impl Engine {
                     None => break,
                 }
             };
-            if sign_in && !job.force {
+            if sign_in && !job.force && self.config().enabled(&job.project) {
                 continue;
             }
             self.consider(&job.udid, &job.project, job.force, job.quiet);
@@ -873,6 +984,7 @@ impl Engine {
                     "name": app_name(p),
                     "buildId": build_of(p),
                     "waitingOn": s.map(|s| s.waiting_on.iter().map(|d| short_path(d)).collect::<Vec<_>>()).unwrap_or_default(),
+                    "enabled": i.config.enabled(p),
                     "running": i.running.as_ref().is_some_and(|(_, rp)| rp == p),
                     "queued": i.queue.iter().any(|j| &j.project == p),
                 })
@@ -904,7 +1016,9 @@ impl Engine {
                             "lastError": a.last_error,
                             "lastErrorKind": a.last_error_kind,
                             "lastAttemptText": if a.last_attempt == 0 { String::new() } else { relative(a.last_attempt) },
-                            "installing": i.running.as_ref().is_some_and(|(ru, rp)| ru == &ph.udid && rp == proj),
+                            "enabled": i.config.enabled(proj),
+                            "removing": i.removing && i.running.as_ref().is_some_and(|(ru, rp)| ru == &ph.udid && rp == proj),
+                            "installing": !i.removing && i.running.as_ref().is_some_and(|(ru, rp)| ru == &ph.udid && rp == proj),
                             "queued": i.queue.iter().any(|j| j.udid == ph.udid && &j.project == proj),
                         })
                     })
@@ -917,7 +1031,7 @@ impl Engine {
                 })
             })
             .collect();
-        let names: Vec<String> = projects.iter().map(|p| app_name(p)).collect();
+        let names: Vec<String> = projects.iter().filter(|p| i.config.enabled(p)).map(|p| app_name(p)).collect();
         json!({
             "app": if names.is_empty() { "your apps".to_string() } else { and_list(&names) },
             "apps": apps,
@@ -928,6 +1042,7 @@ impl Engine {
             "running": i.running.as_ref().map(|(u, _)| u.clone()),
             "runningProject": i.running.as_ref().map(|(_, p)| project_key(p)),
             "runningApp": i.running.as_ref().map(|(_, p)| app_name(p)),
+            "removing": i.removing,
             "queued": i.queue.len(),
             "stage": i.stage,
             "percent": i.percent,
@@ -968,6 +1083,15 @@ mod tests {
         assert_eq!(c.projects, vec![PathBuf::from("/b"), PathBuf::from("/a")]);
         let c = Config::parse(r#"{"automatic": true}"#);
         assert_eq!(c.projects, Config::default().projects);
+    }
+
+    #[test]
+    fn switched_off_projects() {
+        let c = Config::parse(r#"{"projects": ["/a", "/b"], "disabled": ["/b", "/gone", "/b"]}"#);
+        assert_eq!(c.disabled, vec![PathBuf::from("/b")]);
+        assert!(c.enabled(Path::new("/a")) && !c.enabled(Path::new("/b")));
+        assert_eq!(c.enabled_projects(), vec![PathBuf::from("/a")]);
+        assert!(Config::parse(r#"{"projects": ["/a"]}"#).enabled(Path::new("/a")));
     }
 
     #[test]

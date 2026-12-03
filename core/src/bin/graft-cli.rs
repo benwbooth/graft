@@ -29,6 +29,11 @@ fn main() {
                 for p in live["phones"].as_array().into_iter().flatten() {
                     println!("  {}: {}", p["name"].as_str().unwrap_or("?"), if p["attached"] == true { "plugged in" } else { "not plugged in" });
                     for a in p["apps"].as_array().into_iter().flatten() {
+                        if a["enabled"] == false {
+                            println!("    {}: switched off{}", a["app"].as_str().unwrap_or("?"),
+                                if a["removing"] == true { ", removing now" } else if a["installedAt"].as_i64().unwrap_or(0) != 0 { ", removed when plugged in" } else { "" });
+                            continue;
+                        }
                         println!("    {}: installed {} ({}), {}{}", a["app"].as_str().unwrap_or("?"), a["installedText"].as_str().unwrap_or(""), a["installedBuild"].as_str().unwrap_or(""),
                             if a["upToDate"] == true { "up to date" } else { "out of date" },
                             if a["installing"] == true { ", installing now" } else if a["queued"] == true { ", install waiting" } else { "" });
@@ -41,7 +46,7 @@ fn main() {
             }
             let cfg = graft_core::Config::load();
             for p in &cfg.projects {
-                println!("project: {} ({})", graft_core::app_name(p), p.display());
+                println!("project: {} ({}){}", graft_core::app_name(p), p.display(), if cfg.enabled(p) { "" } else { ", switched off" });
             }
             let saved = Saved::load(cfg.projects.first().map(|p| p.as_path()));
             if saved.phones.is_empty() {

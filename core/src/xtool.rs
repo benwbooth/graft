@@ -265,6 +265,64 @@ pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: imp
     }
 }
 
+/// The app's bundle ID (xtool.yml's `bundleID`).
+pub fn bundle_id(project: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(project.join("xtool.yml")).ok()?;
+    t.lines().find_map(|l| {
+        let v = l.trim().strip_prefix("bundleID:")?.trim().trim_matches(|c| c == '"' || c == '\'');
+        (!v.is_empty()).then(|| v.to_string())
+    })
+}
+
+/// The IDs the app is installed under on the phone (None when the phone
+/// can't be asked). A free account's xtool install prefixes xtool.yml's ID
+/// with its team ("XTL-7H5623WC2Z.com.benwbooth.acorn").
+pub fn installed_ids(udid: &str, bundle: &str) -> Option<Vec<String>> {
+    let o = Command::new("timeout").args(["30", "ideviceinstaller", "-u", udid, "list", "--user"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    Some(matching_ids(&String::from_utf8_lossy(&o.stdout), bundle))
+}
+
+/// From `ideviceinstaller list` lines ("ID, \"1.0\", \"Name\""): the IDs
+/// that are `bundle` or end in ".`bundle`".
+pub fn matching_ids(list: &str, bundle: &str) -> Vec<String> {
+    let suffix = format!(".{bundle}");
+    list.lines()
+        .filter_map(|l| l.split(',').next().map(str::trim))
+        .filter(|id| *id == bundle || id.ends_with(&suffix))
+        .map(String::from)
+        .collect()
+}
+
+/// Takes the app off the phone (with its data). Ok when it's gone, also
+/// when it wasn't there.
+pub fn uninstall(udid: &str, bundle: &str) -> Result<(), String> {
+    let unreachable = |detail: &str| {
+        if detail.is_empty() { "couldn't reach the phone; unlock it and keep it plugged in".to_string() } else { format!("couldn't reach the phone ({detail})") }
+    };
+    let ids = installed_ids(udid, bundle).ok_or_else(|| unreachable(""))?;
+    let mut text = String::new();
+    for id in &ids {
+        let o = Command::new("timeout")
+            .args(["120", "ideviceinstaller", "-u", udid, "uninstall", id])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("can't run ideviceinstaller ({e})"))?;
+        text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    }
+    match installed_ids(udid, bundle) {
+        Some(left) if left.is_empty() => Ok(()),
+        Some(_) => Err(last_line(&text).unwrap_or_else(|| "the phone kept it".into())),
+        None => Err(unreachable(&last_line(&text).unwrap_or_default())),
+    }
+}
+
+fn last_line(t: &str) -> Option<String> {
+    t.lines().map(str::trim).filter(|l| !l.is_empty()).last().map(String::from)
+}
+
 /// The folders a build reads: the project, plus each folder listed in its
 /// `.graft-watch` (one per line, relative to the project; `#` comments), such
 /// as a Rust backend in a sibling checkout.
@@ -357,6 +415,13 @@ pub fn is_ref_change(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_ids_on_the_phone() {
+        let list = "CFBundleIdentifier, CFBundleShortVersionString, CFBundleDisplayName\nXTL-7H5623WC2Z.com.benwbooth.acorn, \"1.0.0\", \"Acorn\"\nXTL-7H5623WC2Z.com.benwbooth.avistream, \"1.0.0\", \"avistream\"\ncom.benwbooth.avistreamer, \"1\", \"x\"\n";
+        assert_eq!(matching_ids(list, "com.benwbooth.avistream"), vec!["XTL-7H5623WC2Z.com.benwbooth.avistream"]);
+        assert_eq!(matching_ids(list, "com.benwbooth.nope"), Vec::<String>::new());
+    }
 
     #[test]
     fn progress_and_text() {

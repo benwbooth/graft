@@ -89,6 +89,14 @@ impl ffi::Graft {
         self.rust().engine.as_ref().map(|e| e.install_now(only.as_deref())).unwrap_or(false)
     }
 
+    pub fn set_enabled(self: Pin<&mut Self>, project: &QString, on: bool) {
+        let project = std::path::PathBuf::from(project.to_string());
+        if let Some(e) = self.rust().engine.clone() {
+            // Saves the config and starts installs/removals: not here.
+            std::thread::spawn(move || e.set_enabled(&project, on));
+        }
+    }
+
     pub fn save_config(self: Pin<&mut Self>, json: &QString) {
         let Ok(c) = serde_json::from_str::<Config>(&json.to_string()) else { return };
         if let Some(e) = self.rust().engine.clone() {

@@ -24,6 +24,10 @@ Rust + Qt Quick (cxx-qt).
   (an older single `project` key still works). State (per phone, per app) and logs:
   `~/.local/state/graft/`.
 - `graft-cli install [project]` installs every project, or just the one named.
+- Each app has an on/off switch (Settings; `disabled` in the config). Turning one off takes it
+  off the phones plugged in (`ideviceinstaller uninstall` with xtool.yml's `bundleID`), and off
+  any other phone graft installed it on when that phone is next plugged in; turning it on
+  installs it right away.
 - The project is built with its own `scripts/xtool` if it has one, else `xtool` on PATH.
 
 ```bash
