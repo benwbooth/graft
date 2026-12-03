@@ -22,9 +22,7 @@ fn main() {
                     println!("  {} more install(s) waiting", live["queued"]);
                 }
                 for a in live["apps"].as_array().into_iter().flatten() {
-                    let waiting: Vec<&str> = a["waitingOn"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).collect();
-                    println!("  {} ({}): build {}{}", a["name"].as_str().unwrap_or("?"), a["path"].as_str().unwrap_or(""), a["buildId"].as_str().filter(|b| !b.is_empty()).unwrap_or("?"),
-                        if waiting.is_empty() { String::new() } else { format!(", waiting for uncommitted edits in {} to be committed", waiting.join(", ")) });
+                    println!("  {} ({}): build {}", a["name"].as_str().unwrap_or("?"), a["path"].as_str().unwrap_or(""), a["buildId"].as_str().filter(|b| !b.is_empty()).unwrap_or("?"));
                 }
                 for p in live["phones"].as_array().into_iter().flatten() {
                     println!("  {}: {}", p["name"].as_str().unwrap_or("?"), if p["attached"] == true { "plugged in" } else { "not plugged in" });

@@ -248,7 +248,7 @@ ApplicationWindow {
                     GLabel { text: "graft"; font.pixelSize: Theme.large; font.weight: Font.Bold }
                     GLabel {
                         Layout.fillWidth: true
-                        text: "Keeps " + win.appName + " on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls " + (win.apps.length > 1 ? "each app" : "it") + " before the free 7-day signing runs out, and whenever " + (win.apps.length > 1 ? "its project" : "the project") + " gets new commits."
+                        text: "Keeps " + win.appName + " on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls " + (win.apps.length > 1 ? "each app" : "it") + " before the free 7-day signing runs out, and whenever " + (win.apps.length > 1 ? "its project" : "the project") + " changes."
                         color: Theme.fgSecondary
                         font.pixelSize: Theme.small
                         wrapMode: Text.WordWrap
@@ -388,10 +388,8 @@ ApplicationWindow {
                                         : (a.expired ? "Plug it in to reinstall. " : a.expiresText.charAt(0).toUpperCase() + a.expiresText.slice(1) + " · ")
                                           + "installed " + a.installedText
                                           + (!a.buildId ? "" : a.upToDate ? " · up to date"
-                                             : a.installedBuild.endsWith("+edits") && a.installedBuild.startsWith(a.buildId) ? " · with edits not committed yet"
-                                             : " · there are new commits")
+                                             : " · the project has changed since")
                                           + (a.queued ? " · install waiting" : "")
-                                          + (info.waitingOn && info.waitingOn.length ? " · waiting for edits in " + info.waitingOn.join(", ") + " to be committed" : "")
                                 }
                                 GLabel {
                                     visible: a.lastError !== "" && a.lastErrorKind !== "signIn" && !a.installing && !a.removing && (off === (a.lastErrorKind === "remove"))
@@ -570,7 +568,7 @@ ApplicationWindow {
                 text: "A free Apple ID signs apps for <b>7 days</b>; after that the app won't open until it's installed again.<br><br>"
                     + "graft watches for your iPhone on USB. When it's plugged in, every app (" + win.appName + ") installed more than "
                     + (win.cfg.refreshAfterHours || 20) + " hours ago is built with xtool and installed again, one at a time.<br><br>"
-                    + "While the phone is plugged in, a commit to a project installs that app a few seconds later. Saved edits don't; graft waits until they're committed.<br><br>"
+                    + "While the phone is plugged in, any change to a project (a saved edit or a commit) installs that app a few seconds later.<br><br>"
                     + "Each app has a switch in Settings. Turn it off and graft takes the app off your iPhone (right away if it's plugged in, else next time); turn it on and graft installs it right away.<br><br>"
                     + "If the phone hasn't been plugged in and the app is about to expire, graft reminds you. When Apple asks for your password again, graft tells you and <b>Sign In to Apple…</b> opens a terminal for it.<br><br>"
                     + "Closing the window keeps graft running in the tray."

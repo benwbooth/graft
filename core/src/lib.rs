@@ -3,10 +3,8 @@
 //!
 //! A free Apple ID signs apps for 7 days. Whenever a phone is plugged in
 //! over USB, graft reinstalls each project whose last install is older
-//! than `refresh_after_hours` or that has new commits; while it stays
-//! plugged in, new commits are installed too. Only commits count: saved
-//! edits never trigger an install, and an install waits while any of the
-//! project's folders has uncommitted edits (a build would mix them in).
+//! than `refresh_after_hours` or that changed since; while it stays
+//! plugged in, every change (a saved edit or a commit) is installed too.
 //! Installs run one at a time (the rest wait in a queue). Phones whose
 //! apps are close to expiring and not plugged in get a reminder.
 
@@ -305,8 +303,6 @@ pub enum Update {
 #[derive(Default)]
 struct Project {
     build_id: String,
-    /// Its folders with uncommitted edits holding up an install.
-    waiting_on: Vec<PathBuf>,
 }
 
 /// An install waiting for the one running to finish.
@@ -370,7 +366,7 @@ impl Engine {
         }
     }
 
-    /// Starts watching usbmuxd, and a check every 10 minutes (new commits
+    /// Starts watching usbmuxd, and a check every 10 minutes (changes
     /// while plugged in, expiry reminders).
     pub fn start(&self) {
         let e = self.clone();
@@ -483,40 +479,39 @@ impl Engine {
         }
     }
 
-    /// Watches for commits: a commit (or checkout) in the repository of a
-    /// project or of any folder it lists installs that project's new
-    /// version on the phones plugged in, a couple of seconds after it
-    /// settles. Only the git folders are watched, not the working trees.
+    /// Watches the projects and the folders they list (.graft-watch): any
+    /// saved edit or commit installs that project's new version on the
+    /// phones plugged in, a couple of seconds after the changes settle.
+    /// Files git ignores (build output, target/) don't count.
     fn watch_projects(&self) {
         use notify::{RecursiveMode, Watcher};
         let (tx, rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
-        // Watched git folder → the projects that read from that repository.
+        // Watched folder → the projects built from it.
         let mut watched: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
         let mut watcher = match notify::recommended_watcher(move |ev| {
             let _ = tx.send(ev);
         }) {
             Ok(w) => w,
             Err(e) => {
-                self.log(format!("Can't watch the projects for commits ({e}); checking every 10 minutes instead"));
+                self.log(format!("Can't watch the projects for changes ({e}); checking every 10 minutes instead"));
                 return;
             }
         };
+        // Changed paths since the last look, and the projects with a commit.
+        let mut pending: BTreeSet<PathBuf> = BTreeSet::new();
         let mut committed: BTreeSet<PathBuf> = BTreeSet::new();
         let mut last_check: Option<std::time::Instant> = None;
         let debug = std::env::var_os("GRAFT_DEBUG_WATCH").is_some();
         loop {
-            // The repositories of each project and the folders it lists
-            // (.graft-watch), again every minute in case any changed.
+            // Again every minute in case the projects or their lists changed.
             if last_check.map_or(true, |t| t.elapsed() > Duration::from_secs(60)) {
                 last_check = Some(std::time::Instant::now());
                 let mut want: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
                 for project in self.projects() {
                     for d in xtool::sources(&project) {
-                        for r in xtool::ref_dirs(&d) {
-                            let v = want.entry(r).or_default();
-                            if !v.contains(&project) {
-                                v.push(project.clone());
-                            }
+                        let v = want.entry(d).or_default();
+                        if !v.contains(&project) {
+                            v.push(project.clone());
                         }
                     }
                 }
@@ -530,9 +525,7 @@ impl Engine {
                         *v = projects;
                         continue;
                     }
-                    // refs/heads: branches with slashes are folders.
-                    let mode = if d.ends_with("refs/heads") { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
-                    if watcher.watch(&d, mode).is_ok() {
+                    if watcher.watch(&d, RecursiveMode::Recursive).is_ok() {
                         watched.insert(d, projects);
                     }
                 }
@@ -542,21 +535,44 @@ impl Engine {
                     if debug {
                         eprintln!("watch: {:?} {:?}", ev.kind, ev.paths);
                     }
+                    // Only writes count: git (ours included) reading files
+                    // would otherwise look like changes, forever.
                     if matches!(ev.kind, notify::EventKind::Create(_) | notify::EventKind::Modify(_) | notify::EventKind::Remove(_)) {
-                        for p in ev.paths.iter().filter(|p| xtool::is_ref_change(p)) {
-                            for (d, projects) in &watched {
-                                if p.starts_with(d) {
-                                    committed.extend(projects.iter().cloned());
+                        for p in ev.paths {
+                            match xtool::git_internal(&p) {
+                                Some(true) => {
+                                    for (d, projects) in &watched {
+                                        if p.starts_with(d) {
+                                            committed.extend(projects.iter().cloned());
+                                        }
+                                    }
                                 }
+                                Some(false) => {}
+                                None if pending.len() < 5000 => {
+                                    pending.insert(p);
+                                }
+                                None => {}
                             }
                         }
                     }
                 }
                 Ok(Err(_)) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    for project in std::mem::take(&mut committed) {
+                    // Settled for 2 s: which projects got changes git doesn't ignore?
+                    let mut changed = std::mem::take(&mut committed);
+                    let paths: Vec<PathBuf> = std::mem::take(&mut pending).into_iter().collect();
+                    for (d, projects) in &watched {
+                        if projects.iter().all(|p| changed.contains(p)) {
+                            continue;
+                        }
+                        let mine: Vec<PathBuf> = paths.iter().filter(|p| p.starts_with(d)).cloned().collect();
+                        if !mine.is_empty() && !xtool::not_ignored(d, &mine).is_empty() {
+                            changed.extend(projects.iter().cloned());
+                        }
+                    }
+                    for project in changed {
                         if debug {
-                            eprintln!("watch: settled after a commit for {}", project.display());
+                            eprintln!("watch: settled, {} changed", project.display());
                         }
                         self.project_changed(&project);
                     }
@@ -578,9 +594,9 @@ impl Engine {
         self.changed();
         let attached = self.attached();
         if !attached.is_empty() {
-            self.log(format!("New commits in {} ({build})", app_name(project)));
+            self.log(format!("{} changed ({build})", app_name(project)));
         }
-        // Commits while developing: no notifications for each one (the
+        // Edits while developing: no notifications for each one (the
         // window and the tray icon still show how it went).
         for udid in &attached {
             self.consider(udid, project, false, true);
@@ -655,7 +671,6 @@ impl Engine {
             let a = phone.app(project);
             let failed_recently = a.last_error_kind == "remove" && now() - a.last_attempt < 3600;
             if !force && (a.installed_at == 0 || failed_recently) {
-                self.set_waiting(project, Vec::new());
                 return;
             }
         } else if !force {
@@ -670,19 +685,8 @@ impl Engine {
             // change, a replug... or an hour.
             let failed_recently = !a.last_error.is_empty() && a.last_attempt_build == build && now() - a.last_attempt < 3600;
             if !(old || changed) || failed_recently {
-                self.set_waiting(project, Vec::new());
                 return;
             }
-            // Uncommitted edits would go into the build: wait for them to
-            // be committed (that commit starts the install). Unless the app
-            // is about to expire: a working app with them beats none.
-            let dirty = xtool::uncommitted(project);
-            let expiring = a.installed_at != 0 && a.expires_at() - now() < cfg.remind_hours as i64 * 3600;
-            if !dirty.is_empty() && !expiring {
-                self.set_waiting(project, dirty);
-                return;
-            }
-            self.set_waiting(project, Vec::new());
         }
         // Claim xtool under one lock: an automatic install and "Install
         // Now", or two projects, can all get here (one xtool at a time).
@@ -691,7 +695,7 @@ impl Engine {
             if i.running.is_some() {
                 // Runs once the current install ends (re-checked then
                 // unless forced), even when it's this same one: new
-                // commits during it get a look afterwards.
+                // changes during it get a look afterwards.
                 match i.queue.iter_mut().find(|j| j.udid == udid && j.project == project) {
                     Some(j) => {
                         j.force |= force;
@@ -788,24 +792,6 @@ impl Engine {
         self.next_job(false);
     }
 
-    /// Records (and logs, when it changes) the folders an install waits on.
-    fn set_waiting(&self, project: &Path, dirty: Vec<PathBuf>) {
-        let new = {
-            let mut i = self.inner.lock();
-            let p = i.project(project);
-            if p.waiting_on == dirty {
-                return;
-            }
-            p.waiting_on = dirty.clone();
-            !dirty.is_empty()
-        };
-        if new {
-            let names: Vec<String> = dirty.iter().map(|d| short_path(d)).collect();
-            self.log(format!("Waiting for uncommitted edits to be committed before installing {}: {}", app_name(project), names.join(", ")));
-        }
-        self.changed();
-    }
-
     /// Install now on the phone plugged in (the first one, if several):
     /// `project`, or every project when None.
     pub fn install_now(&self, project: Option<&Path>) -> bool {
@@ -832,9 +818,6 @@ impl Engine {
     fn install(&self, udid: &str, project: &Path, cfg: &Config, name: &str, quiet: bool) {
         let app = app_name(project);
         let build = xtool::build_id(project).unwrap_or_default();
-        // (Install Now, or an app about to expire, can build with
-        // uncommitted edits.)
-        let dirty_before = !xtool::uncommitted(project).is_empty();
         {
             let mut i = self.inner.lock();
             i.stage = "Starting".into();
@@ -866,10 +849,6 @@ impl Engine {
                 e.log(t);
             }
         });
-        // Uncommitted edits before or during the build may be in it: then
-        // it isn't the commit, and committing them installs again.
-        let mixed = dirty_before || !xtool::uncommitted(project).is_empty();
-        let installed = if mixed { format!("{build}+edits") } else { build.clone() };
         let t = now();
         {
             let mut i = self.inner.lock();
@@ -884,7 +863,7 @@ impl Engine {
             match &result {
                 Ok(_) => {
                     a.installed_at = t;
-                    a.installed_build = installed.clone();
+                    a.installed_build = build.clone();
                     a.last_error.clear();
                     a.last_error_kind.clear();
                 }
@@ -977,13 +956,11 @@ impl Engine {
         let apps: Vec<Value> = projects
             .iter()
             .map(|p| {
-                let s = i.projects.get(p);
                 json!({
                     "project": project_key(p),
                     "path": short_path(p),
                     "name": app_name(p),
                     "buildId": build_of(p),
-                    "waitingOn": s.map(|s| s.waiting_on.iter().map(|d| short_path(d)).collect::<Vec<_>>()).unwrap_or_default(),
                     "enabled": i.config.enabled(p),
                     "running": i.running.as_ref().is_some_and(|(_, rp)| rp == p),
                     "queued": i.queue.iter().any(|j| &j.project == p),
