@@ -28,8 +28,11 @@ ApplicationWindow {
     readonly property bool running: !!st.running
     readonly property var plugged: phones.filter(p => p.attached)
     readonly property int remindHours: cfg.remindHours || 36
-    readonly property bool signInNeeded: phones.some(p => p.lastErrorKind === "signIn")
-    readonly property bool warn: signInNeeded || phones.some(p => p.expired || (p.hoursLeft >= 0 && p.hoursLeft < remindHours))
+    readonly property var apps: st.apps || []
+    // Every app on every phone, flattened.
+    readonly property var installs: phones.reduce((all, p) => all.concat((p.apps || []).map(a => Object.assign({ phone: p }, a))), [])
+    readonly property bool signInNeeded: installs.some(a => a.lastErrorKind === "signIn")
+    readonly property bool warn: signInNeeded || installs.some(a => a.expired || (a.hoursLeft >= 0 && a.hoursLeft < remindHours))
     property string logText: ""
     property bool quitting: false
     readonly property color caution: "#ff9f0a"
@@ -64,13 +67,20 @@ ApplicationWindow {
     function quitApp() { quitting = true; Qt.quit() }
 
     function summary() {
-        if (running) return "Installing " + appName + "… " + (st.stage || "") + (st.percent ? " " + st.percent + "%" : "")
+        if (running) return "Installing " + (st.runningApp || appName) + "… " + (st.stage || "") + (st.percent ? " " + st.percent + "%" : "")
+            + (st.queued ? " (" + st.queued + " more waiting)" : "")
         if (!phones.length) return "Plug your iPhone in to install " + appName
+        if (!apps.length) return "Add an xtool project in graft's settings"
         const p = plugged.length ? plugged[0] : phones[0]
-        if (p.lastErrorKind === "signIn") return "Sign in to Apple again to keep " + appName + " installed"
-        if (!p.installedAt) return appName + " isn't on " + p.name + " yet"
-        if (p.expired) return appName + " expired on " + p.name + ". Plug it in"
-        return appName + " on " + p.name + " works until " + p.expiresDate
+        const list = p.apps || []
+        if (list.some(a => a.lastErrorKind === "signIn")) return "Sign in to Apple again to keep " + appName + " installed"
+        const missing = list.filter(a => !a.installedAt)
+        if (missing.length) return missing.map(a => a.app).join(", ") + (missing.length > 1 ? " aren't" : " isn't") + " on " + p.name + " yet"
+        const expired = list.filter(a => a.expired)
+        if (expired.length) return expired.map(a => a.app).join(", ") + " expired on " + p.name + ". Plug it in"
+        // The one that runs out first.
+        const first = list.slice().sort((a, b) => a.expiresAt - b.expiresAt)[0]
+        return (list.length > 1 ? "Apps on " + p.name + " work until " : first.app + " on " + p.name + " works until ") + first.expiresDate
     }
 
     function saveConfig(changes) {
@@ -93,8 +103,8 @@ ApplicationWindow {
             Platform.MenuSeparator {}
             Platform.MenuItem {
                 text: win.running ? "Installing…" : "Install " + win.appName + " Now"
-                enabled: !win.running && win.plugged.length > 0
-                onTriggered: graft.installNow()
+                enabled: !win.running && win.plugged.length > 0 && win.apps.length > 0
+                onTriggered: graft.installNow("")
             }
             Platform.MenuItem { text: "Open graft"; onTriggered: win.showWindow() }
             Platform.MenuItem { text: "Sign In to Apple…"; onTriggered: graft.signIn() }
@@ -234,7 +244,7 @@ ApplicationWindow {
                     GLabel { text: "graft"; font.pixelSize: Theme.large; font.weight: Font.Bold }
                     GLabel {
                         Layout.fillWidth: true
-                        text: "Keeps " + win.appName + " on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls it before the free 7-day signing runs out, and whenever the project changes."
+                        text: "Keeps " + win.appName + " on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls " + (win.apps.length > 1 ? "each app" : "it") + " before the free 7-day signing runs out, and whenever " + (win.apps.length > 1 ? "its project" : "the project") + " gets new commits."
                         color: Theme.fgSecondary
                         font.pixelSize: Theme.small
                         wrapMode: Text.WordWrap
@@ -286,74 +296,102 @@ ApplicationWindow {
                     id: card
                     required property var modelData
                     readonly property var p: modelData
-                    readonly property bool soon: p.hoursLeft >= 0 && p.hoursLeft < win.remindHours
-                    readonly property color tone: p.expired ? Theme.danger : soon ? win.caution : (Theme.dark ? Theme.good : "#248a3d")
-                    readonly property bool installingHere: win.running && win.st.running === p.udid
                     ColumnLayout {
                         Layout.fillWidth: true
                         Layout.margins: 16
-                        spacing: 10
+                        spacing: 12
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 12
                             GIcon { name: "phone|smartphone|phone-symbolic"; size: 32; tint: Theme.fgSecondary }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 1
-                                GLabel { text: p.name; font.pixelSize: Theme.title; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                                GLabel {
-                                    Layout.fillWidth: true
-                                    text: card.installingHere ? "Installing " + win.appName + "…"
-                                        : !p.installedAt ? win.appName + " isn't installed yet"
-                                        : p.expired ? win.appName + " expired " + p.expiresText
-                                        : win.appName + " works until " + p.expiresDate
-                                    color: card.installingHere ? Theme.fgSecondary : p.installedAt ? card.tone : Theme.fgSecondary
-                                }
-                            }
+                            GLabel { text: p.name; font.pixelSize: Theme.title; font.weight: Font.DemiBold; Layout.fillWidth: true }
                             Pill {
                                 text: p.attached ? "Plugged in" : "Not plugged in"
                                 tone: p.attached ? Theme.good : Theme.fgSecondary
                             }
                         }
-                        // Signing left, out of 7 days (or install progress).
-                        Rectangle {
-                            Layout.fillWidth: true
-                            implicitHeight: 6
-                            radius: 3
-                            color: Theme.field
-                            visible: card.installingHere || p.installedAt > 0
-                            Rectangle {
-                                height: parent.height
-                                radius: 3
-                                color: card.installingHere ? Theme.accent : card.tone
-                                width: parent.width * (card.installingHere ? (win.st.percent || 0) / 100
-                                    : Math.max(0, Math.min(1, p.hoursLeft / 168)))
-                                Behavior on width { NumberAnimation { duration: Theme.normal } }
-                            }
-                        }
                         GLabel {
-                            Layout.fillWidth: true
-                            font.pixelSize: Theme.small
+                            visible: !(p.apps || []).length
+                            text: "No projects yet: add one in Settings."
                             color: Theme.fgSecondary
-                            wrapMode: Text.WordWrap
-                            elide: Text.ElideNone
-                            text: card.installingHere ? (win.st.stage || "Starting") + (win.st.percent ? " · " + win.st.percent + "%" : "") + " · keep the phone plugged in"
-                                : !p.installedAt ? (p.attached ? "Choose Install Now, or wait: graft installs by itself." : "Plug it in to install.")
-                                : (p.expired ? "Plug it in to reinstall. " : p.expiresText.charAt(0).toUpperCase() + p.expiresText.slice(1) + " · ")
-                                  + "installed " + p.installedText
-                                  + (!win.st.buildId ? "" : p.upToDate ? " · up to date"
-                                     : p.installedBuild.endsWith("+edits") && p.installedBuild.startsWith(win.st.buildId) ? " · with edits not committed yet"
-                                     : " · there are new commits")
-                                  + (win.st.waitingOn && win.st.waitingOn.length ? " · waiting for edits in " + win.st.waitingOn.join(", ") + " to be committed" : "")
-                        }
-                        GLabel {
-                            visible: p.lastError !== "" && p.lastErrorKind !== "signIn" && !card.installingHere
-                            Layout.fillWidth: true
                             font.pixelSize: Theme.small
-                            color: Theme.danger
-                            wrapMode: Text.WordWrap
-                            elide: Text.ElideNone
-                            text: "Last try " + p.lastAttemptText + " failed: " + p.lastError
+                        }
+                        // One block per app on this phone.
+                        Repeater {
+                            model: p.apps || []
+                            delegate: ColumnLayout {
+                                id: appRow
+                                required property var modelData
+                                readonly property var a: modelData
+                                readonly property bool soon: a.hoursLeft >= 0 && a.hoursLeft < win.remindHours
+                                readonly property color tone: a.expired ? Theme.danger : soon ? win.caution : (Theme.dark ? Theme.good : "#248a3d")
+                                readonly property var info: win.apps.find(x => x.project === a.project) || {}
+                                Layout.fillWidth: true
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    GLabel {
+                                        Layout.fillWidth: true
+                                        text: a.installing ? "Installing " + a.app + "…"
+                                            : !a.installedAt ? a.app + " isn't installed yet"
+                                            : a.expired ? a.app + " expired " + a.expiresText
+                                            : a.app + " works until " + a.expiresDate
+                                        font.weight: Font.Medium
+                                        color: a.installing ? Theme.fg : a.installedAt ? appRow.tone : Theme.fgSecondary
+                                    }
+                                    GButton {
+                                        visible: p.attached
+                                        text: a.queued ? "Waiting" : "Install"
+                                        capsule: true
+                                        flat: false
+                                        enabled: !a.installing && !a.queued
+                                        tip: a.queued ? a.app + " installs after the one running now" : "Build " + a.app + " and install it on " + p.name + " now"
+                                        onClicked: graft.installNow(a.project)
+                                    }
+                                }
+                                // Signing left, out of 7 days (or install progress).
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 6
+                                    radius: 3
+                                    color: Theme.field
+                                    visible: a.installing || a.installedAt > 0
+                                    Rectangle {
+                                        height: parent.height
+                                        radius: 3
+                                        color: a.installing ? Theme.accent : appRow.tone
+                                        width: parent.width * (a.installing ? (win.st.percent || 0) / 100
+                                            : Math.max(0, Math.min(1, a.hoursLeft / 168)))
+                                        Behavior on width { NumberAnimation { duration: Theme.normal } }
+                                    }
+                                }
+                                GLabel {
+                                    Layout.fillWidth: true
+                                    font.pixelSize: Theme.small
+                                    color: Theme.fgSecondary
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: a.installing ? (win.st.stage || "Starting") + (win.st.percent ? " · " + win.st.percent + "%" : "") + " · keep the phone plugged in"
+                                        : !a.installedAt ? (a.queued ? "Installs after the one running now." : p.attached ? "Choose Install, or wait: graft installs by itself." : "Plug it in to install.")
+                                        : (a.expired ? "Plug it in to reinstall. " : a.expiresText.charAt(0).toUpperCase() + a.expiresText.slice(1) + " · ")
+                                          + "installed " + a.installedText
+                                          + (!a.buildId ? "" : a.upToDate ? " · up to date"
+                                             : a.installedBuild.endsWith("+edits") && a.installedBuild.startsWith(a.buildId) ? " · with edits not committed yet"
+                                             : " · there are new commits")
+                                          + (a.queued ? " · install waiting" : "")
+                                          + (info.waitingOn && info.waitingOn.length ? " · waiting for edits in " + info.waitingOn.join(", ") + " to be committed" : "")
+                                }
+                                GLabel {
+                                    visible: a.lastError !== "" && a.lastErrorKind !== "signIn" && !a.installing
+                                    Layout.fillWidth: true
+                                    font.pixelSize: Theme.small
+                                    color: Theme.danger
+                                    wrapMode: Text.WordWrap
+                                    elide: Text.ElideNone
+                                    text: "Last try " + a.lastAttemptText + " failed: " + a.lastError
+                                }
+                            }
                         }
                     }
                 }
@@ -365,10 +403,10 @@ ApplicationWindow {
                 spacing: 8
                 PushButton {
                     primary: true
-                    text: win.running ? "Installing…" : "Install Now"
-                    enabled: !win.running && win.plugged.length > 0
-                    tip: win.plugged.length ? "Build " + win.appName + " and install it on the phone now" : "Plug your iPhone in first"
-                    onClicked: graft.installNow()
+                    text: win.running ? "Installing…" : win.apps.length > 1 ? "Install All Now" : "Install Now"
+                    enabled: !win.running && win.plugged.length > 0 && win.apps.length > 0
+                    tip: win.plugged.length ? "Build " + win.appName + " and install " + (win.apps.length > 1 ? "them, one after another," : "it") + " on the phone now" : "Plug your iPhone in first"
+                    onClicked: graft.installNow("")
                 }
                 PushButton {
                     text: "Sign In to Apple…"
@@ -386,10 +424,23 @@ ApplicationWindow {
             // ---- settings ----
             SectionTitle { text: "Settings" }
             Group {
+                Repeater {
+                    model: win.apps
+                    delegate: Row_ {
+                        required property var modelData
+                        title: modelData.name
+                        detail: modelData.path
+                        PushButton {
+                            text: "Remove"
+                            tip: "Stop keeping " + modelData.name + " installed (it stays on the phone until it expires)"
+                            onClicked: win.saveConfig({ projects: (win.cfg.projects || []).filter(p => p !== modelData.project) })
+                        }
+                    }
+                }
                 Row_ {
-                    title: "Project"
-                    detail: win.cfg.project || ""
-                    PushButton { text: "Choose…"; tip: "Pick the xtool project folder (it has an xtool.yml)"; onClicked: folderDialog.open() }
+                    title: win.apps.length ? "Add another app" : "Project"
+                    detail: "An xtool project folder (it has an xtool.yml). Each is installed on its own, one at a time."
+                    PushButton { text: "Add…"; tip: "Pick an xtool project folder to keep installed too"; onClicked: folderDialog.open() }
                 }
                 Row_ {
                     title: "Install when plugged in"
@@ -473,8 +524,12 @@ ApplicationWindow {
 
     Platform.FolderDialog {
         id: folderDialog
-        title: "Choose the xtool project"
-        onAccepted: win.saveConfig({ project: decodeURIComponent(folder.toString().replace(/^file:\/\//, "")) })
+        title: "Add an xtool project"
+        onAccepted: {
+            const path = decodeURIComponent(folder.toString().replace(/^file:\/\//, ""))
+            const list = (win.cfg.projects || []).filter(p => p !== path)
+            win.saveConfig({ projects: list.concat([path]) })
+        }
     }
 
     Popup {
@@ -495,9 +550,9 @@ ApplicationWindow {
                 textFormat: Text.StyledText
                 lineHeight: 1.15
                 text: "A free Apple ID signs apps for <b>7 days</b>; after that the app won't open until it's installed again.<br><br>"
-                    + "graft watches for your iPhone on USB. When it's plugged in and " + win.appName + " was installed more than "
-                    + (win.cfg.refreshAfterHours || 20) + " hours ago, graft builds it with xtool and installs it.<br><br>"
-                    + "While the phone is plugged in, every change to the project (an edit or a commit) is installed a few seconds later.<br><br>"
+                    + "graft watches for your iPhone on USB. When it's plugged in, every app (" + win.appName + ") installed more than "
+                    + (win.cfg.refreshAfterHours || 20) + " hours ago is built with xtool and installed again, one at a time.<br><br>"
+                    + "While the phone is plugged in, a commit to a project installs that app a few seconds later. Saved edits don't; graft waits until they're committed.<br><br>"
                     + "If the phone hasn't been plugged in and the app is about to expire, graft reminds you. When Apple asks for your password again, graft tells you and <b>Sign In to Apple…</b> opens a terminal for it.<br><br>"
                     + "Closing the window keeps graft running in the tray."
             }

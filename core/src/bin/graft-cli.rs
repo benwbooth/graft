@@ -2,7 +2,8 @@
 //!
 //!   graft-cli status     the phones graft knows and when each expires
 //!   graft-cli watch      do what the tray app does, printing as it goes
-//!   graft-cli install    install now on the phone plugged in, then exit
+//!   graft-cli install [project]   install now (every project, or one) on
+//!                                 the phone plugged in, then exit
 
 use graft_core::{Engine, Saved, Update};
 use std::sync::mpsc;
@@ -12,15 +13,26 @@ fn main() {
     match cmd.as_str() {
         "status" => {
             if let Some(live) = live_status() {
-                println!("graft is running: usbmuxd {}, build {}, {}", if live["usbmuxd"] == true { "ok" } else { "not answering" }, live["buildId"].as_str().unwrap_or("?"),
-                    match live["running"].as_str() { Some(_) => format!("installing ({} {}%)", live["stage"].as_str().unwrap_or(""), live["percent"]), None => "idle".into() });
-                for p in live["phones"].as_array().into_iter().flatten() {
-                    println!("  {}: {}, installed {} ({}), {}", p["name"].as_str().unwrap_or("?"), if p["attached"] == true { "plugged in" } else { "not plugged in" },
-                        p["installedText"].as_str().unwrap_or(""), p["installedBuild"].as_str().unwrap_or(""), if p["upToDate"] == true { "up to date" } else { "out of date" });
+                println!("graft is running: usbmuxd {}, {}", if live["usbmuxd"] == true { "ok" } else { "not answering" },
+                    match live["runningApp"].as_str() {
+                        Some(app) => format!("installing {app} ({} {}%)", live["stage"].as_str().unwrap_or(""), live["percent"]),
+                        None => "idle".into(),
+                    });
+                if live["queued"].as_u64().unwrap_or(0) > 0 {
+                    println!("  {} more install(s) waiting", live["queued"]);
                 }
-                let waiting: Vec<&str> = live["waitingOn"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).collect();
-                if !waiting.is_empty() {
-                    println!("  waiting for uncommitted edits to be committed: {}", waiting.join(", "));
+                for a in live["apps"].as_array().into_iter().flatten() {
+                    let waiting: Vec<&str> = a["waitingOn"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).collect();
+                    println!("  {} ({}): build {}{}", a["name"].as_str().unwrap_or("?"), a["path"].as_str().unwrap_or(""), a["buildId"].as_str().filter(|b| !b.is_empty()).unwrap_or("?"),
+                        if waiting.is_empty() { String::new() } else { format!(", waiting for uncommitted edits in {} to be committed", waiting.join(", ")) });
+                }
+                for p in live["phones"].as_array().into_iter().flatten() {
+                    println!("  {}: {}", p["name"].as_str().unwrap_or("?"), if p["attached"] == true { "plugged in" } else { "not plugged in" });
+                    for a in p["apps"].as_array().into_iter().flatten() {
+                        println!("    {}: installed {} ({}), {}{}", a["app"].as_str().unwrap_or("?"), a["installedText"].as_str().unwrap_or(""), a["installedBuild"].as_str().unwrap_or(""),
+                            if a["upToDate"] == true { "up to date" } else { "out of date" },
+                            if a["installing"] == true { ", installing now" } else if a["queued"] == true { ", install waiting" } else { "" });
+                    }
                 }
                 for l in live["log"].as_array().into_iter().flatten().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
                     println!("  | {}", l.as_str().unwrap_or(""));
@@ -28,32 +40,39 @@ fn main() {
                 println!();
             }
             let cfg = graft_core::Config::load();
-            println!("project: {}", cfg.project.display());
-            let saved = Saved::load();
+            for p in &cfg.projects {
+                println!("project: {} ({})", graft_core::app_name(p), p.display());
+            }
+            let saved = Saved::load(cfg.projects.first().map(|p| p.as_path()));
             if saved.phones.is_empty() {
                 println!("no phones yet: plug one in with graft running");
             }
             for p in saved.phones.values() {
-                if p.installed_at == 0 {
-                    println!("{} ({}): never installed", p.name, p.udid);
-                } else {
-                    println!(
-                        "{} ({}): installed {} ({}), expires {} ({})",
-                        p.name,
-                        p.udid,
-                        graft_core::relative(p.installed_at),
-                        p.installed_build,
-                        graft_core::relative(p.expires_at()),
-                        graft_core::fmt_date(p.expires_at())
-                    );
-                }
-                if !p.last_error.is_empty() {
-                    println!("  last attempt failed: {}", p.last_error);
+                println!("{} ({}):", p.name, p.udid);
+                for proj in &cfg.projects {
+                    let a = p.app(proj);
+                    let app = graft_core::app_name(proj);
+                    if a.installed_at == 0 {
+                        println!("  {app}: never installed");
+                    } else {
+                        println!(
+                            "  {app}: installed {} ({}), expires {} ({})",
+                            graft_core::relative(a.installed_at),
+                            a.installed_build,
+                            graft_core::relative(a.expires_at()),
+                            graft_core::fmt_date(a.expires_at())
+                        );
+                    }
+                    if !a.last_error.is_empty() {
+                        println!("    last attempt failed: {}", a.last_error);
+                    }
                 }
             }
         }
         "watch" | "install" => {
             let once = cmd == "install";
+            // `graft-cli install ~/src/acorn`: just that project.
+            let only = std::env::args().nth(2).map(|p| { let p = std::path::PathBuf::from(p); p.canonicalize().unwrap_or(p) });
             let (tx, rx) = mpsc::channel::<Update>();
             let engine = Engine::new(move |u| {
                 let _ = tx.send(u);
@@ -66,11 +85,11 @@ fn main() {
                     Update::Log(l) => println!("{l}"),
                     Update::Changed(v) => {
                         if once {
-                            let running = !v["running"].is_null();
+                            let running = !v["running"].is_null() || v["queued"].as_u64().unwrap_or(0) > 0;
                             if !started && !running {
                                 // Wait for usbmuxd to report the phone.
                                 tries += 1;
-                                if engine.install_now() {
+                                if engine.install_now(only.as_deref()) {
                                     started = true;
                                 } else if tries > 20 {
                                     eprintln!("no phone plugged in over USB");
@@ -79,7 +98,8 @@ fn main() {
                             } else if running {
                                 started = true;
                             } else if started {
-                                let failed = v["phones"].as_array().into_iter().flatten().any(|p| p["attached"].as_bool() == Some(true) && p["lastError"].as_str() != Some(""));
+                                let failed = v["phones"].as_array().into_iter().flatten().filter(|p| p["attached"].as_bool() == Some(true)).flat_map(|p| p["apps"].as_array().cloned().unwrap_or_default())
+                                    .any(|a| a["lastError"].as_str() != Some("") && only.as_ref().map_or(true, |o| a["project"].as_str() == o.to_str()));
                                 std::process::exit(if failed { 1 } else { 0 });
                             }
                         }
@@ -88,7 +108,7 @@ fn main() {
             }
         }
         _ => {
-            println!("graft-cli status | watch | install");
+            println!("graft-cli status | watch | install [project]");
         }
     }
 }

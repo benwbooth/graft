@@ -1,11 +1,13 @@
 # graft
 
-Keeps an [xtool](https://github.com/xtool-org/xtool)-built iOS app installed on your iPhone from Linux.
+Keeps [xtool](https://github.com/xtool-org/xtool)-built iOS apps installed on your iPhone from Linux.
 
 A free Apple ID signs sideloaded apps for 7 days. graft sits in the tray, watches usbmuxd for
 your iPhone, and whenever it's plugged in (overnight while charging) it rebuilds and reinstalls
-the app if the last install is getting old or there are new commits. While the phone stays plugged
-in, new commits are installed too. Only commits count, in the project or in the folders its
+each app whose last install is getting old or whose project has new commits, one at a time (a
+free Apple ID allows 3 sideloaded apps). While the phone stays plugged
+in, new commits are installed too, and only the app whose project (or `.graft-watch` folder)
+changed is reinstalled. Only commits count, in the project or in the folders its
 `.graft-watch` lists: saved edits never start an install, and an install waits while any of those
 folders has uncommitted edits, which the build would otherwise mix in (unless the app is about to
 expire; Install Now always builds the working tree as it is). When the app is close to expiring and the phone hasn't been
@@ -18,7 +20,10 @@ Rust + Qt Quick (cxx-qt).
   `xtool dev run` under `script`, since xtool needs a terminal; parses progress; answers "no" to
   any question and reports it), `lib.rs` (the engine, config, state, notifications).
 - `graft-cli status | watch | install`: the same engine without the window.
-- Config: `~/.config/graft/config.json`. State and logs: `~/.local/state/graft/`.
+- Config: `~/.config/graft/config.json`, with the projects to keep installed in `projects`
+  (an older single `project` key still works). State (per phone, per app) and logs:
+  `~/.local/state/graft/`.
+- `graft-cli install [project]` installs every project, or just the one named.
 - The project is built with its own `scripts/xtool` if it has one, else `xtool` on PATH.
 
 ```bash

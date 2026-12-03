@@ -81,9 +81,12 @@ impl ffi::Graft {
         });
     }
 
-    pub fn install_now(self: Pin<&mut Self>) -> bool {
-        // install_now only looks at what's plugged in and starts a thread.
-        self.rust().engine.as_ref().map(|e| e.install_now()).unwrap_or(false)
+    pub fn install_now(self: Pin<&mut Self>, project: &QString) -> bool {
+        // install_now only looks at what's plugged in and starts a thread
+        // (the due checks it skips read git; a forced install doesn't).
+        let project = project.to_string();
+        let only = (!project.is_empty()).then(|| std::path::PathBuf::from(project));
+        self.rust().engine.as_ref().map(|e| e.install_now(only.as_deref())).unwrap_or(false)
     }
 
     pub fn save_config(self: Pin<&mut Self>, json: &QString) {

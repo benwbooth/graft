@@ -40,9 +40,10 @@ pub mod ffi {
         /// Start watching for phones (once, from the QML).
         #[qinvokable]
         fn start(self: Pin<&mut Graft>);
-        /// Install now on the phone plugged in; false when there's none.
+        /// Install now on the phone plugged in: `project`, or every project
+        /// when ""; false when no phone is plugged in.
         #[qinvokable]
-        fn install_now(self: Pin<&mut Graft>) -> bool;
+        fn install_now(self: Pin<&mut Graft>, project: &QString) -> bool;
         /// Save the settings (graft_core::Config as JSON).
         #[qinvokable]
         fn save_config(self: Pin<&mut Graft>, json: &QString);
