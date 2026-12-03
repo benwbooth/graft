@@ -100,8 +100,11 @@ impl ffi::Graft {
     pub fn sign_in(&self) {
         let Some(e) = self.rust().engine.as_ref() else { return };
         let cmd = e.snapshot()["signInCommand"].as_str().unwrap_or("xtool auth login").to_string();
+        // xtool (SwiftNIO) leaves the terminal non-blocking, so a plain
+        // `read` afterwards fails at once and the window vanished before
+        // the result could be read: reopen /dev/tty (blocking) first.
         let script = format!(
-            "echo 'Sign in with your Apple ID (graft installs with it). Choose 1: Password.'; echo; {cmd}; echo; read -rp 'Done. Press Enter to close this window. ' _"
+            "echo 'Sign in with your Apple ID (graft installs with it). Choose 1: Password.'; echo; {cmd}; rc=$?; exec </dev/tty; stty sane 2>/dev/null; echo; if [ $rc = 0 ]; then echo 'Signed in. graft will retry the install by itself.'; else echo \"Sign-in failed (exit $rc).\"; fi; read -rp 'Press Enter to close this window. ' _"
         );
         let terminal = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty());
         std::thread::spawn(move || {
