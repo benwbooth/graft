@@ -4,7 +4,8 @@
 //!   graft-cli watch      do what the tray app does, printing as it goes
 //!   graft-cli install [project]   install now (every project, or one) on
 //!                                 the phone plugged in, then exit
-//!   graft-cli bookmarks  update the Safari web-app bookmarks on the Mac now
+//!   graft-cli webclips-profile FILE   write the Home Screen web apps
+//!                                 profile (.mobileconfig) to FILE
 
 use graft_core::{Engine, Saved, Update};
 use std::sync::mpsc;
@@ -73,19 +74,16 @@ fn main() {
                 }
             }
         }
-        "bookmarks" => {
+        "webclips-profile" => {
+            let Some(out) = std::env::args().nth(2) else {
+                eprintln!("usage: graft-cli webclips-profile FILE.mobileconfig");
+                std::process::exit(2);
+            };
             let cfg = graft_core::Config::load();
-            if cfg.mac.trim().is_empty() {
-                eprintln!("no Mac set: put \"mac\": \"user@host\" in {}", graft_core::config_dir().join("config.json").display());
-                std::process::exit(1);
-            }
-            let items: Vec<_> = cfg.projects.iter().flat_map(|p| graft_core::bookmarks::listed(p)).collect();
-            for b in &items {
-                println!("  {}  {}", b.title, b.url);
-            }
-            match graft_core::bookmarks::sync(cfg.mac.trim(), &cfg.bookmark_folder, &items) {
-                Ok(true) => println!("updated \"{}\" in Safari on {}", cfg.bookmark_folder, cfg.mac),
-                Ok(false) => println!("\"{}\" on {} already matches", cfg.bookmark_folder, cfg.mac),
+            let clips: Vec<_> = cfg.projects.iter().flat_map(|p| graft_core::webclips::listed(p)).collect();
+            let folder = if cfg.webclip_folder.trim().is_empty() { "Web Apps" } else { cfg.webclip_folder.trim() };
+            match graft_core::webclips::profile(folder, &clips).and_then(|p| std::fs::write(&out, p).map_err(|e| e.to_string())) {
+                Ok(()) => println!("wrote {} web apps to {out}", clips.len()),
                 Err(e) => {
                     eprintln!("{e}");
                     std::process::exit(1);

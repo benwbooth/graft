@@ -8,8 +8,8 @@
 //! Installs run one at a time (the rest wait in a queue). Phones whose
 //! apps are close to expiring and not plugged in get a reminder.
 
-pub mod bookmarks;
 pub mod usbmux;
+pub mod webclips;
 pub mod wifi;
 pub mod xtool;
 
@@ -65,13 +65,10 @@ pub struct Config {
     /// Also install over Wi-Fi when the phone isn't plugged in (it must
     /// have been plugged in once, which turns its Wi-Fi connections on).
     pub wifi: bool,
-    /// A Mac signed in to the same iCloud ("user@host" for ssh): graft
-    /// keeps a Favorites folder of each project's web version
-    /// (.graft-bookmarks) in its Safari, which syncs it to the phone.
-    /// Empty: off.
-    pub mac: String,
-    /// That Favorites folder's name.
-    pub bookmark_folder: String,
+    /// Home Screen icons for each project's web version (.graft-webclips).
+    pub webclips: bool,
+    /// The Home Screen folder graft gathers them into.
+    pub webclip_folder: String,
 }
 
 impl Default for Config {
@@ -85,8 +82,8 @@ impl Default for Config {
             automatic: true,
             remind_hours: 36,
             wifi: true,
-            mac: String::new(),
-            bookmark_folder: "Web Apps".into(),
+            webclips: true,
+            webclip_folder: "Web Apps".into(),
         }
     }
 }
@@ -208,6 +205,11 @@ pub struct Phone {
     pub apps: BTreeMap<String, AppInstall>,
     /// graft turned on the phone's Wi-Fi connections (it shows up on Wi-Fi).
     pub wifi_enabled: bool,
+    /// The web apps profile last sent (its hash), whether the person has
+    /// installed it, and the profile whose icons are gathered in a folder.
+    pub webclips_sent: String,
+    pub webclips_installed: bool,
+    pub webclips_gathered: String,
     /// Older state kept one app's fields on the phone itself (read, never
     /// written; moved into `apps` under the first project).
     #[serde(flatten, skip_serializing)]
@@ -224,10 +226,6 @@ impl Phone {
 #[serde(default)]
 pub struct Saved {
     pub phones: BTreeMap<String, Phone>,
-    /// What was last put in Safari's bookmarks (mac, folder, items), so an
-    /// unchanged list isn't sent again.
-    #[serde(default)]
-    pub bookmarks_sent: String,
 }
 
 impl Saved {
@@ -349,8 +347,8 @@ struct Inner {
     /// The running job takes the app off the phone (the project is off).
     removing: bool,
     queue: VecDeque<Job>,
-    /// Safari bookmarks being sent to the Mac.
-    bookmarks_busy: bool,
+    /// Phones whose web apps are being looked after now.
+    webclips_busy: Vec<String>,
     stage: String,
     percent: u8,
     log: VecDeque<String>,
@@ -382,7 +380,7 @@ impl Engine {
                 running: None,
                 removing: false,
                 queue: VecDeque::new(),
-                bookmarks_busy: false,
+                webclips_busy: Vec::new(),
                 stage: String::new(),
                 percent: 0,
                 log: VecDeque::new(),
@@ -600,6 +598,7 @@ impl Engine {
                         for project in self.projects() {
                             self.consider(&udid, &project, false, false);
                         }
+                        self.sync_webclips(&udid, false);
                     }
                 }
             }
@@ -760,7 +759,6 @@ impl Engine {
     /// Every 10 minutes: reinstall the apps on plugged-in phones that are
     /// due or out of date; remind about unplugged phones close to expiring.
     pub fn tick(&self) {
-        self.sync_bookmarks(false);
         let projects = self.projects();
         for project in &projects {
             let build = xtool::build_id(project).unwrap_or_default();
@@ -772,6 +770,7 @@ impl Engine {
             for project in &projects {
                 self.consider(udid, project, false, false);
             }
+            self.sync_webclips(udid, false);
         }
         let (cfg, phones) = {
             let i = self.inner.lock();
@@ -812,42 +811,89 @@ impl Engine {
         }
     }
 
-    /// Keeps the Safari bookmarks folder on the Mac in step with the
-    /// projects' .graft-bookmarks (on a thread; `force` sends it even when
-    /// nothing changed since last time). Returns false when it's off.
-    pub fn sync_bookmarks(&self, force: bool) -> bool {
+    /// Looks after the Home Screen web apps on a connected phone (on a
+    /// thread): sends the profile when the list changed, notices when it's
+    /// been installed, then gathers the icons into their folder once.
+    /// `force` sends the profile again even if it was sent before.
+    pub fn sync_webclips(&self, udid: &str, force: bool) {
         let cfg = self.config();
-        if cfg.mac.trim().is_empty() {
-            return false;
+        if !cfg.webclips {
+            return;
         }
-        let items: Vec<bookmarks::Bookmark> = cfg.projects.iter().flat_map(|p| bookmarks::listed(p)).collect();
-        let key = format!("{}\n{}\n{}", cfg.mac, cfg.bookmark_folder, items.iter().map(|b| format!("{} {}", b.title, b.url)).collect::<Vec<_>>().join("\n"));
+        let clips: Vec<webclips::WebClip> = cfg.projects.iter().flat_map(|p| webclips::listed(p)).collect();
+        if clips.is_empty() {
+            return;
+        }
+        let Some(usb) = self.connection(udid) else { return };
         {
             let mut i = self.inner.lock();
-            if i.bookmarks_busy || (!force && i.saved.bookmarks_sent == key) {
-                return true;
+            if i.webclips_busy.iter().any(|u| u == udid) {
+                return;
             }
-            i.bookmarks_busy = true;
+            i.webclips_busy.push(udid.to_string());
         }
         let e = self.clone();
+        let udid = udid.to_string();
         std::thread::spawn(move || {
-            let folder = if cfg.bookmark_folder.trim().is_empty() { "Web Apps".to_string() } else { cfg.bookmark_folder.clone() };
-            let r = bookmarks::sync(cfg.mac.trim(), &folder, &items);
-            {
-                let mut i = e.inner.lock();
-                i.bookmarks_busy = false;
-                if r.is_ok() {
-                    i.saved.bookmarks_sent = key;
-                    i.saved.save();
-                }
+            let r = e.webclips_step(&udid, usb, &cfg, &clips, force);
+            e.inner.lock().webclips_busy.retain(|u| u != &udid);
+            if let Err(err) = r {
+                e.log(format!("Home Screen web apps: {err}"));
             }
-            match r {
-                Ok(true) => e.log(format!("Updated the Safari bookmarks folder \"{folder}\" on {} ({} web apps); iCloud brings it to the phone", cfg.mac.trim(), items.len())),
-                Ok(false) => {}
-                Err(err) => e.log(format!("Safari bookmarks: {err}; trying again in 10 minutes")),
-            }
+            e.changed();
         });
-        true
+    }
+
+    fn webclips_step(&self, udid: &str, usb: bool, cfg: &Config, clips: &[webclips::WebClip], force: bool) -> Result<(), String> {
+        let folder = if cfg.webclip_folder.trim().is_empty() { "Web Apps".to_string() } else { cfg.webclip_folder.trim().to_string() };
+        let profile = webclips::profile(&folder, clips)?;
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            profile.hash(&mut h);
+            format!("{:016x}", h.finish())
+        };
+        let phone = self.inner.lock().saved.phones.get(udid).cloned().unwrap_or_default();
+        let name = if phone.name.is_empty() { "iPhone".to_string() } else { phone.name.clone() };
+        let save = |f: &dyn Fn(&mut Phone)| {
+            let mut i = self.inner.lock();
+            if let Some(p) = i.saved.phones.get_mut(udid) {
+                f(p);
+            }
+            i.saved.save();
+        };
+        if force || phone.webclips_sent != key {
+            webclips::send(udid, usb, profile)?;
+            save(&|p| {
+                p.webclips_sent = key.clone();
+                p.webclips_installed = false;
+            });
+            self.log(format!("Sent the web apps ({}) to {name}; install them in Settings", clips.iter().map(|c| c.label.clone()).collect::<Vec<_>>().join(", ")));
+            notify(
+                &format!("Add the web apps to {name}"),
+                "On the phone open Settings: tap \"Profile Downloaded\" near the top (or General › VPN & Device Management), then Install. graft then puts the icons in a folder.",
+                false,
+            );
+            return Ok(());
+        }
+        if !phone.webclips_installed {
+            if !webclips::is_installed(udid, usb)? {
+                return Ok(());
+            }
+            save(&|p| p.webclips_installed = true);
+            self.log(format!("The web apps are installed on {name}"));
+        }
+        if phone.webclips_gathered != key {
+            match webclips::gather(udid, usb, &folder, clips)? {
+                webclips::Gathered::Moved => {
+                    save(&|p| p.webclips_gathered = key.clone());
+                    self.log(format!("Put the web apps in the \"{folder}\" folder on {name}'s Home Screen"));
+                }
+                webclips::Gathered::AlreadyInFolder => save(&|p| p.webclips_gathered = key.clone()),
+                webclips::Gathered::NotFound => {}
+            }
+        }
+        Ok(())
     }
 
     /// Installs `project` on `udid` if it's due (or `force`d), on a worker

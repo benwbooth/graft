@@ -487,25 +487,23 @@ ApplicationWindow {
                     }
                 }
                 Row_ {
-                    title: "Safari bookmarks"
-                    detail: "A Mac on the same iCloud account (user@host, reached by ssh). graft keeps a Favorites folder of each app's web version there (listed in the project's .graft-bookmarks), and Safari syncs it to your iPhone. Empty: off."
-                    GField {
-                        width: Math.round(200 * Theme.pt)
-                        text: win.cfg.mac || ""
-                        placeholderText: "user@mac.local"
-                        tip: "ssh destination of the Mac whose Safari gets the bookmarks"
-                        onEditingFinished: if (text.trim() !== (win.cfg.mac || "")) win.saveConfig({ mac: text.trim() })
+                    title: "Home Screen web apps"
+                    detail: "Icons for each app's web version (listed in the project's .graft-webclips), in one Home Screen folder. graft sends them when the phone connects; install them once in the phone's Settings."
+                    GSwitch {
+                        checked: win.cfg.webclips !== false
+                        tip: "Off: graft doesn't send the web app icons"
+                        onToggled: win.saveConfig({ webclips: checked })
                     }
                 }
                 Row_ {
-                    visible: (win.cfg.mac || "") !== ""
-                    title: "Bookmarks folder"
-                    detail: "The folder's name in Safari's Favorites. Renaming it starts a new folder; remove the old one in Safari."
+                    visible: win.cfg.webclips !== false
+                    title: "Web apps folder"
+                    detail: "The Home Screen folder's name."
                     GField {
                         width: Math.round(200 * Theme.pt)
-                        text: win.cfg.bookmarkFolder || "Web Apps"
-                        tip: "Name of the Favorites folder graft fills"
-                        onEditingFinished: if (text.trim() !== "" && text.trim() !== win.cfg.bookmarkFolder) win.saveConfig({ bookmarkFolder: text.trim() })
+                        text: win.cfg.webclipFolder || "Web Apps"
+                        tip: "Name of the Home Screen folder for the web app icons"
+                        onEditingFinished: if (text.trim() !== "" && text.trim() !== win.cfg.webclipFolder) win.saveConfig({ webclipFolder: text.trim() })
                     }
                 }
                 Row_ {

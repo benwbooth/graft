@@ -16,5 +16,5 @@ plist = "1"
 parking_lot = "0.12"
 notify = { version = "8", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-idevice = { version = "0.1.68", default-features = false, features = ["usbmuxd", "pair", "ring"] }
+idevice = { version = "0.1.68", default-features = false, features = ["usbmuxd", "pair", "ring", "springboardservices"] }
 tokio = { version = "1", features = ["rt", "time"] }
