@@ -219,16 +219,35 @@ pub fn send(udid: &str, usb: bool, profile: Vec<u8>) -> Result<(), String> {
     })
 }
 
-/// One of our web clips: by its URL, or (where SpringBoard leaves the URL
-/// out) by name on an icon that isn't an app.
-fn is_ours(item: &Value, clips: &[WebClip]) -> bool {
-    let Some(d) = item.as_dictionary() else { return false };
-    let s = |k: &str| d.get(k).and_then(|v| v.as_string()).unwrap_or("");
-    let url = [s("webClipURL"), s("URL"), s("url")].into_iter().find(|u| !u.is_empty()).unwrap_or("");
-    if !url.is_empty() {
-        return clips.iter().any(|c| c.url.trim_end_matches('/') == url.trim_end_matches('/'));
+/// A web clip (an icon that isn't an app or a folder) and its name.
+fn clip_name(item: &Value) -> Option<&str> {
+    let d = item.as_dictionary()?;
+    if d.contains_key("bundleIdentifier") || d.contains_key("listType") {
+        return None;
     }
-    s("bundleIdentifier").is_empty() && s("listType").is_empty() && clips.iter().any(|c| c.label == s("displayName"))
+    d.get("displayName").and_then(|v| v.as_string())
+}
+
+fn clip_date(item: &Value) -> Option<std::time::SystemTime> {
+    item.as_dictionary()?.get("iconModDate")?.as_date().map(|d| d.into())
+}
+
+/// Picks our clips out of `items`: SpringBoard reports every web clip's URL
+/// as "/", so they're found by name, and of several with one name (an
+/// older "Add to Home Screen" one) the newest is ours.
+fn ours(items: &[&Value], clips: &[WebClip]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for c in clips {
+        let best = items
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| clip_name(i) == Some(c.label.as_str()))
+            .max_by_key(|(_, i)| clip_date(i));
+        if let Some((n, _)) = best {
+            out.push(n);
+        }
+    }
+    out
 }
 
 pub enum Gathered {
@@ -236,6 +255,15 @@ pub enum Gathered {
     AlreadyInFolder,
     /// Fewer than two of the icons are on the Home Screen yet.
     NotFound,
+}
+
+/// The Home Screen layout as the phone reports it (for looking at).
+pub fn icon_state(udid: &str, usb: bool) -> Result<Value, String> {
+    block_on(async {
+        let p = provider(udid, usb).await?;
+        let mut sb = SpringBoardServicesClient::connect(&p).await.map_err(|e| format!("SpringBoard: {e}"))?;
+        sb.get_icon_state(Some("2")).await.map_err(|e| format!("reading the Home Screen: {e}"))
+    })
 }
 
 /// Moves our web clips (by URL) out of wherever they are into one folder,
@@ -247,41 +275,59 @@ pub fn gather(udid: &str, usb: bool, folder: &str, clips: &[WebClip]) -> Result<
         let mut sb = SpringBoardServicesClient::connect(&p).await.map_err(|e| format!("SpringBoard: {e}"))?;
         let mut state = sb.get_icon_state(Some("2")).await.map_err(|e| format!("reading the Home Screen: {e}"))?;
         let Some(pages) = state.as_array_mut() else { return Err("odd Home Screen layout".into()) };
-        // Already in a folder of their own: leave it be.
-        let in_folder = pages.iter().flat_map(|p| p.as_array().into_iter().flatten()).filter_map(|i| i.as_dictionary()).any(|d| {
-            d.get("listType").and_then(|v| v.as_string()) == Some("folder")
-                && d.get("iconLists").and_then(|v| v.as_array()).into_iter().flatten().flat_map(|l| l.as_array().into_iter().flatten()).any(|i| is_ours(i, clips))
-        });
-        if in_folder {
-            return Ok(Gathered::AlreadyInFolder);
-        }
-        // Pages: index 0 is the dock, then the Home Screen pages.
-        let mut found = Vec::new();
-        let mut first: Option<(usize, usize)> = None;
-        for (pi, page) in pages.iter_mut().enumerate().skip(1) {
-            let Some(items) = page.as_array_mut() else { continue };
-            let mut ii = 0;
-            while ii < items.len() {
-                if is_ours(&items[ii], clips) {
-                    first.get_or_insert((pi, ii));
-                    found.push(items.remove(ii));
-                } else {
-                    ii += 1;
+        // Already in a folder: leave it be.
+        for page in pages.iter() {
+            for item in page.as_array().into_iter().flatten() {
+                let Some(d) = item.as_dictionary() else { continue };
+                if d.get("listType").and_then(|v| v.as_string()) != Some("folder") {
+                    continue;
+                }
+                let inside: Vec<&Value> = d.get("iconLists").and_then(|v| v.as_array()).into_iter().flatten().flat_map(|l| l.as_array().into_iter().flatten()).collect();
+                if ours(&inside, clips).len() >= 2 {
+                    return Ok(Gathered::AlreadyInFolder);
                 }
             }
         }
-        let Some((pi, ii)) = first else { return Ok(Gathered::NotFound) };
-        if found.len() < 2 {
+        // Where each loose icon is: (page, index). Page 0 is the dock.
+        let mut places = Vec::new();
+        let mut loose = Vec::new();
+        for (pi, page) in pages.iter().enumerate().skip(1) {
+            for (ii, item) in page.as_array().into_iter().flatten().enumerate() {
+                places.push((pi, ii));
+                loose.push(item);
+            }
+        }
+        let picked = ours(&loose, clips);
+        if picked.len() < 2 {
             return Ok(Gathered::NotFound);
         }
-        // In the order the list gives.
-        found.sort_by_key(|i| clips.iter().position(|c| is_ours(i, std::slice::from_ref(c))).unwrap_or(usize::MAX));
+        let mut spots: Vec<(usize, usize)> = picked.iter().map(|&n| places[n]).collect();
+        let first = *spots.iter().min().unwrap();
+        // Take them out (from the back, so the indexes stay right), in the
+        // list's order for the folder.
+        let mut taken: Vec<((usize, usize), Value)> = Vec::new();
+        spots.sort();
+        for &(pi, ii) in spots.iter().rev() {
+            let v = pages[pi].as_array_mut().unwrap().remove(ii);
+            taken.push(((pi, ii), v));
+        }
+        let mut found: Vec<Value> = Vec::new();
+        for &n in &picked {
+            let at = places[n];
+            if let Some(k) = taken.iter().position(|(p, _)| *p == at) {
+                found.push(taken.remove(k).1);
+            }
+        }
         let mut f = Dictionary::new();
         f.insert("displayName".into(), folder.into());
         f.insert("listType".into(), "folder".into());
         f.insert("iconLists".into(), Value::Array(vec![Value::Array(found)]));
-        let items = pages[pi].as_array_mut().unwrap();
-        items.insert(ii.min(items.len()), Value::Dictionary(f));
+        let items = pages[first.0].as_array_mut().unwrap();
+        items.insert(first.1.min(items.len()), Value::Dictionary(f));
+        // Pages left empty go.
+        let dock = pages.remove(0);
+        pages.retain(|p| p.as_array().is_some_and(|a| !a.is_empty()));
+        pages.insert(0, dock);
         sb.set_icon_state_with_version(state, Some("2")).await.map_err(|e| format!("changing the Home Screen: {e}"))?;
         Ok(Gathered::Moved)
     })

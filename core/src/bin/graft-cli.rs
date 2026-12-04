@@ -74,6 +74,39 @@ fn main() {
                 }
             }
         }
+        "webclips-folder" => {
+            // The phone on USB (else Wi-Fi) through the system usbmuxd.
+            let udid = graft_core::Saved::load(None).phones.keys().next().cloned().unwrap_or_default();
+            let cfg = graft_core::Config::load();
+            let clips: Vec<_> = cfg.projects.iter().flat_map(|p| graft_core::webclips::listed(p)).collect();
+            let folder = if cfg.webclip_folder.trim().is_empty() { "Web Apps" } else { cfg.webclip_folder.trim() };
+            println!("profile installed: {:?}", graft_core::webclips::is_installed(&udid, true));
+            if std::env::args().any(|a| a == "--dump") {
+                match graft_core::webclips::icon_state(&udid, true) {
+                    Ok(v) => {
+                        // Everything that isn't an app, to see how web clips look.
+                        for (pi, page) in v.as_array().into_iter().flatten().enumerate() {
+                            for item in page.as_array().into_iter().flatten() {
+                                if let Some(d) = item.as_dictionary() {
+                                    if !d.contains_key("bundleIdentifier") {
+                                        let keys: Vec<String> = d.iter().filter(|(_, v)| !matches!(v, plist::Value::Data(_) | plist::Value::Array(_))).map(|(k, v)| format!("{k}={v:?}")).collect();
+                                        println!("page {pi}: {}", keys.join(" "));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => println!("icon state: {e}"),
+                }
+                return;
+            }
+            match graft_core::webclips::gather(&udid, true, folder, &clips) {
+                Ok(graft_core::webclips::Gathered::Moved) => println!("made the \"{folder}\" folder"),
+                Ok(graft_core::webclips::Gathered::AlreadyInFolder) => println!("already in a folder"),
+                Ok(graft_core::webclips::Gathered::NotFound) => println!("the web app icons aren't on the Home Screen (yet)"),
+                Err(e) => println!("{e}"),
+            }
+        }
         "webclips-profile" => {
             let Some(out) = std::env::args().nth(2) else {
                 eprintln!("usage: graft-cli webclips-profile FILE.mobileconfig");
