@@ -134,16 +134,20 @@ const STALL_SECS: u64 = 300;
 /// the update because the app is open.
 const STAGED_SECS: u64 = 45;
 
-/// Builds the project and installs it on the phone `udid` over USB.
-/// `on_line` sees every line as it comes. Blocks until xtool exits.
-pub fn install(project: &Path, configuration: &str, udid: &str, mut on_line: impl FnMut(Line)) -> Result<Installed, Failure> {
+/// Builds the project and installs it on the phone `udid` over USB, or
+/// over Wi-Fi when `usb` is false. `on_line` sees every line as it comes.
+/// Blocks until xtool exits.
+pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut on_line: impl FnMut(Line)) -> Result<Installed, Failure> {
     let inner = format!(
-        "{} dev run --configuration {} --usb --udid {}",
+        "{} dev run --configuration {} {} --udid {}",
         xtool_command(project),
         shell_quote(configuration),
+        if usb { "--usb" } else { "--network" },
         shell_quote(udid)
     );
-    let mut child = Command::new("script")
+    let mut cmd = Command::new("script");
+    crate::usbmux::set_env(&mut cmd);
+    let mut child = cmd
         .args(["--quiet", "--return", "--flush", "--command", &inner, "/dev/null"])
         .current_dir(project)
         // Tools read $PWD as the working directory; it must be the project's.
@@ -277,12 +281,24 @@ pub fn bundle_id(project: &Path) -> Option<String> {
 /// The IDs the app is installed under on the phone (None when the phone
 /// can't be asked). A free account's xtool install prefixes xtool.yml's ID
 /// with its team ("XTL-7H5623WC2Z.com.benwbooth.acorn").
-pub fn installed_ids(udid: &str, bundle: &str) -> Option<Vec<String>> {
-    let o = Command::new("timeout").args(["30", "ideviceinstaller", "-u", udid, "list", "--user"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+pub fn installed_ids(udid: &str, bundle: &str, usb: bool) -> Option<Vec<String>> {
+    let o = idevice_tool("30", "ideviceinstaller", udid, usb).args(["list", "--user"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     if !o.status.success() {
         return None;
     }
     Some(matching_ids(&String::from_utf8_lossy(&o.stdout), bundle))
+}
+
+/// A libimobiledevice tool for the phone `udid`, killed after `secs`, on
+/// graft's usbmuxd; `-n` reaches a phone on Wi-Fi.
+pub fn idevice_tool(secs: &str, tool: &str, udid: &str, usb: bool) -> Command {
+    let mut c = Command::new("timeout");
+    crate::usbmux::set_env(&mut c);
+    c.args([secs, tool, "-u", udid]);
+    if !usb {
+        c.arg("-n");
+    }
+    c
 }
 
 /// From `ideviceinstaller list` lines ("ID, \"1.0\", \"Name\""): the IDs
@@ -298,21 +314,21 @@ pub fn matching_ids(list: &str, bundle: &str) -> Vec<String> {
 
 /// Takes the app off the phone (with its data). Ok when it's gone, also
 /// when it wasn't there.
-pub fn uninstall(udid: &str, bundle: &str) -> Result<(), String> {
+pub fn uninstall(udid: &str, bundle: &str, usb: bool) -> Result<(), String> {
     let unreachable = |detail: &str| {
         if detail.is_empty() { "couldn't reach the phone; unlock it and keep it plugged in".to_string() } else { format!("couldn't reach the phone ({detail})") }
     };
-    let ids = installed_ids(udid, bundle).ok_or_else(|| unreachable(""))?;
+    let ids = installed_ids(udid, bundle, usb).ok_or_else(|| unreachable(""))?;
     let mut text = String::new();
     for id in &ids {
-        let o = Command::new("timeout")
-            .args(["120", "ideviceinstaller", "-u", udid, "uninstall", id])
+        let o = idevice_tool("120", "ideviceinstaller", udid, usb)
+            .args(["uninstall", id])
             .stdin(Stdio::null())
             .output()
             .map_err(|e| format!("can't run ideviceinstaller ({e})"))?;
         text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     }
-    match installed_ids(udid, bundle) {
+    match installed_ids(udid, bundle, usb) {
         Some(left) if left.is_empty() => Ok(()),
         Some(_) => Err(last_line(&text).unwrap_or_else(|| "the phone kept it".into())),
         None => Err(unreachable(&last_line(&text).unwrap_or_default())),

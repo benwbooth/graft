@@ -4,6 +4,7 @@
 //!   graft-cli watch      do what the tray app does, printing as it goes
 //!   graft-cli install [project]   install now (every project, or one) on
 //!                                 the phone plugged in, then exit
+//!   graft-cli bookmarks  update the Safari web-app bookmarks on the Mac now
 
 use graft_core::{Engine, Saved, Update};
 use std::sync::mpsc;
@@ -25,7 +26,7 @@ fn main() {
                     println!("  {} ({}): build {}", a["name"].as_str().unwrap_or("?"), a["path"].as_str().unwrap_or(""), a["buildId"].as_str().filter(|b| !b.is_empty()).unwrap_or("?"));
                 }
                 for p in live["phones"].as_array().into_iter().flatten() {
-                    println!("  {}: {}", p["name"].as_str().unwrap_or("?"), if p["attached"] == true { "plugged in" } else { "not plugged in" });
+                    println!("  {}: {}", p["name"].as_str().unwrap_or("?"), match p["via"].as_str() { Some("usb") => "plugged in", Some("wifi") => "on Wi-Fi", _ => "not connected" });
                     for a in p["apps"].as_array().into_iter().flatten() {
                         if a["enabled"] == false {
                             println!("    {}: switched off{}", a["app"].as_str().unwrap_or("?"),
@@ -72,6 +73,25 @@ fn main() {
                 }
             }
         }
+        "bookmarks" => {
+            let cfg = graft_core::Config::load();
+            if cfg.mac.trim().is_empty() {
+                eprintln!("no Mac set: put \"mac\": \"user@host\" in {}", graft_core::config_dir().join("config.json").display());
+                std::process::exit(1);
+            }
+            let items: Vec<_> = cfg.projects.iter().flat_map(|p| graft_core::bookmarks::listed(p)).collect();
+            for b in &items {
+                println!("  {}  {}", b.title, b.url);
+            }
+            match graft_core::bookmarks::sync(cfg.mac.trim(), &cfg.bookmark_folder, &items) {
+                Ok(true) => println!("updated \"{}\" in Safari on {}", cfg.bookmark_folder, cfg.mac),
+                Ok(false) => println!("\"{}\" on {} already matches", cfg.bookmark_folder, cfg.mac),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         "watch" | "install" => {
             let once = cmd == "install";
             // `graft-cli install ~/src/acorn`: just that project.
@@ -95,7 +115,7 @@ fn main() {
                                 if engine.install_now(only.as_deref()) {
                                     started = true;
                                 } else if tries > 20 {
-                                    eprintln!("no phone plugged in over USB");
+                                    eprintln!("no phone plugged in or on Wi-Fi");
                                     std::process::exit(1);
                                 }
                             } else if running {

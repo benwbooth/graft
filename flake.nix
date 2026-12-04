@@ -14,7 +14,8 @@
       # Programs graft runs: script (xtool needs a terminal), git (what
       # changed), notify-send, idevicename, timeout, xdg-open. xtool itself
       # comes from the project (its scripts/xtool) or PATH.
-      runtimeFor = pkgs: [ pkgs.util-linux pkgs.git pkgs.libnotify pkgs.libimobiledevice pkgs.ideviceinstaller pkgs.coreutils pkgs.xdg-utils ];
+      # netmuxd: phones on Wi-Fi (nix/netmuxd.nix; not in nixpkgs).
+      runtimeFor = pkgs: [ (pkgs.callPackage ./nix/netmuxd.nix { }) pkgs.util-linux pkgs.git pkgs.libnotify pkgs.libimobiledevice pkgs.ideviceinstaller pkgs.coreutils pkgs.xdg-utils ];
     in
     {
       packages = forAll (pkgs:
@@ -148,7 +149,7 @@
             };
           };
         in
-        { default = graft; inherit graft; });
+        { default = graft; inherit graft; netmuxd = pkgs.callPackage ./nix/netmuxd.nix { }; });
 
       apps = forAll (pkgs: {
         default = { type = "app"; program = "${self.packages.${pkgs.system}.default}/bin/graft"; };

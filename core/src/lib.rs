@@ -8,7 +8,9 @@
 //! Installs run one at a time (the rest wait in a queue). Phones whose
 //! apps are close to expiring and not plugged in get a reminder.
 
+pub mod bookmarks;
 pub mod usbmux;
+pub mod wifi;
 pub mod xtool;
 
 use parking_lot::Mutex;
@@ -60,6 +62,16 @@ pub struct Config {
     pub automatic: bool,
     /// Remind to plug the phone in when it expires within this many hours.
     pub remind_hours: u32,
+    /// Also install over Wi-Fi when the phone isn't plugged in (it must
+    /// have been plugged in once, which turns its Wi-Fi connections on).
+    pub wifi: bool,
+    /// A Mac signed in to the same iCloud ("user@host" for ssh): graft
+    /// keeps a Favorites folder of each project's web version
+    /// (.graft-bookmarks) in its Safari, which syncs it to the phone.
+    /// Empty: off.
+    pub mac: String,
+    /// That Favorites folder's name.
+    pub bookmark_folder: String,
 }
 
 impl Default for Config {
@@ -72,6 +84,9 @@ impl Default for Config {
             configuration: "release".into(),
             automatic: true,
             remind_hours: 36,
+            wifi: true,
+            mac: String::new(),
+            bookmark_folder: "Web Apps".into(),
         }
     }
 }
@@ -191,6 +206,8 @@ pub struct Phone {
     pub name: String,
     /// project_key → that app's installs on this phone.
     pub apps: BTreeMap<String, AppInstall>,
+    /// graft turned on the phone's Wi-Fi connections (it shows up on Wi-Fi).
+    pub wifi_enabled: bool,
     /// Older state kept one app's fields on the phone itself (read, never
     /// written; moved into `apps` under the first project).
     #[serde(flatten, skip_serializing)]
@@ -207,6 +224,10 @@ impl Phone {
 #[serde(default)]
 pub struct Saved {
     pub phones: BTreeMap<String, Phone>,
+    /// What was last put in Safari's bookmarks (mac, folder, items), so an
+    /// unchanged list isn't sent again.
+    #[serde(default)]
+    pub bookmarks_sent: String,
 }
 
 impl Saved {
@@ -285,8 +306,8 @@ pub fn and_list(names: &[String]) -> String {
 }
 
 /// The phone's name ("Ben's iPhone"), from libimobiledevice.
-fn device_name(udid: &str) -> Option<String> {
-    let o = Command::new("timeout").args(["10", "idevicename", "-u", udid]).stderr(Stdio::null()).output().ok()?;
+fn device_name(udid: &str, usb: bool) -> Option<String> {
+    let o = xtool::idevice_tool("10", "idevicename", udid, usb).stderr(Stdio::null()).output().ok()?;
     let n = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !n.is_empty()).then_some(n)
 }
@@ -317,8 +338,9 @@ struct Job {
 struct Inner {
     config: Config,
     saved: Saved,
-    /// usbmuxd id → udid of the phones plugged in over USB.
-    attached: BTreeMap<u64, String>,
+    /// usbmuxd id → udid of the phones reachable, and whether that's
+    /// over USB (else Wi-Fi). A phone on both has two entries.
+    attached: BTreeMap<u64, (String, bool)>,
     usbmuxd_ok: bool,
     projects: BTreeMap<PathBuf, Project>,
     /// The phone and project being installed (one xtool at a time), the
@@ -327,6 +349,8 @@ struct Inner {
     /// The running job takes the app off the phone (the project is off).
     removing: bool,
     queue: VecDeque<Job>,
+    /// Safari bookmarks being sent to the Mac.
+    bookmarks_busy: bool,
     stage: String,
     percent: u8,
     log: VecDeque<String>,
@@ -358,6 +382,7 @@ impl Engine {
                 running: None,
                 removing: false,
                 queue: VecDeque::new(),
+                bookmarks_busy: false,
                 stage: String::new(),
                 percent: 0,
                 log: VecDeque::new(),
@@ -370,7 +395,10 @@ impl Engine {
     /// while plugged in, expiry reminders).
     pub fn start(&self) {
         let e = self.clone();
-        std::thread::spawn(move || e.watch_usb());
+        std::thread::spawn(move || {
+            e.run_netmuxd();
+            e.watch_usb();
+        });
         let e = self.clone();
         std::thread::spawn(move || e.watch_projects());
         let e = self.clone();
@@ -402,12 +430,115 @@ impl Engine {
     fn attached(&self) -> Vec<String> {
         let i = self.inner.lock();
         let mut out: Vec<String> = Vec::new();
-        for u in i.attached.values() {
-            if !out.contains(u) {
+        let wifi = i.config.wifi;
+        for (u, usb) in i.attached.values() {
+            if (*usb || wifi) && !out.contains(u) {
                 out.push(u.clone());
             }
         }
         out
+    }
+
+    /// How to reach `udid`: Some(true) USB, Some(false) Wi-Fi only.
+    fn connection(&self, udid: &str) -> Option<bool> {
+        let i = self.inner.lock();
+        let mut found = None;
+        for (u, usb) in i.attached.values() {
+            if u == udid && (*usb || i.config.wifi) {
+                found = Some(found.unwrap_or(false) || *usb);
+            }
+        }
+        found
+    }
+
+    /// Runs netmuxd (phones on Wi-Fi) in front of the system usbmuxd for
+    /// as long as graft runs, restarting it when it dies. Without netmuxd
+    /// graft talks to usbmuxd directly (USB only). Returns once the first
+    /// start has settled, so the device watcher picks the right socket.
+    fn run_netmuxd(&self) {
+        let Some(bin) = wifi::netmuxd() else {
+            self.log("netmuxd isn't installed, so graft only sees phones on USB".into());
+            return;
+        };
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+        let e = self.clone();
+        std::thread::spawn(move || {
+            let mut ready_tx = Some(ready_tx);
+            let mut failures = 0u32;
+            loop {
+                let started = std::time::Instant::now();
+                match wifi::spawn_netmuxd(&bin) {
+                    Ok(mut child) => {
+                        let sock = wifi::socket();
+                        let mut up = false;
+                        for _ in 0..50 {
+                            if std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+                                up = true;
+                                break;
+                            }
+                            if child.try_wait().ok().flatten().is_some() {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        if up {
+                            usbmux::use_netmuxd(Some(sock.to_string_lossy().into_owned()));
+                            failures = 0;
+                        }
+                        if let Some(t) = ready_tx.take() {
+                            let _ = t.send(());
+                        }
+                        let mut err = String::new();
+                        if let Some(mut s) = child.stderr.take() {
+                            use std::io::Read;
+                            let _ = s.read_to_string(&mut err);
+                        }
+                        let status = child.wait();
+                        usbmux::use_netmuxd(None);
+                        let last = err.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("").to_string();
+                        e.log(format!("netmuxd stopped ({}{}); USB only until it's back", status.map(|s| s.to_string()).unwrap_or_default(), if last.is_empty() { String::new() } else { format!(": {last}") }));
+                    }
+                    Err(err) => {
+                        if let Some(t) = ready_tx.take() {
+                            let _ = t.send(());
+                        }
+                        e.log(format!("Couldn't start netmuxd ({err}); USB only"));
+                    }
+                }
+                if started.elapsed() < Duration::from_secs(60) {
+                    failures += 1;
+                }
+                // Back off when it keeps dying: 5 s, then up to 5 minutes.
+                std::thread::sleep(Duration::from_secs((5u64 << failures.min(6)).min(300)));
+            }
+        });
+        let _ = ready_rx.recv_timeout(Duration::from_secs(10));
+    }
+
+    /// Turns on Wi-Fi connections on a phone just plugged in, once.
+    fn enable_wifi(&self, udid: &str, name: &str) {
+        {
+            let i = self.inner.lock();
+            if !i.config.wifi || !usbmux::via_netmuxd() || i.saved.phones.get(udid).is_some_and(|p| p.wifi_enabled) {
+                return;
+            }
+        }
+        match wifi::enable_wifi_connections(udid) {
+            Ok(changed) => {
+                {
+                    let mut i = self.inner.lock();
+                    if let Some(p) = i.saved.phones.get_mut(udid) {
+                        p.wifi_enabled = true;
+                    }
+                    i.saved.save();
+                }
+                if changed {
+                    self.log(format!("Turned on Wi-Fi installs on {name}: from now on graft also installs while it's on this network"));
+                }
+                self.changed();
+            }
+            Err(err) => self.log(format!("Couldn't turn on Wi-Fi installs on {name} yet ({err}); trying again next time it's plugged in")),
+        }
     }
 
     fn watch_usb(&self) {
@@ -432,42 +563,65 @@ impl Engine {
     fn on_usb(&self, ev: usbmux::Event) {
         match ev {
             usbmux::Event::Attached { id, udid, usb } => {
-                if !usb {
-                    return;
-                }
-                let new = {
+                let (before, wifi) = {
                     let mut i = self.inner.lock();
                     i.usbmuxd_ok = true;
-                    let new = !i.attached.values().any(|u| u == &udid);
-                    i.attached.insert(id, udid.clone());
-                    new
+                    let wifi = i.config.wifi;
+                    let before = i.attached.values().filter(|(u, _)| u == &udid).map(|(_, b)| *b).collect::<Vec<_>>();
+                    i.attached.insert(id, (udid.clone(), usb));
+                    (before, wifi)
                 };
-                if new {
-                    let name = device_name(&udid).unwrap_or_else(|| "iPhone".into());
+                if !usb && !wifi {
+                    return;
+                }
+                let new_usb = usb && !before.contains(&true);
+                let new_any = before.is_empty() || (before.iter().all(|b| !b) && !wifi);
+                if new_usb || new_any {
+                    let name = device_name(&udid, usb).unwrap_or_else(|| "iPhone".into());
                     {
                         let mut i = self.inner.lock();
                         let p = i.saved.phones.entry(udid.clone()).or_default();
                         p.udid = udid.clone();
                         p.name = name.clone();
+                        if !usb {
+                            // It only shows up on Wi-Fi when that's on.
+                            p.wifi_enabled = true;
+                        }
                         i.saved.save();
                     }
-                    self.log(format!("{name} plugged in"));
+                    self.log(if usb { format!("{name} plugged in") } else { format!("{name} is on Wi-Fi") });
                     self.changed();
-                    for project in self.projects() {
-                        self.consider(&udid, &project, false, false);
+                    if usb {
+                        let e = self.clone();
+                        let (u, n) = (udid.clone(), name.clone());
+                        std::thread::spawn(move || e.enable_wifi(&u, &n));
+                    }
+                    if new_any {
+                        for project in self.projects() {
+                            self.consider(&udid, &project, false, false);
+                        }
                     }
                 }
             }
             usbmux::Event::Detached { id } => {
                 let gone = self.inner.lock().attached.remove(&id);
-                if let Some(udid) = gone {
+                if let Some((udid, usb)) = gone {
+                    let still = self.connection(&udid);
                     let name = {
                         let mut i = self.inner.lock();
-                        // Its queued installs can't happen now.
-                        i.queue.retain(|j| j.udid != udid);
+                        if still.is_none() {
+                            // Its queued installs can't happen now.
+                            i.queue.retain(|j| j.udid != udid);
+                        }
                         i.saved.phones.get(&udid).map(|p| p.name.clone()).unwrap_or_default()
                     };
-                    self.log(format!("{} unplugged", if name.is_empty() { "iPhone".into() } else { name }));
+                    let name = if name.is_empty() { "iPhone".to_string() } else { name };
+                    let wifi = self.config().wifi;
+                    if usb {
+                        self.log(if still.is_some() { format!("{name} unplugged; still reachable on Wi-Fi") } else { format!("{name} unplugged") });
+                    } else if wifi && still.is_none() {
+                        self.log(format!("{name} left Wi-Fi"));
+                    }
                     self.changed();
                 }
             }
@@ -606,6 +760,7 @@ impl Engine {
     /// Every 10 minutes: reinstall the apps on plugged-in phones that are
     /// due or out of date; remind about unplugged phones close to expiring.
     pub fn tick(&self) {
+        self.sync_bookmarks(false);
         let projects = self.projects();
         for project in &projects {
             let build = xtool::build_id(project).unwrap_or_default();
@@ -640,7 +795,7 @@ impl Engine {
                 }
                 let app = app_name(project);
                 if left <= 0 {
-                    notify(&format!("{app} has expired on {}", p.name), "Plug the phone into this computer and graft will reinstall it.", true);
+                    notify(&format!("{app} has expired on {}", p.name), if p.wifi_enabled && cfg.wifi { "Plug the phone into this computer, or bring it onto this Wi-Fi, and graft will reinstall it." } else { "Plug the phone into this computer and graft will reinstall it." }, true);
                 } else {
                     notify(
                         &format!("Plug in {} tonight", p.name),
@@ -655,6 +810,44 @@ impl Engine {
                 i.saved.save();
             }
         }
+    }
+
+    /// Keeps the Safari bookmarks folder on the Mac in step with the
+    /// projects' .graft-bookmarks (on a thread; `force` sends it even when
+    /// nothing changed since last time). Returns false when it's off.
+    pub fn sync_bookmarks(&self, force: bool) -> bool {
+        let cfg = self.config();
+        if cfg.mac.trim().is_empty() {
+            return false;
+        }
+        let items: Vec<bookmarks::Bookmark> = cfg.projects.iter().flat_map(|p| bookmarks::listed(p)).collect();
+        let key = format!("{}\n{}\n{}", cfg.mac, cfg.bookmark_folder, items.iter().map(|b| format!("{} {}", b.title, b.url)).collect::<Vec<_>>().join("\n"));
+        {
+            let mut i = self.inner.lock();
+            if i.bookmarks_busy || (!force && i.saved.bookmarks_sent == key) {
+                return true;
+            }
+            i.bookmarks_busy = true;
+        }
+        let e = self.clone();
+        std::thread::spawn(move || {
+            let folder = if cfg.bookmark_folder.trim().is_empty() { "Web Apps".to_string() } else { cfg.bookmark_folder.clone() };
+            let r = bookmarks::sync(cfg.mac.trim(), &folder, &items);
+            {
+                let mut i = e.inner.lock();
+                i.bookmarks_busy = false;
+                if r.is_ok() {
+                    i.saved.bookmarks_sent = key;
+                    i.saved.save();
+                }
+            }
+            match r {
+                Ok(true) => e.log(format!("Updated the Safari bookmarks folder \"{folder}\" on {} ({} web apps); iCloud brings it to the phone", cfg.mac.trim(), items.len())),
+                Ok(false) => {}
+                Err(err) => e.log(format!("Safari bookmarks: {err}; trying again in 10 minutes")),
+            }
+        });
+        true
     }
 
     /// Installs `project` on `udid` if it's due (or `force`d), on a worker
@@ -756,8 +949,9 @@ impl Engine {
         }
         self.changed();
         self.log(format!("Removing {app} from {name}…"));
+        let usb = self.connection(udid).unwrap_or(true);
         let result = match xtool::bundle_id(project) {
-            Some(b) => xtool::uninstall(udid, &b),
+            Some(b) => xtool::uninstall(udid, &b, usb),
             None => Err(format!("no bundleID in {}", short_path(&project.join("xtool.yml")))),
         };
         let t = now();
@@ -825,14 +1019,15 @@ impl Engine {
             i.project(project).build_id = build.clone();
         }
         self.changed();
-        self.log(format!("Installing {app} ({build}) on {name}…"));
+        let usb = self.connection(udid).unwrap_or(true);
+        self.log(format!("Installing {app} ({build}) on {name}{}…", if usb { "" } else { " over Wi-Fi" }));
         let log_dir = state_dir().join("logs");
         let _ = std::fs::create_dir_all(&log_dir);
         let slug: String = app.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
         let log_path = log_dir.join(format!("{}-{slug}.log", now()));
         let mut file = std::fs::File::create(&log_path).ok();
         let e = self.clone();
-        let result = xtool::install(project, &cfg.configuration, udid, |line| match line {
+        let result = xtool::install(project, &cfg.configuration, udid, usb, |line| match line {
             xtool::Line::Progress(stage, pct) => {
                 {
                     let mut i = e.inner.lock();
@@ -896,7 +1091,7 @@ impl Engine {
                         "Apple wants your Apple ID password and code again. Open graft and choose \"Sign In to Apple…\".".to_string(),
                     ),
                     xtool::FailureKind::Question => (format!("{app} needs you before it can install"), f.message.clone()),
-                    xtool::FailureKind::Device => (format!("Couldn't reach {name}"), format!("Unlock the phone and keep it plugged in, then choose Install Now. ({})", f.message)),
+                    xtool::FailureKind::Device => (format!("Couldn't reach {name}"), format!("Unlock the phone and keep it plugged in (or on this Wi-Fi), then choose Install Now. ({})", f.message)),
                     xtool::FailureKind::Build => (format!("{app} didn't build"), format!("The project has a compile error; graft tries again when it changes. ({})", f.message)),
                     xtool::FailureKind::Other => (format!("Couldn't install {app}"), f.message.clone()),
                 };
@@ -949,7 +1144,19 @@ impl Engine {
     /// Everything the window shows.
     pub fn snapshot(&self) -> Value {
         let i = self.inner.lock();
-        let attached: Vec<&String> = i.attached.values().collect();
+        let via = |udid: &str| -> &str {
+            let mut v = "";
+            for (u, usb) in i.attached.values() {
+                if u == udid {
+                    if *usb {
+                        return "usb";
+                    } else if i.config.wifi {
+                        v = "wifi";
+                    }
+                }
+            }
+            v
+        };
         let t = now();
         let projects = &i.config.projects;
         let build_of = |p: &Path| i.projects.get(p).map(|s| s.build_id.clone()).unwrap_or_default();
@@ -1003,7 +1210,9 @@ impl Engine {
                 json!({
                     "udid": ph.udid,
                     "name": if ph.name.is_empty() { "iPhone" } else { &ph.name },
-                    "attached": attached.contains(&&ph.udid),
+                    "attached": !via(&ph.udid).is_empty(),
+                    "via": via(&ph.udid),
+                    "wifiEnabled": ph.wifi_enabled,
                     "apps": papps,
                 })
             })
@@ -1016,6 +1225,7 @@ impl Engine {
             "phones": phones,
             "usbmuxd": i.usbmuxd_ok,
             "socket": usbmux::socket_path(),
+            "netmuxd": usbmux::via_netmuxd(),
             "running": i.running.as_ref().map(|(u, _)| u.clone()),
             "runningProject": i.running.as_ref().map(|(_, p)| project_key(p)),
             "runningApp": i.running.as_ref().map(|(_, p)| app_name(p)),

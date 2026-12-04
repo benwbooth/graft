@@ -14,11 +14,36 @@ pub enum Event {
     Detached { id: u64 },
 }
 
-/// usbmuxd's socket ($USBMUXD_SOCKET_ADDRESS if it's a path).
+static NETMUXD: parking_lot::RwLock<Option<String>> = parking_lot::RwLock::new(None);
+
+/// Points graft (and the tools it runs) at netmuxd's socket, which also has
+/// the phones on Wi-Fi; None goes back to the system usbmuxd.
+pub fn use_netmuxd(socket: Option<String>) {
+    *NETMUXD.write() = socket;
+}
+
+/// Whether graft talks through its netmuxd (Wi-Fi phones visible).
+pub fn via_netmuxd() -> bool {
+    NETMUXD.read().is_some()
+}
+
+/// usbmuxd's socket: graft's netmuxd when it runs, else
+/// $USBMUXD_SOCKET_ADDRESS if it's a path, else the system one.
 pub fn socket_path() -> String {
+    if let Some(s) = NETMUXD.read().clone() {
+        return s;
+    }
     match std::env::var("USBMUXD_SOCKET_ADDRESS") {
         Ok(p) if p.starts_with('/') => p,
+        Ok(p) if p.starts_with("UNIX:") => p[5..].to_string(),
         _ => "/var/run/usbmuxd".into(),
+    }
+}
+
+/// Sends a tool (xtool, ideviceinstaller…) to the same usbmuxd as graft.
+pub fn set_env(cmd: &mut std::process::Command) {
+    if let Some(s) = NETMUXD.read().clone() {
+        cmd.env("USBMUXD_SOCKET_ADDRESS", format!("UNIX:{s}"));
     }
 }
 

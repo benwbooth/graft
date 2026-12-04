@@ -203,8 +203,12 @@ ApplicationWindow {
     }
     // A coloured status pill.
     component Pill: Rectangle {
+        id: pill
         property alias text: pillLabel.text
         property color tone: Theme.fgSecondary
+        property string tip: ""
+        HoverHandler { id: pillHover }
+        GTip { visible: pillHover.hovered && pill.tip !== ""; text: pill.tip }
         implicitWidth: pillLabel.implicitWidth + 16
         implicitHeight: pillLabel.implicitHeight + 6
         radius: height / 2
@@ -310,8 +314,12 @@ ApplicationWindow {
                             GIcon { name: "phone|smartphone|phone-symbolic"; size: 32; tint: Theme.fgSecondary }
                             GLabel { text: p.name; font.pixelSize: Theme.title; font.weight: Font.DemiBold; Layout.fillWidth: true }
                             Pill {
-                                text: p.attached ? "Plugged in" : "Not plugged in"
+                                text: p.via === "usb" ? "Plugged in" : p.via === "wifi" ? "On Wi-Fi" : "Not connected"
                                 tone: p.attached ? Theme.good : Theme.fgSecondary
+                                tip: p.via === "wifi" ? "Not plugged in, but on this network: graft installs over Wi-Fi"
+                                   : p.attached ? "Connected by USB cable"
+                                   : win.cfg.wifi !== false && !p.wifiEnabled ? "Plug it in once and graft can also install over Wi-Fi from then on"
+                                   : "Plug it in, or bring it onto this Wi-Fi"
                             }
                         }
                         GLabel {
@@ -468,6 +476,39 @@ ApplicationWindow {
                     }
                 }
                 Row_ {
+                    title: "Install over Wi-Fi"
+                    detail: win.st.netmuxd === false && win.cfg.wifi !== false
+                            ? "netmuxd isn't running, so only USB works right now."
+                            : "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first."
+                    GSwitch {
+                        checked: win.cfg.wifi !== false
+                        tip: "Off: only install over the USB cable"
+                        onToggled: win.saveConfig({ wifi: checked })
+                    }
+                }
+                Row_ {
+                    title: "Safari bookmarks"
+                    detail: "A Mac on the same iCloud account (user@host, reached by ssh). graft keeps a Favorites folder of each app's web version there (listed in the project's .graft-bookmarks), and Safari syncs it to your iPhone. Empty: off."
+                    GField {
+                        width: Math.round(200 * Theme.pt)
+                        text: win.cfg.mac || ""
+                        placeholderText: "user@mac.local"
+                        tip: "ssh destination of the Mac whose Safari gets the bookmarks"
+                        onEditingFinished: if (text.trim() !== (win.cfg.mac || "")) win.saveConfig({ mac: text.trim() })
+                    }
+                }
+                Row_ {
+                    visible: (win.cfg.mac || "") !== ""
+                    title: "Bookmarks folder"
+                    detail: "The folder's name in Safari's Favorites. Renaming it starts a new folder; remove the old one in Safari."
+                    GField {
+                        width: Math.round(200 * Theme.pt)
+                        text: win.cfg.bookmarkFolder || "Web Apps"
+                        tip: "Name of the Favorites folder graft fills"
+                        onEditingFinished: if (text.trim() !== "" && text.trim() !== win.cfg.bookmarkFolder) win.saveConfig({ bookmarkFolder: text.trim() })
+                    }
+                }
+                Row_ {
                     title: "Reinstall after"
                     detail: "Signing lasts 7 days; reinstalling daily keeps a full week ahead."
                     Stepper {
@@ -566,7 +607,7 @@ ApplicationWindow {
                 textFormat: Text.StyledText
                 lineHeight: 1.15
                 text: "A free Apple ID signs apps for <b>7 days</b>; after that the app won't open until it's installed again.<br><br>"
-                    + "graft watches for your iPhone on USB. When it's plugged in, every app (" + win.appName + ") installed more than "
+                    + "graft watches for your iPhone on USB and on Wi-Fi. When it's plugged in (or on this network, once it has been plugged in once), every app (" + win.appName + ") installed more than "
                     + (win.cfg.refreshAfterHours || 20) + " hours ago is built with xtool and installed again, one at a time.<br><br>"
                     + "While the phone is plugged in, any change to a project (a saved edit or a commit) installs that app a few seconds later.<br><br>"
                     + "Each app has a switch in Settings. Turn it off and graft takes the app off your iPhone (right away if it's plugged in, else next time); turn it on and graft installs it right away.<br><br>"
