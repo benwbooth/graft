@@ -65,6 +65,10 @@ pub struct Config {
     /// Also install over Wi-Fi when the phone isn't plugged in (it must
     /// have been plugged in once, which turns its Wi-Fi connections on).
     pub wifi: bool,
+    /// Projects that may only ever go on the phones listed (project path →
+    /// udids). Every other phone never gets them, whatever its switches say:
+    /// checked before every install.
+    pub only_on: BTreeMap<PathBuf, Vec<String>>,
     /// Home Screen icons for each project's web version (.graft-webclips).
     pub webclips: bool,
     /// The Home Screen folder graft gathers them into.
@@ -82,6 +86,7 @@ impl Default for Config {
             automatic: true,
             remind_hours: 36,
             wifi: true,
+            only_on: BTreeMap::new(),
             webclips: true,
             webclip_folder: "Web Apps".into(),
         }
@@ -122,6 +127,21 @@ impl Config {
     pub fn enabled(&self, project: &Path) -> bool {
         !self.disabled.iter().any(|p| p == project)
     }
+    /// Whether `project` may go on the phone `udid` at all: both `only_on`
+    /// and the project's own `.graft-only-on` (udids, one per line) must
+    /// allow it, so the rule holds even if this config is lost.
+    pub fn allowed_on(&self, project: &Path, udid: &str) -> bool {
+        let config_ok = match self.only_on.get(project) {
+            Some(phones) => phones.iter().any(|u| u == udid),
+            None => true,
+        };
+        config_ok && project_only_on(project).is_none_or(|phones| phones.iter().any(|u| u == udid))
+    }
+    /// Whether graft keeps `project` on `phone`: switched on, allowed there,
+    /// and not switched off for that phone.
+    pub fn wanted(&self, project: &Path, phone: &Phone) -> bool {
+        self.enabled(project) && self.allowed_on(project, &phone.udid) && !phone.off.iter().any(|k| *k == project_key(project))
+    }
     /// The projects switched on.
     pub fn enabled_projects(&self) -> Vec<PathBuf> {
         self.projects.iter().filter(|p| self.enabled(p)).cloned().collect()
@@ -129,6 +149,30 @@ impl Config {
     pub fn save(&self) -> std::io::Result<()> {
         write_atomic(&Self::path(), &serde_json::to_vec_pretty(self).unwrap())
     }
+}
+
+/// The phones a project's `.graft-only-on` allows (None: no such file).
+/// Re-read whenever the file changes; an unreadable file allows nothing.
+pub fn project_only_on(project: &Path) -> Option<Vec<String>> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Option<std::time::SystemTime>, Option<Vec<String>>)>>> = OnceLock::new();
+    let path = project.join(".graft-only-on");
+    let meta = std::fs::metadata(&path).ok();
+    let stamp = meta.as_ref().and_then(|m| m.modified().ok());
+    let mut cache = CACHE.get_or_init(Default::default).lock();
+    if let Some((s, v)) = cache.get(project) {
+        if *s == stamp {
+            return v.clone();
+        }
+    }
+    let v = meta.map(|_| {
+        std::fs::read_to_string(&path)
+            .map(|t| t.lines().map(|l| l.split('#').next().unwrap_or("").trim().to_string()).filter(|l| !l.is_empty()).collect())
+            .unwrap_or_default()
+    });
+    cache.insert(project.to_path_buf(), (stamp, v.clone()));
+    v
 }
 
 /// The app's name, for messages: its Info.plist's CFBundleDisplayName
@@ -205,6 +249,10 @@ pub struct Phone {
     pub apps: BTreeMap<String, AppInstall>,
     /// graft turned on the phone's Wi-Fi connections (it shows up on Wi-Fi).
     pub wifi_enabled: bool,
+    /// Projects (project_key) switched off for this phone only.
+    pub off: Vec<String>,
+    /// Web apps (their names) left off this phone.
+    pub webclips_off: Vec<String>,
     /// The web apps profile last sent (its hash), whether the person has
     /// installed it, and the profile whose icons are gathered in a folder.
     pub webclips_sent: String,
@@ -783,7 +831,7 @@ impl Engine {
             }
             for project in &projects {
                 let a = p.app(project);
-                if a.installed_at == 0 || !cfg.enabled(project) {
+                if a.installed_at == 0 || !cfg.wanted(project, p) {
                     continue;
                 }
                 let left = a.expires_at() - t;
@@ -820,11 +868,19 @@ impl Engine {
         if !cfg.webclips {
             return;
         }
-        let clips: Vec<webclips::WebClip> = cfg.projects.iter().flat_map(|p| webclips::listed(p)).collect();
-        if clips.is_empty() {
+        let Some(usb) = self.connection(udid) else { return };
+        let phone = self.inner.lock().saved.phones.get(udid).cloned().unwrap_or_default();
+        // This phone's: its projects' web apps, less the ones left off it.
+        let clips: Vec<webclips::WebClip> = cfg
+            .projects
+            .iter()
+            .filter(|p| cfg.allowed_on(p, udid))
+            .flat_map(|p| webclips::listed(p))
+            .filter(|c| !phone.webclips_off.contains(&c.label))
+            .collect();
+        if clips.is_empty() && phone.webclips_sent.is_empty() {
             return;
         }
-        let Some(usb) = self.connection(udid) else { return };
         {
             let mut i = self.inner.lock();
             if i.webclips_busy.iter().any(|u| u == udid) {
@@ -845,6 +901,20 @@ impl Engine {
     }
 
     fn webclips_step(&self, udid: &str, usb: bool, cfg: &Config, clips: &[webclips::WebClip], force: bool) -> Result<(), String> {
+        if clips.is_empty() {
+            // Every web app left off: take the profile (and its icons) away.
+            webclips::remove(udid, usb)?;
+            let mut i = self.inner.lock();
+            if let Some(p) = i.saved.phones.get_mut(udid) {
+                p.webclips_sent.clear();
+                p.webclips_installed = false;
+                p.webclips_gathered.clear();
+            }
+            i.saved.save();
+            drop(i);
+            self.log("Removed the web apps from the phone".into());
+            return Ok(());
+        }
         let folder = if cfg.webclip_folder.trim().is_empty() { "Web Apps".to_string() } else { cfg.webclip_folder.trim().to_string() };
         let profile = webclips::profile(&folder, clips)?;
         let key = {
@@ -903,7 +973,9 @@ impl Engine {
             let i = self.inner.lock();
             (i.config.clone(), i.saved.phones.get(udid).cloned().unwrap_or_default())
         };
-        let remove = !cfg.enabled(project);
+        let mut phone = phone;
+        phone.udid = udid.to_string();
+        let remove = !cfg.wanted(project, &phone);
         if remove {
             // Switched off: take it off the phone if graft put it there
             // (or always, when forced: the switch was just turned off).
@@ -956,6 +1028,7 @@ impl Engine {
             std::thread::spawn(move || e.remove(&udid, &project, &phone.name, quiet));
         } else {
             std::thread::spawn(move || e.install(&udid, &project, &cfg, &phone.name, quiet));
+            return;
         }
     }
 
@@ -1032,21 +1105,75 @@ impl Engine {
         self.next_job(false);
     }
 
-    /// Install now on the phone plugged in (the first one, if several):
-    /// `project`, or every project when None.
+    /// Install now on the phones connected (`udid`, or every one when
+    /// None): `project`, or every project when None. Only what each phone
+    /// should have.
     pub fn install_now(&self, project: Option<&Path>) -> bool {
-        let Some(udid) = self.attached().into_iter().next() else { return false };
-        let projects = match project {
-            Some(p) => vec![p.to_path_buf()],
-            None => self.config().enabled_projects(),
+        self.install_now_on(None, project)
+    }
+
+    pub fn install_now_on(&self, udid: Option<&str>, project: Option<&Path>) -> bool {
+        let cfg = self.config();
+        let phones: Vec<String> = self.attached().into_iter().filter(|u| udid.is_none_or(|w| w == u)).collect();
+        let mut any = false;
+        for u in &phones {
+            let mut phone = self.inner.lock().saved.phones.get(u).cloned().unwrap_or_default();
+            phone.udid = u.clone();
+            let projects: Vec<PathBuf> = match project {
+                Some(p) => vec![p.to_path_buf()],
+                None => cfg.projects.clone(),
+            };
+            for p in projects.iter().filter(|p| cfg.wanted(p, &phone)) {
+                self.consider(u, p, true, false);
+                any = true;
+            }
+        }
+        any
+    }
+
+    /// Switches `project` on or off for one phone. On: installs it there now
+    /// (if connected). Off: takes it off that phone (now, or when it's next
+    /// connected). A project kept to other phones can't be switched on.
+    pub fn set_phone_app(&self, udid: &str, project: &Path, on: bool) {
+        let cfg = self.config();
+        if on && !cfg.allowed_on(project, udid) {
+            self.log(format!("{} is only for other phones", app_name(project)));
+            return;
+        }
+        let name = {
+            let mut i = self.inner.lock();
+            let Some(p) = i.saved.phones.get_mut(udid) else { return };
+            let key = project_key(project);
+            p.off.retain(|k| *k != key);
+            if !on {
+                p.off.push(key);
+            }
+            let name = p.name.clone();
+            i.saved.save();
+            name
         };
-        if projects.is_empty() {
-            return false;
+        let app = app_name(project);
+        self.log(if on { format!("{app} switched on for {name}") } else { format!("{app} switched off for {name}") });
+        self.changed();
+        if self.connection(udid).is_some() {
+            self.consider(udid, project, true, false);
         }
-        for p in &projects {
-            self.consider(&udid, p, true, false);
+    }
+
+    /// Puts one web app on or leaves it off one phone (sends the phone a new
+    /// profile when it's connected).
+    pub fn set_phone_webclip(&self, udid: &str, label: &str, on: bool) {
+        {
+            let mut i = self.inner.lock();
+            let Some(p) = i.saved.phones.get_mut(udid) else { return };
+            p.webclips_off.retain(|l| l != label);
+            if !on {
+                p.webclips_off.push(label.to_string());
+            }
+            i.saved.save();
         }
-        true
+        self.changed();
+        self.sync_webclips(udid, false);
     }
 
     /// Whether an install is running or waiting.
@@ -1057,6 +1184,18 @@ impl Engine {
 
     fn install(&self, udid: &str, project: &Path, cfg: &Config, name: &str, quiet: bool) {
         let app = app_name(project);
+        // The hard rule, once more right before xtool runs: a project kept to
+        // certain phones never goes anywhere else.
+        if !self.config().allowed_on(project, udid) || !cfg.allowed_on(project, udid) {
+            self.log(format!("Not installing {app} on {name}: it's only for other phones"));
+            {
+                let mut i = self.inner.lock();
+                i.running = None;
+                i.stage.clear();
+            }
+            self.next_job(false);
+            return;
+        }
         let build = xtool::build_id(project).unwrap_or_default();
         {
             let mut i = self.inner.lock();
@@ -1246,7 +1385,10 @@ impl Engine {
                             "lastError": a.last_error,
                             "lastErrorKind": a.last_error_kind,
                             "lastAttemptText": if a.last_attempt == 0 { String::new() } else { relative(a.last_attempt) },
-                            "enabled": i.config.enabled(proj),
+                            "enabled": i.config.wanted(proj, ph),
+                            "globallyEnabled": i.config.enabled(proj),
+                            "allowed": i.config.allowed_on(proj, &ph.udid),
+                            "phoneOn": !ph.off.iter().any(|k| *k == project_key(proj)),
                             "removing": i.removing && i.running.as_ref().is_some_and(|(ru, rp)| ru == &ph.udid && rp == proj),
                             "installing": !i.removing && i.running.as_ref().is_some_and(|(ru, rp)| ru == &ph.udid && rp == proj),
                             "queued": i.queue.iter().any(|j| j.udid == ph.udid && &j.project == proj),
@@ -1259,6 +1401,12 @@ impl Engine {
                     "attached": !via(&ph.udid).is_empty(),
                     "via": via(&ph.udid),
                     "wifiEnabled": ph.wifi_enabled,
+                    "webclips": i.config.projects.iter().filter(|p| i.config.allowed_on(p, &ph.udid)).flat_map(|p| webclips::listed(p)).map(|c| json!({
+                        "label": c.label,
+                        "on": !ph.webclips_off.contains(&c.label),
+                    })).collect::<Vec<_>>(),
+                    "webclipsInstalled": ph.webclips_installed,
+                    "webclipsSent": !ph.webclips_sent.is_empty(),
                     "apps": papps,
                 })
             })
@@ -1304,6 +1452,43 @@ pub fn fmt_date(t: i64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn project_file_blocks_other_phones_without_config() {
+        let dir = std::env::temp_dir().join(format!("graft-only-on-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".graft-only-on"), "# x\nBEN  # Ben\n").unwrap();
+        let mut c = Config::default();
+        c.projects = vec![dir.clone()];
+        assert!(c.allowed_on(&dir, "BEN"));
+        assert!(!c.allowed_on(&dir, "WIFE"));
+        assert!(!c.wanted(&dir, &Phone { udid: "WIFE".into(), ..Default::default() }));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_on_is_a_hard_rule() {
+        let mut c = Config::default();
+        let avi = PathBuf::from("/home/x/src/avistream-ios");
+        let acorn = PathBuf::from("/home/x/src/acorn");
+        c.projects = vec![acorn.clone(), avi.clone()];
+        c.only_on.insert(avi.clone(), vec!["BEN".into()]);
+        let ben = Phone { udid: "BEN".into(), ..Default::default() };
+        let wife = Phone { udid: "WIFE".into(), ..Default::default() };
+        assert!(c.wanted(&avi, &ben));
+        assert!(!c.wanted(&avi, &wife));
+        assert!(c.wanted(&acorn, &wife));
+        // Nothing on the phone itself can turn it on.
+        let wife_on = Phone { udid: "WIFE".into(), off: vec![], ..Default::default() };
+        assert!(!c.wanted(&avi, &wife_on));
+        // Switched off for one phone only.
+        let ben_off = Phone { udid: "BEN".into(), off: vec![project_key(&acorn)], ..Default::default() };
+        assert!(!c.wanted(&acorn, &ben_off));
+        assert!(c.wanted(&acorn, &wife));
+        // Survives a save and load.
+        let again = Config::parse(&serde_json::to_string(&c).unwrap());
+        assert!(!again.wanted(&avi, &wife));
+    }
+
     use super::*;
 
     #[test]

@@ -44,6 +44,15 @@ pub mod ffi {
         /// when ""; false when no phone is plugged in.
         #[qinvokable]
         fn install_now(self: Pin<&mut Graft>, project: &QString) -> bool;
+        /// Install `project` now on the phone `udid` (only if it belongs there).
+        #[qinvokable]
+        fn install_on(self: Pin<&mut Graft>, udid: &QString, project: &QString) -> bool;
+        /// Switch `project` on or off for the phone `udid` only.
+        #[qinvokable]
+        fn set_phone_app(self: Pin<&mut Graft>, udid: &QString, project: &QString, on: bool);
+        /// Put the web app `label` on, or leave it off, the phone `udid`.
+        #[qinvokable]
+        fn set_phone_webclip(self: Pin<&mut Graft>, udid: &QString, label: &QString, on: bool);
         /// Switch `project` on (install it now) or off (take it off the phones).
         #[qinvokable]
         fn set_enabled(self: Pin<&mut Graft>, project: &QString, on: bool);

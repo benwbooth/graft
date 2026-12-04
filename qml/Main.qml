@@ -330,7 +330,8 @@ ApplicationWindow {
                         }
                         // One block per app on this phone.
                         Repeater {
-                            model: p.apps || []
+                            // Apps kept to other phones don't show here at all.
+                            model: (p.apps || []).filter(x => x.allowed !== false)
                             delegate: ColumnLayout {
                                 id: appRow
                                 required property var modelData
@@ -362,7 +363,14 @@ ApplicationWindow {
                                         flat: false
                                         enabled: !a.installing && !a.queued
                                         tip: a.queued ? a.app + " installs after the one running now" : "Build " + a.app + " and install it on " + p.name + " now"
-                                        onClicked: graft.installNow(a.project)
+                                        onClicked: graft.installOn(p.udid, a.project)
+                                    }
+                                    GSwitch {
+                                        visible: a.globallyEnabled !== false
+                                        checked: a.phoneOn !== false
+                                        tip: checked ? "On: kept on " + p.name + ". Turn off to remove " + a.app + " from " + p.name + " only"
+                                                     : "Off for " + p.name + ". Turn on to install " + a.app + " there"
+                                        onToggled: graft.setPhoneApp(p.udid, a.project, checked)
                                     }
                                 }
                                 // Signing left, out of 7 days (or install progress).
@@ -389,8 +397,9 @@ ApplicationWindow {
                                     elide: Text.ElideNone
                                     text: a.removing ? "Taking it off " + p.name + " · keep the phone plugged in"
                                         : off ? (a.queued ? "Removed after the job running now."
-                                                 : a.installedAt ? "Removed from " + p.name + " when it's plugged in."
-                                                 : "Not on " + p.name + ". Switch it on in Settings to install it.")
+                                                 : a.installedAt ? "Removed from " + p.name + " when it's connected."
+                                                 : a.globallyEnabled === false ? "Not on " + p.name + ". Switch it on in Settings to install it."
+                                                 : "Switched off for " + p.name + ".")
                                         : a.installing ? (win.st.stage || "Starting") + (win.st.percent ? " · " + win.st.percent + "%" : "") + " · keep the phone plugged in"
                                         : !a.installedAt ? (a.queued ? "Installs after the one running now." : p.attached ? "Choose Install, or wait: graft installs by itself." : "Plug it in to install.")
                                         : (a.expired ? "Plug it in to reinstall. " : a.expiresText.charAt(0).toUpperCase() + a.expiresText.slice(1) + " · ")
@@ -407,6 +416,45 @@ ApplicationWindow {
                                     wrapMode: Text.WordWrap
                                     elide: Text.ElideNone
                                     text: "Last try " + a.lastAttemptText + " failed: " + a.lastError
+                                }
+                            }
+                        }
+                        // The web apps (Home Screen icons) on this phone.
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            visible: win.cfg.webclips !== false && (p.webclips || []).length > 0
+                            spacing: 4
+                            GLabel {
+                                Layout.fillWidth: true
+                                text: "Web apps"
+                                font.weight: Font.Medium
+                            }
+                            GLabel {
+                                Layout.fillWidth: true
+                                font.pixelSize: Theme.small
+                                color: Theme.fgSecondary
+                                wrapMode: Text.WordWrap
+                                elide: Text.ElideNone
+                                text: p.webclipsInstalled ? "In the \"" + (win.cfg.webclipFolder || "Web Apps") + "\" folder on " + p.name + "'s Home Screen."
+                                    : p.webclipsSent ? "Sent: on " + p.name + " open Settings › Profile Downloaded › Install."
+                                    : "Sent when " + p.name + " is connected."
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 14
+                                Repeater {
+                                    model: p.webclips || []
+                                    delegate: RowLayout {
+                                        required property var modelData
+                                        spacing: 6
+                                        GSwitch {
+                                            checked: modelData.on
+                                            tip: checked ? modelData.label + " is on " + p.name + "'s Home Screen. Turn off to leave it off (" + p.name + " then installs the changed profile in Settings)"
+                                                         : "Turn on to add " + modelData.label + " to " + p.name + "'s Home Screen"
+                                            onToggled: graft.setPhoneWebclip(p.udid, modelData.label, checked)
+                                        }
+                                        GLabel { text: modelData.label }
+                                    }
                                 }
                             }
                         }

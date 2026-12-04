@@ -209,6 +209,28 @@ pub fn is_installed(udid: &str, usb: bool) -> Result<bool, String> {
     })
 }
 
+/// Takes the web apps profile (and its icons) off the phone.
+pub fn remove(udid: &str, usb: bool) -> Result<(), String> {
+    let mut id = Dictionary::new();
+    id.insert("PayloadType".into(), "Configuration".into());
+    id.insert("PayloadIdentifier".into(), PROFILE_ID.into());
+    id.insert("PayloadUUID".into(), stable_uuid(PROFILE_ID).into());
+    id.insert("PayloadVersion".into(), 1.into());
+    let mut bytes = Vec::new();
+    Value::Dictionary(id).to_writer_xml(&mut bytes).map_err(|e| e.to_string())?;
+    block_on(async {
+        let p = provider(udid, usb).await?;
+        let mut mc = McInstall::connect(&p).await.map_err(|e| format!("profile service: {e}"))?;
+        if !mc.installed().await? {
+            return Ok(());
+        }
+        let mut d = Dictionary::new();
+        d.insert("RequestType".into(), "RemoveProfile".into());
+        d.insert("ProfileIdentifier".into(), Value::Data(bytes));
+        mc.call(d).await.map(|_| ())
+    })
+}
+
 /// Sends the profile; on a phone that isn't supervised it then waits in
 /// Settings for the person to install it.
 pub fn send(udid: &str, usb: bool, profile: Vec<u8>) -> Result<(), String> {

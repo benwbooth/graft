@@ -89,6 +89,25 @@ impl ffi::Graft {
         self.rust().engine.as_ref().map(|e| e.install_now(only.as_deref())).unwrap_or(false)
     }
 
+    pub fn install_on(self: Pin<&mut Self>, udid: &QString, project: &QString) -> bool {
+        let (udid, project) = (udid.to_string(), std::path::PathBuf::from(project.to_string()));
+        self.rust().engine.as_ref().map(|e| e.install_now_on(Some(&udid), Some(&project))).unwrap_or(false)
+    }
+
+    pub fn set_phone_app(self: Pin<&mut Self>, udid: &QString, project: &QString, on: bool) {
+        let (udid, project) = (udid.to_string(), std::path::PathBuf::from(project.to_string()));
+        if let Some(e) = self.rust().engine.clone() {
+            std::thread::spawn(move || e.set_phone_app(&udid, &project, on));
+        }
+    }
+
+    pub fn set_phone_webclip(self: Pin<&mut Self>, udid: &QString, label: &QString, on: bool) {
+        let (udid, label) = (udid.to_string(), label.to_string());
+        if let Some(e) = self.rust().engine.clone() {
+            std::thread::spawn(move || e.set_phone_webclip(&udid, &label, on));
+        }
+    }
+
     pub fn set_enabled(self: Pin<&mut Self>, project: &QString, on: bool) {
         let project = std::path::PathBuf::from(project.to_string());
         if let Some(e) = self.rust().engine.clone() {
