@@ -11,11 +11,11 @@
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       qtFor = pkgs: with pkgs.qt6; [ qtbase qtdeclarative qtsvg qtwayland ];
       qtEnvFor = pkgs: pkgs.qt6.env "qt-graft-${pkgs.qt6.qtbase.version}" ((builtins.tail (qtFor pkgs)) ++ [ pkgs.libGL ]);
-      # Programs graft runs: script (xtool needs a terminal), git (what
-      # changed), notify-send, idevicename, timeout, xdg-open. xtool itself
-      # comes from the project (its scripts/xtool) or PATH.
-      # netmuxd: phones on Wi-Fi (nix/netmuxd.nix; not in nixpkgs).
-      runtimeFor = pkgs: [ (pkgs.callPackage ./nix/netmuxd.nix { }) pkgs.util-linux pkgs.git pkgs.libnotify pkgs.libimobiledevice pkgs.ideviceinstaller pkgs.coreutils pkgs.xdg-utils ];
+      # Programs graft runs: netmuxd for phones on Wi-Fi (nix/netmuxd.nix;
+      # not in nixpkgs), git for xtool (SwiftPM fetches with it). xtool itself
+      # comes from the project (its scripts/xtool) or PATH. The rest is in
+      # process: pty, libgit2, lockdown (idevice), D-Bus notifications/portal.
+      runtimeFor = pkgs: [ (pkgs.callPackage ./nix/netmuxd.nix { }) pkgs.git ];
     in
     {
       packages = forAll (pkgs:
@@ -117,7 +117,7 @@
             version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
             inherit src cargoDeps;
             nativeBuildInputs = [ pkgs.pkg-config pkgs.qt6.wrapQtAppsHook pkgs.qt6.qtbase pkgs.rsync pkgs.makeWrapper pkgs.mold pkgs.flock ];
-            buildInputs = qtFor pkgs ++ [ qtEnv pkgs.libGL ];
+            buildInputs = qtFor pkgs ++ [ qtEnv pkgs.libGL pkgs.libgit2 ];
             # cxx-qt wants every Qt module under one prefix.
             env.QMAKE = "${qtEnv}/bin/qmake";
             preBuild = ''
@@ -161,7 +161,7 @@
         let qtEnv = qtEnvFor pkgs; in
         {
           default = pkgs.mkShell {
-            packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rustfmt pkgs.pkg-config qtEnv pkgs.libGL pkgs.xvfb-run ] ++ runtimeFor pkgs;
+            packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rustfmt pkgs.pkg-config qtEnv pkgs.libGL pkgs.libgit2 pkgs.xvfb-run ] ++ runtimeFor pkgs;
             QMAKE = "${qtEnv}/bin/qmake";
             # Link with this shell's compiler (a system clang links against the
             # system glibc and the binary can't load this nixpkgs' Qt).

@@ -152,7 +152,7 @@ impl ffi::Graft {
         let dir = graft_core::state_dir().join("logs");
         let _ = std::fs::create_dir_all(&dir);
         std::thread::spawn(move || {
-            let _ = Command::new("xdg-open").arg(dir).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            graft_core::open_folder(&dir);
         });
     }
 

@@ -8,6 +8,7 @@
 //! Installs run one at a time (the rest wait in a queue). Phones whose
 //! apps are close to expiring and not plugged in get a reminder.
 
+pub mod phone;
 pub mod usbmux;
 pub mod webclips;
 pub mod wifi;
@@ -18,7 +19,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -311,7 +311,7 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     std::fs::rename(tmp, path)
 }
 
-/// A desktop notification (notify-send, off the caller's thread, given up
+/// A desktop notification over D-Bus (off the caller's thread, given up
 /// after 10 s so a missing notification daemon can't stall anything).
 pub fn notify(summary: &str, body: &str, urgent: bool) {
     if std::env::var_os("GRAFT_NO_NOTIFY").is_some() {
@@ -319,13 +319,26 @@ pub fn notify(summary: &str, body: &str, urgent: bool) {
     }
     let (summary, body) = (summary.to_string(), body.to_string());
     std::thread::spawn(move || {
-        let mut c = Command::new("timeout");
-        c.args(["10", "notify-send", "--app-name=graft", "--icon=graft", "--hint=string:desktop-entry:graft"]);
-        if urgent {
-            c.arg("--urgency=critical");
-        }
-        let _ = c.arg(&summary).arg(&body).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let Ok(conn) = zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.method_timeout(std::time::Duration::from_secs(10)).build()) else { return };
+        let mut hints: std::collections::HashMap<&str, zbus::zvariant::Value> = std::collections::HashMap::new();
+        hints.insert("desktop-entry", "graft".into());
+        hints.insert("urgency", (if urgent { 2u8 } else { 1u8 }).into());
+        let _ = conn.call_method(Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications",
+            Some("org.freedesktop.Notifications"), "Notify",
+            &("graft", 0u32, "graft", summary.as_str(), body.as_str(), Vec::<&str>::new(), hints, -1i32));
     });
+}
+
+/// Shows `dir` in the file manager, through the desktop portal's OpenURI
+/// (no xdg-open).
+pub fn open_folder(dir: &std::path::Path) {
+    let Ok(conn) = zbus::blocking::Connection::session() else { return };
+    let Ok(f) = std::fs::File::open(dir) else { return };
+    let fd = zbus::zvariant::Fd::from(std::os::fd::AsFd::as_fd(&f));
+    let opts: std::collections::HashMap<&str, zbus::zvariant::Value> = std::collections::HashMap::new();
+    let _ = conn.call_method(Some("org.freedesktop.portal.Desktop"), "/org/freedesktop/portal/desktop",
+        Some("org.freedesktop.portal.OpenURI"), "OpenFile", &("", fd, opts));
 }
 
 /// "in 3 days", "in 5 hours", "2 hours ago"…
@@ -351,11 +364,9 @@ pub fn and_list(names: &[String]) -> String {
     }
 }
 
-/// The phone's name ("Ben's iPhone"), from libimobiledevice.
+/// The phone's name ("Ben's iPhone").
 fn device_name(udid: &str, usb: bool) -> Option<String> {
-    let o = xtool::idevice_tool("10", "idevicename", udid, usb).stderr(Stdio::null()).output().ok()?;
-    let n = String::from_utf8_lossy(&o.stdout).trim().to_string();
-    (o.status.success() && !n.is_empty()).then_some(n)
+    phone::name(udid, usb)
 }
 
 /// What the engine tells its window or terminal.

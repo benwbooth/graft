@@ -134,6 +134,21 @@ const STALL_SECS: u64 = 300;
 /// the update because the app is open.
 const STAGED_SECS: u64 = 45;
 
+/// A pseudo-terminal: (master, slave).
+fn open_pty() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::os::fd::FromRawFd;
+    let (mut m, mut s) = (0, 0);
+    // A wide terminal, so progress lines aren't wrapped.
+    let ws = libc::winsize { ws_row: 50, ws_col: 200, ws_xpixel: 0, ws_ypixel: 0 };
+    if unsafe { libc::openpty(&mut m, &mut s, std::ptr::null_mut(), std::ptr::null(), &ws) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    unsafe {
+        libc::fcntl(m, libc::F_SETFD, libc::FD_CLOEXEC);
+        Ok((std::os::fd::OwnedFd::from_raw_fd(m), std::os::fd::OwnedFd::from_raw_fd(s)))
+    }
+}
+
 /// Builds the project and installs it on the phone `udid` over USB, or
 /// over Wi-Fi when `usb` is false. `on_line` sees every line as it comes.
 /// Blocks until xtool exits.
@@ -145,28 +160,34 @@ pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut o
         if usb { "--usb" } else { "--network" },
         shell_quote(udid)
     );
-    let mut cmd = Command::new("script");
+    // On a pseudo-terminal of its own (what `script` gave it): xtool only
+    // prints progress and asks its questions on a terminal.
+    let fail = |m: String| Failure { kind: FailureKind::Other, message: m };
+    let (master, slave) = open_pty().map_err(|e| fail(format!("couldn't open a terminal for xtool: {e}")))?;
+    let mut cmd = Command::new("/bin/sh");
     crate::usbmux::set_env(&mut cmd);
+    {
+        use std::os::unix::process::CommandExt;
+        let s = |f: &std::os::fd::OwnedFd| f.try_clone().map(Stdio::from);
+        let (i, o, e) = (s(&slave), s(&slave), s(&slave));
+        let (Ok(i), Ok(o), Ok(e)) = (i, o, e) else { return Err(fail("couldn't open a terminal for xtool".into())) };
+        cmd.args(["-c", &inner]).stdin(i).stdout(o).stderr(e);
+        // Its own session with the terminal as the controlling one, so
+        // stopping it reaches the whole group (sh, nix, xtool).
+        unsafe { cmd.pre_exec(|| { libc::setsid(); libc::ioctl(0, libc::TIOCSCTTY, 0); Ok(()) }); }
+    }
     let mut child = cmd
-        .args(["--quiet", "--return", "--flush", "--command", &inner, "/dev/null"])
         .current_dir(project)
         // Tools read $PWD as the working directory; it must be the project's.
         .env("PWD", project)
         .env("TERM", "dumb")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| Failure { kind: FailureKind::Other, message: format!("couldn't start xtool: {e}") })?;
-    let mut stdin = child.stdin.take();
-    let mut stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
-    // Not ours to show line by line (nix's "dirty tree" notes), but kept for errors.
-    let err_thread = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = std::io::BufReader::new(stderr).read_to_string(&mut s);
-        s
-    });
+        .map_err(|e| fail(format!("couldn't start xtool: {e}")))?;
+    // Only the child holds the terminal side now: reads end (EIO) once it's gone.
+    drop(cmd);
+    drop(slave);
+    let mut stdout = std::fs::File::from(master);
+    let mut stdin = stdout.try_clone().ok();
 
     // Watchdog: xtool can wait forever on a phone that stopped answering
     // (stuck at "Installing 91%", 2026-12-01). No output for STALL_SECS:
@@ -188,8 +209,8 @@ pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut o
                 let limit = if install_pct.load(Ordering::Relaxed) >= 90 { STAGED_SECS } else { STALL_SECS };
                 if secs().saturating_sub(last_output.load(Ordering::Relaxed)) > limit {
                     timed_out.store(true, Ordering::Relaxed);
-                    // script's pseudo-terminal closes and xtool gets SIGHUP.
-                    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                    // The whole session: sh, nix and xtool.
+                    unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
                     return;
                 }
             }
@@ -212,6 +233,8 @@ pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut o
         // Lines end in \n, progress redraws end in \r.
         while let Some(pos) = pending.find(['\n', '\r']) {
             let line: String = pending.drain(..=pos).collect();
+            // nix's "tree is dirty" notes: not ours to show.
+            if line.contains("is dirty") { continue; }
             if let Some(l) = parse_line(&line) {
                 if let Line::Text(t) = &l {
                     output.push(t.clone());
@@ -244,13 +267,6 @@ pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut o
     drop(stdin);
     finished.store(true, Ordering::Relaxed);
     let status = child.wait().map_err(|e| Failure { kind: FailureKind::Other, message: e.to_string() })?;
-    let err = err_thread.join().unwrap_or_default();
-    for l in err.lines().filter(|l| !l.contains("is dirty")) {
-        if let Some(Line::Text(t)) = parse_line(l) {
-            on_line(Line::Text(t.clone()));
-            output.push(t);
-        }
-    }
     if timed_out.load(Ordering::Relaxed) && install_pct.load(Ordering::Relaxed) >= 90 {
         return Ok(Installed::WhenClosed);
     }
@@ -282,35 +298,17 @@ pub fn bundle_id(project: &Path) -> Option<String> {
 /// can't be asked). A free account's xtool install prefixes xtool.yml's ID
 /// with its team ("XTL-7H5623WC2Z.com.benwbooth.acorn").
 pub fn installed_ids(udid: &str, bundle: &str, usb: bool) -> Option<Vec<String>> {
-    let o = idevice_tool("30", "ideviceinstaller", udid, usb).args(["list", "--user"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    if !o.status.success() {
-        return None;
-    }
-    Some(matching_ids(&String::from_utf8_lossy(&o.stdout), bundle))
+    crate::phone::user_apps(udid, usb).ok().map(|ids| matching(ids, bundle))
 }
 
-/// A libimobiledevice tool for the phone `udid`, killed after `secs`, on
-/// graft's usbmuxd; `-n` reaches a phone on Wi-Fi.
-pub fn idevice_tool(secs: &str, tool: &str, udid: &str, usb: bool) -> Command {
-    let mut c = Command::new("timeout");
-    crate::usbmux::set_env(&mut c);
-    c.args([secs, tool, "-u", udid]);
-    if !usb {
-        c.arg("-n");
-    }
-    c
-}
-
-/// From `ideviceinstaller list` lines ("ID, \"1.0\", \"Name\""): the IDs
-/// that are `bundle` or end in ".`bundle`".
-pub fn matching_ids(list: &str, bundle: &str) -> Vec<String> {
+/// The IDs that are `bundle` or end in ".`bundle`", sorted.
+pub fn matching(ids: impl IntoIterator<Item = String>, bundle: &str) -> Vec<String> {
     let suffix = format!(".{bundle}");
-    list.lines()
-        .filter_map(|l| l.split(',').next().map(str::trim))
-        .filter(|id| *id == bundle || id.ends_with(&suffix))
-        .map(String::from)
-        .collect()
+    let mut m: Vec<String> = ids.into_iter().filter(|id| id == bundle || id.ends_with(&suffix)).collect();
+    m.sort();
+    m
 }
+
 
 /// Takes the app off the phone (with its data). Ok when it's gone, also
 /// when it wasn't there.
@@ -321,12 +319,7 @@ pub fn uninstall(udid: &str, bundle: &str, usb: bool) -> Result<(), String> {
     let ids = installed_ids(udid, bundle, usb).ok_or_else(|| unreachable(""))?;
     let mut text = String::new();
     for id in &ids {
-        let o = idevice_tool("120", "ideviceinstaller", udid, usb)
-            .args(["uninstall", id])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("can't run ideviceinstaller ({e})"))?;
-        text = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        if let Err(e) = crate::phone::uninstall(udid, usb, id) { text = e; }
     }
     match installed_ids(udid, bundle, usb) {
         Some(left) if left.is_empty() => Ok(()),
@@ -356,35 +349,29 @@ pub fn sources(project: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn git_in(dir: &Path, args: &[&str], index: Option<&Path>) -> Option<String> {
-    let mut c = Command::new("git");
-    c.arg("-C").arg(dir).args(args).stderr(Stdio::null());
-    if let Some(i) = index {
-        c.env("GIT_INDEX_FILE", i);
-    }
-    c.output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+/// The repository `dir` is in, its work tree and `dir` relative to it.
+fn repo_of(dir: &Path) -> Option<(git2::Repository, PathBuf, PathBuf)> {
+    let repo = git2::Repository::discover(dir).ok()?;
+    let work = repo.workdir()?.canonicalize().ok()?;
+    let rel = dir.canonicalize().ok()?.strip_prefix(&work).ok()?.to_path_buf();
+    Some((repo, work, rel))
 }
 
 /// One folder's content as a git tree id (uncommitted edits and untracked
-/// files included, ignored files not).
+/// files included, ignored files not): `git add -A` into a copy of the
+/// index (in memory, never saved), then that folder's tree.
 fn tree_id(dir: &Path) -> Option<String> {
-    let prefix = git_in(dir, &["rev-parse", "--show-prefix"], None)?;
-    let dirty = !git_in(dir, &["status", "--porcelain", "--", "."], None)?.is_empty();
-    if !dirty {
-        let spec = if prefix.is_empty() { "HEAD^{tree}".to_string() } else { format!("HEAD:{}", prefix.trim_end_matches('/')) };
-        return git_in(dir, &["rev-parse", &spec], None);
+    let (repo, _, rel) = repo_of(dir)?;
+    let mut index = repo.index().ok()?;
+    let spec = if rel.as_os_str().is_empty() { ".".to_string() } else { rel.to_string_lossy().into_owned() };
+    index.add_all([&spec], git2::IndexAddOption::DEFAULT, None).ok()?;
+    index.update_all([&spec], None).ok()?;
+    let tree = index.write_tree().ok()?;
+    if rel.as_os_str().is_empty() {
+        return Some(tree.to_string());
     }
-    let index = std::env::temp_dir().join(format!("graft-index-{}-{}", std::process::id(), prefix.replace('/', "_")));
-    let real = git_in(dir, &["rev-parse", "--git-path", "index"], None)?;
-    let real = if Path::new(&real).is_absolute() { PathBuf::from(real) } else { dir.join(real) };
-    let _ = std::fs::copy(&real, &index);
-    let tree = git_in(dir, &["add", "-A", "--", "."], Some(&index)).and_then(|_| {
-        let p = format!("--prefix={prefix}");
-        let args: Vec<&str> = if prefix.is_empty() { vec!["write-tree"] } else { vec!["write-tree", &p] };
-        git_in(dir, &args, Some(&index))
-    });
-    let _ = std::fs::remove_file(&index);
-    tree
+    let id = repo.find_tree(tree).ok()?.get_path(&rel).ok()?.id().to_string();
+    Some(id)
 }
 
 /// A fingerprint of what would be built: the content of the project and of
@@ -407,32 +394,11 @@ pub fn build_id(project: &Path) -> Option<String> {
 
 /// Which of `paths` (all inside `dir`'s repository) git doesn't ignore.
 pub fn not_ignored(dir: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
-    use std::io::Write;
-    let Ok(mut child) = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["check-ignore", "--stdin", "-z"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return paths.to_vec();
-    };
-    // Feed the paths from another thread: git answers while it reads, and
-    // with thousands of ignored paths its output pipe fills before our input
-    // is written (both sides then wait forever; the watcher hung this way).
-    let input: Vec<u8> = paths.iter().flat_map(|p| p.as_os_str().as_encoded_bytes().iter().copied().chain(std::iter::once(0))).collect();
-    let writer = child.stdin.take().map(|mut w| std::thread::spawn(move || {
-        let _ = w.write_all(&input);
-    }));
-    let out = child.wait_with_output().map(|o| o.stdout).unwrap_or_default();
-    if let Some(t) = writer {
-        let _ = t.join();
-    }
-    let ignored: std::collections::HashSet<PathBuf> =
-        out.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| PathBuf::from(String::from_utf8_lossy(s).into_owned())).collect();
-    paths.iter().filter(|p| !ignored.contains(*p)).cloned().collect()
+    let Some((repo, work, _)) = repo_of(dir) else { return paths.to_vec() };
+    paths.iter().filter(|p| {
+        let rel = p.strip_prefix(&work).or_else(|_| p.strip_prefix(repo.workdir().unwrap_or(&work))).unwrap_or(p);
+        !repo.is_path_ignored(rel).unwrap_or(false)
+    }).cloned().collect()
 }
 
 /// For a path inside a `.git` folder: Some(true) when it's HEAD or a ref (a
@@ -450,9 +416,9 @@ mod tests {
 
     #[test]
     fn installed_ids_on_the_phone() {
-        let list = "CFBundleIdentifier, CFBundleShortVersionString, CFBundleDisplayName\nXTL-7H5623WC2Z.com.benwbooth.acorn, \"1.0.0\", \"Acorn\"\nXTL-7H5623WC2Z.com.benwbooth.avistream, \"1.0.0\", \"avistream\"\ncom.benwbooth.avistreamer, \"1\", \"x\"\n";
-        assert_eq!(matching_ids(list, "com.benwbooth.avistream"), vec!["XTL-7H5623WC2Z.com.benwbooth.avistream"]);
-        assert_eq!(matching_ids(list, "com.benwbooth.nope"), Vec::<String>::new());
+        let list = || ["XTL-7H5623WC2Z.com.benwbooth.acorn", "XTL-7H5623WC2Z.com.benwbooth.avistream", "com.benwbooth.avistreamer"].map(String::from);
+        assert_eq!(matching(list(), "com.benwbooth.avistream"), vec!["XTL-7H5623WC2Z.com.benwbooth.avistream"]);
+        assert_eq!(matching(list(), "com.benwbooth.nope"), Vec::<String>::new());
     }
 
     #[test]
@@ -487,15 +453,23 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("graft-ignore-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("build")).unwrap();
-        let ok = Command::new("git").arg("-C").arg(&dir).args(["init", "-q"]).status().map(|s| s.success()).unwrap_or(false);
-        if !ok {
-            return; // no git here
-        }
+        git2::Repository::init(&dir).unwrap();
         std::fs::write(dir.join(".gitignore"), "build/\n").unwrap();
         let mut paths: Vec<PathBuf> = (0..20000).map(|i| dir.join(format!("build/some/long/intermediate/path/object-{i:05}.o"))).collect();
         paths.push(dir.join("src.swift"));
         let kept = not_ignored(&dir, &paths);
         assert_eq!(kept, vec![dir.join("src.swift")]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod git_parity {
+    /// GRAFT_TREE_DIR=<folder in a repo> GRAFT_TREE_EXPECT=<git's tree id>
+    #[test]
+    #[ignore]
+    fn tree_id_matches_git() {
+        let d = std::env::var("GRAFT_TREE_DIR").unwrap();
+        assert_eq!(super::tree_id(std::path::Path::new(&d)).unwrap(), std::env::var("GRAFT_TREE_EXPECT").unwrap());
     }
 }
