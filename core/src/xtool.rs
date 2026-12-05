@@ -189,7 +189,7 @@ pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut o
                 if secs().saturating_sub(last_output.load(Ordering::Relaxed)) > limit {
                     timed_out.store(true, Ordering::Relaxed);
                     // script's pseudo-terminal closes and xtool gets SIGHUP.
-                    let _ = Command::new("kill").arg(pid.to_string()).status();
+                    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
                     return;
                 }
             }

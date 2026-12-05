@@ -45,10 +45,11 @@ pub fn spawn_netmuxd(bin: &PathBuf) -> std::io::Result<Child> {
     if std::os::unix::net::UnixStream::connect(&sock).is_err() {
         let _ = std::fs::remove_file(&sock);
     }
-    Command::new("setpriv")
-        .arg("--pdeathsig=KILL")
-        .arg("--")
-        .arg(bin)
+    use std::os::unix::process::CommandExt;
+    let mut cmd = Command::new(bin);
+    // It dies with graft (PR_SET_PDEATHSIG, what setpriv --pdeathsig did).
+    unsafe { cmd.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL); Ok(()) }); }
+    cmd
         .args(["--upstream-usbmuxd", SYSTEM_SOCKET, "--socket-path"])
         .arg(&sock)
         .args(["--plist-storage", "/var/lib/lockdown"])
