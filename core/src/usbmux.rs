@@ -12,6 +12,9 @@ pub enum Event {
     /// A device appeared. `usb` is false for one usbmuxd found on the network.
     Attached { id: u64, udid: String, usb: bool },
     Detached { id: u64 },
+    /// usbmuxd took the connection and is reporting devices (sent once,
+    /// before any device: with no phone around nothing else ever comes).
+    Listening,
 }
 
 static NETMUXD: parking_lot::RwLock<Option<String>> = parking_lot::RwLock::new(None);
@@ -93,6 +96,7 @@ pub fn listen(mut on_event: impl FnMut(Event)) -> io::Result<()> {
                 if n != 0 {
                     return Err(io::Error::other(format!("usbmuxd refused to report devices (error {n})")));
                 }
+                on_event(Event::Listening);
             }
             "Attached" => {
                 let props = msg.get("Properties").and_then(|v| v.as_dictionary());

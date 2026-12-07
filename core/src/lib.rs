@@ -683,6 +683,7 @@ impl Engine {
                     self.changed();
                 }
             }
+            usbmux::Event::Listening => {}
         }
         // The first message proves usbmuxd answers, even with nothing plugged in.
         if !self.inner.lock().usbmuxd_ok {
