@@ -133,6 +133,11 @@ const STALL_SECS: u64 = 300;
 /// Once the copy to the phone is past 90%: quiet this long means iOS staged
 /// the update because the app is open.
 const STAGED_SECS: u64 = 45;
+/// How long xtool may sit at "Waiting for device to be connected": the
+/// phone it was told to use (USB or Wi-Fi) isn't there, and xtool would
+/// wait for it forever (2026-12-07: started over USB while the phone was
+/// only on Wi-Fi). graft starts again once the phone shows up.
+const DEVICE_WAIT_SECS: u64 = 30;
 
 /// A pseudo-terminal: (master, slave).
 fn open_pty() -> std::io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
@@ -200,14 +205,18 @@ pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut o
     let install_pct = Arc::new(AtomicU64::new(0));
     let finished = Arc::new(AtomicBool::new(false));
     let timed_out = Arc::new(AtomicBool::new(false));
+    // Since when xtool has been waiting for the phone (0: it isn't).
+    let waiting_since = Arc::new(AtomicU64::new(0));
     {
-        let (last_output, finished, timed_out, install_pct) = (last_output.clone(), finished.clone(), timed_out.clone(), install_pct.clone());
+        let (last_output, finished, timed_out, install_pct, waiting_since) = (last_output.clone(), finished.clone(), timed_out.clone(), install_pct.clone(), waiting_since.clone());
         let pid = child.id();
         std::thread::spawn(move || {
             while !finished.load(Ordering::Relaxed) {
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 let limit = if install_pct.load(Ordering::Relaxed) >= 90 { STAGED_SECS } else { STALL_SECS };
-                if secs().saturating_sub(last_output.load(Ordering::Relaxed)) > limit {
+                let waiting = waiting_since.load(Ordering::Relaxed);
+                let no_phone = waiting != 0 && secs().saturating_sub(waiting) > DEVICE_WAIT_SECS;
+                if no_phone || secs().saturating_sub(last_output.load(Ordering::Relaxed)) > limit {
                     timed_out.store(true, Ordering::Relaxed);
                     // The whole session: sh, nix and xtool.
                     unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
@@ -238,6 +247,13 @@ pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut o
             if let Some(l) = parse_line(&line) {
                 if let Line::Text(t) = &l {
                     output.push(t.clone());
+                    if t.contains("Waiting for device") {
+                        waiting_since.store(secs(), Ordering::Relaxed);
+                    } else {
+                        waiting_since.store(0, Ordering::Relaxed);
+                    }
+                } else {
+                    waiting_since.store(0, Ordering::Relaxed);
                 }
                 if let Line::Progress(stage, pct) = &l {
                     if stage == "Installing" {
@@ -269,6 +285,12 @@ pub fn install(project: &Path, configuration: &str, udid: &str, usb: bool, mut o
     let status = child.wait().map_err(|e| Failure { kind: FailureKind::Other, message: e.to_string() })?;
     if timed_out.load(Ordering::Relaxed) && install_pct.load(Ordering::Relaxed) >= 90 {
         return Ok(Installed::WhenClosed);
+    }
+    if timed_out.load(Ordering::Relaxed) && waiting_since.load(Ordering::Relaxed) != 0 {
+        return Err(Failure {
+            kind: FailureKind::Device,
+            message: format!("the phone wasn't reachable {} for {DEVICE_WAIT_SECS} s, so graft stopped xtool; it tries again when the phone shows up", if usb { "over USB" } else { "over Wi-Fi" }),
+        });
     }
     if timed_out.load(Ordering::Relaxed) {
         return Err(Failure {

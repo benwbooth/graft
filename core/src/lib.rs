@@ -1006,7 +1006,8 @@ impl Engine {
             let changed = !build.is_empty() && build != a.installed_build;
             // Don't retry the same failing build on every tick: wait for a
             // change, a replug... or an hour.
-            let failed_recently = !a.last_error.is_empty() && a.last_attempt_build == build && now() - a.last_attempt < 3600;
+            // (Not when the phone was what failed: it's here again now.)
+            let failed_recently = !a.last_error.is_empty() && a.last_error_kind != "device" && a.last_attempt_build == build && now() - a.last_attempt < 3600;
             if !(old || changed) || failed_recently {
                 return;
             }
@@ -1216,7 +1217,20 @@ impl Engine {
             i.project(project).build_id = build.clone();
         }
         self.changed();
-        let usb = self.connection(udid).unwrap_or(true);
+        // Gone since the job was queued (a phone on Wi-Fi comes and goes):
+        // xtool can't reach it either way, and told the wrong way it waits
+        // forever. Its next appearance installs it.
+        let Some(usb) = self.connection(udid) else {
+            self.log(format!("{name} went away before {app} could install; it installs when the phone is back"));
+            {
+                let mut i = self.inner.lock();
+                i.running = None;
+                i.stage.clear();
+                i.percent = 0;
+            }
+            self.next_job(false);
+            return;
+        };
         self.log(format!("Installing {app} ({build}) on {name}{}…", if usb { "" } else { " over Wi-Fi" }));
         let log_dir = state_dir().join("logs");
         let _ = std::fs::create_dir_all(&log_dir);
@@ -1293,8 +1307,10 @@ impl Engine {
                     xtool::FailureKind::Other => (format!("Couldn't install {app}"), f.message.clone()),
                 };
                 // A half-finished edit that doesn't compile isn't news;
-                // anything else (sign-in, the phone) still is.
-                if !(quiet && f.kind == xtool::FailureKind::Build) {
+                // anything else (sign-in, a question) still is.
+                // Nor is a phone on Wi-Fi that dropped out during a quiet
+                // one: it installs when the phone is back.
+                if !(quiet && matches!(f.kind, xtool::FailureKind::Build | xtool::FailureKind::Device)) {
                     notify(&title, &body, true);
                 }
             }
