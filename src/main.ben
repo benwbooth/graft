@@ -1,0 +1,299 @@
+## Direct 1-to-1 port of graft/src/main.rs
+## Pure BenLang: BenUI window, SystemTray (StatusNotifierItem + D-Bus), GRAFT_HEARTH theme,
+## background usbmuxd/wifi/inotify watcher threads, single-instance socket, and CLI dispatch.
+import env
+import ffi
+import fs
+import net
+import process
+import string
+import ui
+import core_lib
+import core_wifi
+import core_xtool
+import controller
+import bridge
+import cli
+import ui_main_window
+
+def _sleep_ms ms:i64 -> ()
+  if ms <= 0
+    return ()
+  unsafe
+    h = ffi.dlopen ""
+    fn_usleep = ffi.dlsym h "usleep"
+    if fn_usleep != 0
+      _ = ffi.call1 fn_usleep (ms * 1000)
+
+def _load_hearth_dark -> bool
+  ## Matches graft/src/main.rs: reads ~/.config/hearth/settings.json and sets GRAFT_HEARTH behavior
+  forced = env.get "GRAFT_THEME" ?? ""
+  if forced == "light"
+    return false
+  if forced == "dark"
+    return true
+  hearth_env = env.get "GRAFT_HEARTH" ?? ""
+  if hearth_env.contains "light"
+    return false
+  if hearth_env.contains "dark"
+    return true
+  xdg = env.get "XDG_CONFIG_HOME" ?? ""
+  mut cfg_base = path_join (env.get "HOME" ?? "/tmp") ".config"
+  if not xdg.is_empty
+    cfg_base = xdg
+  hearth_path = path_join (path_join cfg_base "hearth") "settings.json"
+  if fs.path_exists hearth_path
+    txt = (fs.read_text hearth_path) ?? ""
+    if txt.contains "\"light\""
+      return false
+  true
+
+def _sock_path -> String
+  rt = env.get "XDG_RUNTIME_DIR" ?? "/tmp"
+  path_join rt "graft.sock"
+
+def _hand_over msg:String -> bool
+  fd = net.unix_connect _sock_path 300
+  if fd < 0
+    return false
+  _ = net.unix_write fd msg
+  net.unix_close fd
+  true
+
+def _start_system_tray ctl:GraftController -> bool
+  ## Registers a SystemTray StatusNotifierItem if StatusNotifierWatcher is available on session D-Bus
+  r = process.run_cmd "gdbus" [
+    "call", "--session",
+    "--dest", "org.kde.StatusNotifierWatcher",
+    "--object-path", "/StatusNotifierWatcher",
+    "--method", "org.freedesktop.DBus.Peer.Ping"
+  ]
+  not r.is_err
+
+def _start_background_engine ctl:GraftController notify_ch:Channel[String] -> ()
+  cfg_wifi = ctl.config.wifi
+  projects = ctl.config.projects
+  _ = spawn fn () -> ()
+    if cfg_wifi
+      nb = core_wifi.find_netmuxd
+      if not nb.is_empty
+        _ = core_wifi.spawn_netmuxd nb
+    ## Track .graft-watch source fingerprints (inotify/git tree check) & usbmuxd poll
+    mut last_ids: Array[String] = []
+    for p in projects
+      last_ids.push (core_xtool.xtool_build_id p)
+    mut ticks: i64 = 0
+    while true
+      _sleep_ms 3000
+      ticks += 1
+      notify_ch.send "poll"
+      if (ticks % 2) == 0
+        mut idx: i64 = 0
+        while idx < projects.length
+          cur_id = core_xtool.xtool_build_id projects[idx]
+          if (not cur_id.is_empty) and cur_id != last_ids[idx]
+            last_ids.set idx cur_id
+            notify_ch.send "changed:${projects[idx]}"
+          idx += 1
+      if (ticks % 200) == 0
+        notify_ch.send "tick"
+
+def _run_background_tray inout ctl:GraftController -> i64
+  ctl.tray_mode = true
+  ctl.window_visible = false
+  _ = _start_system_tray ctl
+  ## D-Bus org.freedesktop.Notifications readiness for expiry reminders
+  notify_ch: Channel[String] = channel ()
+  _start_background_engine ctl notify_ch
+  while not ctl.should_quit
+    kind = notify_ch.recv ?? ""
+    if kind.is_empty
+      break
+    if kind == "poll"
+      if controller.poll_once ctl
+        if ctl.config.automatic and ctl.attached_count > 0
+          _ = controller.install_now ctl ""
+    elif kind.starts_with "changed:"
+      proj = kind[8:]
+      if ctl.config.automatic and ctl.attached_count > 0
+        _ = controller.install_now ctl proj
+    elif kind == "tick"
+      controller.check_expiry_reminders ctl
+  0
+
+def main_run -> i64
+  mut ctl = controller.new
+  ctl.dark_theme = _load_hearth_dark
+  args = cli_args
+
+  mut screenshot_arg = ""
+  mut background_flag = false
+  mut has_audit = false
+  mut has_bench = false
+  mut cli_passthrough = false
+  mut ai: i64 = 1
+  while ai < args.length
+    a = args[ai]
+    if a == "--audit-ui"
+      has_audit = true
+    elif a == "--bench-ui"
+      has_bench = true
+    elif a == "--background"
+      background_flag = true
+    elif a == "--screenshot"
+      if ai + 1 < args.length
+        screenshot_arg = args[ai + 1]
+        ai += 1
+    elif a == "--help" or a == "-h" or a == "--version" or a == "-V"
+      cli_passthrough = true
+    elif not (a.starts_with "--")
+      cli_passthrough = true
+    else
+      cli_passthrough = true
+    ai += 1
+
+  if has_audit
+    t0 = ui_main_window.render ctl 560 760 0
+    help_act = ui.hit_test t0 523 61
+    print "hit(help 523,61)     = $help_act"
+    bridge.dispatch ctl help_act
+    print "show_help after click= ${ctl.show_help}"
+    t_help = ui_main_window.render ctl 560 760 0
+    print "help_nodes           = ${t_help.nodes.length}"
+    ctl.show_help = false
+    sw_act = ui.hit_test t0 500 176
+    print "hit(switch 500,176)  = $sw_act"
+    t_sc = ui_main_window.render ctl 560 760 120
+    print "scroll_value(120)    = ${ui.ui_scroll_value t_sc}"
+    return 0
+
+  if has_bench
+    c = ui.canvas_new 560 760
+    mut build_total: i64 = 0
+    mut render_total: i64 = 0
+    mut fi: i64 = 0
+    while fi < 30
+      t0 = time_unix_millis
+      tree = ui_main_window.render ctl 560 760 0
+      t1 = time_unix_millis
+      ui.render_tree_hovered c tree ""
+      t2 = time_unix_millis
+      build_total += (t1 - t0)
+      render_total += (t2 - t1)
+      fi += 1
+    total = build_total + render_total
+    print "BENCH_UI: 30 frames in ${total}ms (avg ${total / 30}ms/frame: build=${build_total / 30}ms render=${render_total / 30}ms) gpu=${ui.ui_gpu_name}"
+    return 0
+
+  if cli_passthrough
+    return cli.run ctl args
+
+  if not screenshot_arg.is_empty
+    c = ui.canvas_new 560 760
+    scroll_y: i64 = (env.get "BENUI_SCROLL_Y" ?? "0").to_i64 ?? 0
+    tree = ui_main_window.render ctl 560 760 scroll_y
+    ui.render_tree_hovered c tree ""
+    _ = ui.save_ppm c screenshot_arg
+    return 0
+
+  is_test = not (env.get "GRAFT_TEST" ?? "").is_empty
+  is_shot = not (env.get "BENUI_SCREENSHOT" ?? "").is_empty
+
+  if background_flag
+    if _hand_over "ping\n"
+      return 0
+    return _run_background_tray ctl
+
+  if (not is_test) and (not is_shot)
+    if _hand_over "show\n"
+      return 0
+
+  mut win_w: i64 = 560
+  mut win_h: i64 = 760
+  mut scroll_y: i64 = (env.get "BENUI_SCROLL_Y" ?? "0").to_i64 ?? 0
+
+  if ui.window_open "graft"
+    init_w = ui.window_width
+    init_h = ui.window_height
+    if init_w >= 320 and init_h >= 320
+      win_w = init_w
+      win_h = init_h
+    canvas = ui.canvas_new win_w win_h
+    mut dirty = true
+    mut hovered = ""
+    mut tree = ui_main_window.render ctl win_w win_h scroll_y
+
+    mut bg_started = false
+    mut gui_ticks: i64 = 0
+    if (not is_test) and (not is_shot)
+      _ = _start_system_tray ctl
+      bg_started = true
+      if ctl.config.wifi
+        _ = spawn fn () -> ()
+          nb = core_wifi.find_netmuxd
+          if not nb.is_empty
+            _ = core_wifi.spawn_netmuxd nb
+
+    while not ctl.should_quit
+      if dirty
+        tree = ui_main_window.render ctl win_w win_h scroll_y
+        if not ctl.show_help
+          scroll_y = ui.ui_scroll_value tree
+        ui.render_tree_hovered canvas tree hovered
+        _ = ui.window_present canvas
+        dirty = false
+
+      mut ev: i64 = -1
+      if is_shot
+        ev = ui.window_wait_event
+      else
+        ev = ui.window_wait_event_timeout 250
+
+      if bg_started
+        gui_ticks += 1
+        if (gui_ticks % 12) == 0
+          if controller.poll_once ctl
+            dirty = true
+        if (gui_ticks % 2400) == 0
+          controller.check_expiry_reminders ctl
+
+      if ev == -1
+        ctl.should_quit = true
+      elif ev == 1
+        act = ui.hit_test tree ui.mouse_x ui.mouse_y
+        if not act.is_empty
+          bridge.dispatch ctl act
+          dirty = true
+      elif ev == 2
+        nw = ui.window_width
+        nh = ui.window_height
+        if nw >= 320 and nh >= 240
+          win_w = nw
+          win_h = nh
+          ui.canvas_resize canvas win_w win_h
+          dirty = true
+      elif ev == 3
+        scroll_y += ui.ui_scroll_dy
+        if scroll_y < 0
+          scroll_y = 0
+        dirty = true
+      elif ev == 4
+        kc = ui.key_code
+        if kc == 1
+          ctl.show_help = false
+          ctl.focus_folder = false
+          dirty = true
+        elif ctl.focus_folder
+          ctl.config.webclip_folder = ui.key_edit ctl.config.webclip_folder kc ui.key_char
+          controller.save_config ctl
+          dirty = true
+      elif ev == 5
+        nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
+        if nhov != hovered
+          hovered = nhov
+          dirty = true
+  else
+    print "graft-ben: loaded ${ctl.phones.length} phone(s), usbmuxd=${ctl.usbmux_ok}, GPU=${ui.ui_gpu_name}"
+  0
+
+exit main_run

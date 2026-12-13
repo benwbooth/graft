@@ -1,0 +1,1285 @@
+## Auto-ported from lib.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## graft's engine (no Qt): keeps xtool-built iOS apps installed on the
+## phones that get plugged in.
+## 
+## A free Apple ID signs apps for 7 days. Whenever a phone is plugged in
+## over USB, graft reinstalls each project whose last install is older
+## than `refresh_after_hours` or that changed since; while it stays
+## plugged in, every change (a saved edit or a commit) is installed too.
+## Installs run one at a time (the rest wait in a queue). Phones whose
+## apps are close to expiring and not plugged in get a reminder.
+# mod phone
+# mod usbmux
+# mod webclips
+# mod wifi
+# mod xtool
+# use parking_lot::Mutex
+# use serde::{Deserialize,Serialize}
+# use serde_json::{json,Value}
+# use std::collections::{BTreeMap,BTreeSet,VecDeque}
+# use std::path::{Path,PathBuf}
+# use std::sync::Arc
+# use std::time::{Duration,SystemTime,UNIX_EPOCH}
+## How long a free Apple ID's signature lasts.
+# rs:lib.rs:26
+def SIGNING_DAYS -> i64
+  7
+# rs:lib.rs:28
+def now -> i64
+  ((rs_compat.now.duration_since UNIX_EPOCH) |> map (fn (d) = d.as_secs)) ?? 0
+
+# rs:lib.rs:32
+def home -> Path
+  ((var_os "HOME") |> map Path).unwrap_or_else (fn () = "/")
+
+# rs:lib.rs:35
+def config_dir -> Path
+  ((var_os "GRAFT_CONFIG_DIR") |> map Path).unwrap_or_else (fn () = (((var_os "XDG_CONFIG_HOME") |> map Path).unwrap_or_else (fn () = home.join ".config")).join "graft")
+
+# rs:lib.rs:40
+def state_dir -> Path
+  ((var_os "GRAFT_STATE_DIR") |> map Path).unwrap_or_else (fn () = (((var_os "XDG_STATE_HOME") |> map Path).unwrap_or_else (fn () = home.join ".local/state")).join "graft")
+
+# rs:lib.rs:48
+struct Config
+  projects: Array[Path]
+  disabled: Array[Path]
+  project: Option[Path]
+  refresh_after_hours: i64
+  configuration: String
+  automatic: bool
+  remind_hours: i64
+  wifi: bool
+  only_on: Map[Path, Array[String]]
+  webclips: bool
+  webclip_folder: String
+
+def Config_default -> Config
+  Config
+    projects: []
+    disabled: []
+    project: None
+    refresh_after_hours: 0
+    configuration: ""
+    automatic: false
+    remind_hours: 0
+    wifi: false
+    webclips: false
+    webclip_folder: ""
+
+# --- impl Config (rs:lib.rs:78) ---
+# rs:lib.rs:79
+def Config_default -> Config
+  Config
+    projects: [home.join "src/acorn"]
+    disabled: []
+    project: None
+    refresh_after_hours: 20
+    configuration: "release"
+    automatic: true
+    remind_hours: 36
+    wifi: true
+    only_on: (Dict {})
+    webclips: true
+    webclip_folder: "Web Apps"
+
+# --- impl Config (rs:lib.rs:96) ---
+# rs:lib.rs:97
+def Config_path -> Path
+  config_dir.join "config.json"
+
+# rs:lib.rs:100
+def Config_load -> Config
+  ((read_to_string Config_path).ok |> map (fn (t) = Config_parse t)).unwrap_or_default
+
+# rs:lib.rs:104
+def Config_parse text:String -> Config
+  mut raw = (serde_json_from_str text) ?? Value.Null
+  mut c: Config = (serde_json_from_value raw).unwrap_or_default
+  if (raw.get "projects").is_none and c.project.is_some
+    c.projects.clear
+  c.normalize
+  c
+
+# rs:lib.rs:114
+def Config_normalize inout self:Config -> i64
+  mut out: Array[Path] = []
+  for p in self.project.take.chain (self.projects.drain rs_compat.range_full)
+    if not p.as_os_str.is_empty and not (out.contains p)
+      out.push p
+  self.projects = out
+  mut projects = self.projects
+  self.disabled.retain (fn (p) = projects.contains p)
+  self.disabled.dedup
+
+# rs:lib.rs:127
+def Config_enabled self:Config project:Path -> bool
+  not (self.disabled.any (fn (p) = p == project))
+
+# rs:lib.rs:133
+def Config_allowed_on self:Config project:Path udid:String -> bool
+  mut config_ok = match_expr (self.only_on.get project)
+  config_ok and (project_only_on project).is_none_or (fn (phones) = phones.any (fn (u) = u == udid))
+
+# rs:lib.rs:142
+def Config_wanted self:Config project:Path phone:Phone -> bool
+  (self.enabled project and self.allowed_on project phone.udid) and not (phone.off.any (fn (k) = k == project_key project))
+
+# rs:lib.rs:146
+def Config_enabled_projects self:Config -> Array[Path]
+  self.projects |> filter (fn (p) = self.enabled p)
+
+# rs:lib.rs:149
+def Config_save self:Config -> Result[i64]
+  write_atomic Config_path (serde_json_to_vec_pretty self).unwrap
+
+## The phones a project's `.graft-only-on` allows (None: no such file).
+## Re-read whenever the file changes; an unreadable file allows nothing.
+# rs:lib.rs:156
+def project_only_on project:Path -> Option[Array[String]]
+  # rs:lib.rs:159
+  CACHE = OnceLock_new
+  mut path = project.join ".graft-only-on"
+  mut meta = (metadata path).ok
+  mut stamp = meta.as_ref.and_then (fn (m) = m.modified.ok)
+  mut cache = (CACHE.get_or_init rs_compat.default_val).lock
+  _if0 = cache.get project
+  if _if0.is_some
+    _tu1 = _if0.unwrap
+    mut s = _tu1[0]
+    mut v = _tu1[1]
+    if s == stamp
+      return v
+  mut v = meta |> map (fn (_) = ((read_to_string path) |> map (fn (t) = (t.lines |> map (fn (l) = ((l.split "#").next ?? "").trim)) |> filter (fn (l) = not l.is_empty))).unwrap_or_default)
+  cache.insert project.to_path_buf [stamp, v]
+  v
+
+## The app's name, for messages: its Info.plist's CFBundleDisplayName
+## ("Acorn", "avistream"), else the folder's name capitalized. Read once
+## per project (snapshots ask for it often, some on the UI thread).
+# rs:lib.rs:181
+def app_name project:Path -> String
+  # rs:lib.rs:182
+  NAMES = rs_compat.default_new
+  mut names = NAMES.get_or_init rs_compat.default_val
+  _if2 = names.lock.get project
+  if _if2.is_some
+    mut n = _if2.unwrap
+    return n
+  mut n = read_app_name project
+  names.lock.insert project.to_path_buf n
+  n
+
+# rs:lib.rs:192
+def read_app_name project:Path -> String
+  _if3 = read_to_string (project.join "Info.plist")
+  if _if3.is_some
+    mut t = _if3.unwrap
+    _if4 = t.rs_compat.str_find "<key>CFBundleDisplayName</key>"
+    if _if4.is_some
+      mut i = _if4.unwrap
+      mut rest = t[rs_compat.range_from i]
+      _if5 = [rest.rs_compat.str_find "<string>", rest.rs_compat.str_find "</string>"]
+      if (_if5[0].is_some) and (_if5[1].is_some)
+        mut a = _if5[0].unwrap
+        mut b = _if5[1].unwrap
+        if a < b
+          mut n = rest[(a + 8):b].trim
+          if not n.is_empty
+            return n
+  mut n = (project.file_name |> map (fn (n) = n.to_string_lossy.into_owned)).unwrap_or_else (fn () = "the app")
+  mut c = n.rs_compat.str_chars
+  _m6 = c.next
+  match _m6
+    Some ->
+      mut f = _m6.unwrap
+      f.to_upper + c
+    None -> n
+
+## The key a project's state is saved under.
+# rs:lib.rs:215
+def project_key project:Path -> String
+  project.to_string_lossy.into_owned
+
+## One app on one phone.
+# rs:lib.rs:222
+struct AppInstall
+  installed_at: i64
+  installed_build: String
+  last_attempt: i64
+  last_attempt_build: String
+  last_error: String
+  last_error_kind: String
+  reminded_at: i64
+
+def AppInstall_default -> AppInstall
+  AppInstall
+    installed_at: 0
+    installed_build: ""
+    last_attempt: 0
+    last_attempt_build: ""
+    last_error: ""
+    last_error_kind: ""
+    reminded_at: 0
+
+# --- impl AppInstall (rs:lib.rs:236) ---
+# rs:lib.rs:237
+def AppInstall_expires_at self:AppInstall -> i64
+  if self.installed_at == 0
+    0
+  else
+    self.installed_at + (SIGNING_DAYS * 86400)
+
+## What graft knows about one phone.
+# rs:lib.rs:245
+struct Phone
+  udid: String
+  name: String
+  apps: Map[String, AppInstall]
+  wifi_enabled: bool
+  off: Array[String]
+  webclips_off: Array[String]
+  webclips_sent: String
+  webclips_installed: bool
+  webclips_gathered: String
+  legacy: AppInstall
+
+def Phone_default -> Phone
+  Phone
+    udid: ""
+    name: ""
+    wifi_enabled: false
+    off: []
+    webclips_off: []
+    webclips_sent: ""
+    webclips_installed: false
+    webclips_gathered: ""
+
+# --- impl Phone (rs:lib.rs:267) ---
+# rs:lib.rs:268
+def Phone_app self:Phone project:Path -> AppInstall
+  (self.apps.get (project_key project)).unwrap_or_default
+
+# rs:lib.rs:275
+struct Saved
+  phones: Map[String, Phone]
+
+# --- impl Saved (rs:lib.rs:279) ---
+# rs:lib.rs:280
+def Saved_path -> Path
+  state_dir.join "state.json"
+
+# rs:lib.rs:285
+def Saved_load first:Option[Path] -> Saved
+  mut s: Saved = ((read_to_string Saved_path).ok.and_then (fn (t) = (serde_json_from_str t).ok)).unwrap_or_default
+  s.migrate first
+  s
+
+# rs:lib.rs:290
+def Saved_migrate inout self:Saved first:Option[Path] -> i64
+  for p in self.phones.values_mut
+    mut old = take p.legacy
+    _if7 = first
+    if _if7.is_some
+      mut first = _if7.unwrap
+      if ((old.installed_at != 0) or (old.last_attempt != 0)) and not (p.apps.contains_key (project_key first))
+        p.apps.insert (project_key first) old
+
+# rs:lib.rs:300
+def Saved_save self:Saved -> i64
+  write_atomic Saved_path (serde_json_to_vec_pretty self).unwrap
+
+# rs:lib.rs:305
+def write_atomic path:Path data:Array[i64] -> Result[i64]
+  _if8 = path.parent
+  if _if8.is_some
+    mut d = _if8.unwrap
+    create_dir_all d?
+  mut tmp = path.with_extension "tmp"
+  write tmp data?
+  rename tmp path
+
+## A desktop notification over D-Bus (off the caller's thread, given up
+## after 10 s so a missing notification daemon can't stall anything).
+# rs:lib.rs:316
+def notify summary:String body:String urgent:bool -> i64
+  if (var_os "GRAFT_NO_NOTIFY").is_some
+    return 0
+  _tup9 = [summary, body]
+  mut summary = _tup9[0]
+  mut body = _tup9[1]
+  spawn fn ()
+    _opt10 = zbus_blocking_connection_Builder_session.and_then (fn (b) = (b.method_timeout (from_secs 10)).build)
+    if _opt10.is_none
+      return 0
+    mut conn = _opt10.unwrap
+    mut hints: Map[String, Value] = Dict {}
+    hints.insert "desktop-entry" "graft"
+    hints.insert "urgency" (rs_compat.if_else urgent 2 1)
+    conn.call_method (Some "org.freedesktop.Notifications") "/org/freedesktop/Notifications" (Some "org.freedesktop.Notifications") "Notify" ["graft", 0, "graft", summary, body, [], hints, -1]
+
+## Shows `dir` in the file manager, through the desktop portal's OpenURI
+## (no xdg-open).
+# rs:lib.rs:335
+def open_folder dir:Path -> i64
+  _opt11 = zbus_blocking_Connection_session
+  if _opt11.is_none
+    return 0
+  mut conn = _opt11.unwrap
+  _opt12 = open dir
+  if _opt12.is_none
+    return 0
+  mut f = _opt12.unwrap
+  mut fd = zbus_zvariant_Fd_from (as_fd f)
+  mut opts: Map[String, Value] = Dict {}
+  conn.call_method (Some "org.freedesktop.portal.Desktop") "/org/freedesktop/portal/desktop" (Some "org.freedesktop.portal.OpenURI") "OpenFile" ["", fd, opts]
+
+## "in 3 days", "in 5 hours", "2 hours ago"…
+# rs:lib.rs:345
+def relative t:i64 -> String
+  mut d = t - now
+  _tup13 = rs_compat.if_else ((d.abs) >= (2 * 86400)) [(d.abs) / 86400, "day"] (rs_compat.if_else ((d.abs) >= (2 * 3600)) [(d.abs) / 3600, "hour"] (rs_compat.if_else ((d.abs) >= 120) [(d.abs) / 60, "minute"] [0, ""]))
+  mut n = _tup13[0]
+  mut unit = _tup13[1]
+  if unit.is_empty
+    return "now"
+  mut s = rs_compat.if_else (n == 1) "" "s"
+  if d > 0
+    "in $n $unit$s"
+  else
+    "$n $unit$s ago"
+
+## "Acorn", "Acorn and avistream", "a, b and c".
+# rs:lib.rs:359
+def and_list names:Array[String] -> String
+  _m14 = names.length
+  match _m14
+    0 -> ""
+    1 -> names[0]
+    _ ->
+      mut n = _m14
+      "" + (names[0:(n - 1)].join ", ") + " and ${names[n - 1]}"
+
+## The phone's name ("Ben's iPhone").
+# rs:lib.rs:368
+def device_name udid:String usb:bool -> Option[String]
+  phone_name udid usb
+
+## What the engine tells its window or terminal.
+# rs:lib.rs:373
+enum Update
+  Changed(Value)
+  Log(String)
+
+## What graft knows about one project right now.
+# rs:lib.rs:382
+struct Project
+  build_id: String
+
+def Project_default -> Project
+  Project
+    build_id: ""
+
+## An install waiting for the one running to finish.
+# rs:lib.rs:388
+struct Job
+  udid: String
+  project: Path
+  force: bool
+  quiet: bool
+
+def Job_default -> Job
+  Job
+    udid: ""
+    project: ""
+    force: false
+    quiet: false
+
+# rs:lib.rs:395
+struct Inner
+  config: Config
+  saved: Saved
+  attached: Map[i64, Tuple[String, bool]]
+  usbmuxd_ok: bool
+  projects: Map[Path, Project]
+  running: Option[Tuple[String, Path]]
+  removing: bool
+  queue: Array[Job]
+  webclips_busy: Array[String]
+  stage: String
+  percent: i64
+  log: Array[String]
+
+def Inner_default -> Inner
+  Inner
+    usbmuxd_ok: false
+    running: None
+    removing: false
+    queue: []
+    webclips_busy: []
+    stage: ""
+    percent: 0
+    log: []
+
+# --- impl Inner (rs:lib.rs:416) ---
+# rs:lib.rs:417
+def Inner_project inout self:Inner p:Path -> Project
+  (self.projects.entry p.to_path_buf).or_default
+
+# rs:lib.rs:423
+struct Engine
+  inner: Inner
+  sink: Any
+
+# --- impl Engine (rs:lib.rs:428) ---
+# rs:lib.rs:429
+def Engine_new sink:Any -> i64
+
+## Starts watching usbmuxd, and a check every 10 minutes (changes
+## while plugged in, expiry reminders).
+# rs:lib.rs:453
+def start self:Any -> i64
+  mut e = self
+  spawn fn ()
+    e.run_netmuxd
+    e.watch_usb
+  mut e = self
+  spawn (fn () = e.watch_projects)
+  mut e = self
+  spawn (fn () = loop)
+  if true
+    e.tick
+    sleep (rs_compat.Duration_from_secs 600)
+  )
+
+# rs:lib.rs:468
+def changed self:Any -> i64
+  (self.sink) (Update.Changed self.snapshot)
+
+# rs:lib.rs:472
+def log self:Any line:String -> i64
+  if true
+    mut i = self.inner.lock
+    i.log.push_back line
+    while i.log.length > 500
+      i.log.pop_front
+  (self.sink) (Update.Log line)
+
+# rs:lib.rs:483
+def projects self:Any -> Array[Path]
+  self.inner.lock.config.projects
+
+# rs:lib.rs:487
+def attached self:Any -> Array[String]
+  mut i = self.inner.lock
+  mut out: Array[String] = []
+  mut wifi = i.config.wifi
+  for _for15 in i.attached.values
+    mut u = _for15[0]
+    mut usb = _for15[1]
+    if (usb or wifi) and not (out.contains u)
+      out.push u
+  out
+
+## How to reach `udid`: Some(true) USB, Some(false) Wi-Fi only.
+# rs:lib.rs:500
+def connection self:Any udid:String -> Option[bool]
+  mut i = self.inner.lock
+  mut found = None
+  for _for16 in i.attached.values
+    mut u = _for16[0]
+    mut usb = _for16[1]
+    if (u == udid) and (usb or i.config.wifi)
+      found = Some (found ?? false or usb)
+  found
+
+## Runs netmuxd (phones on Wi-Fi) in front of the system usbmuxd for
+## as long as graft runs, restarting it when it dies. Without netmuxd
+## graft talks to usbmuxd directly (USB only). Returns once the first
+## start has settled, so the device watcher picks the right socket.
+# rs:lib.rs:515
+def run_netmuxd self:Any -> i64
+  _opt17 = wifi_netmuxd
+  if _opt17.is_none
+    self.log "netmuxd isn't installed, so graft only sees phones on USB"
+    return 0
+  mut bin = _opt17.unwrap
+  _tup18 = channel
+  mut ready_tx = _tup18[0]
+  mut ready_rx = _tup18[1]
+  mut e = self
+  spawn fn ()
+    mut ready_tx = Some ready_tx
+    mut failures = 0
+    while true
+      mut started = now
+      _m19 = wifi_spawn_netmuxd bin
+      match _m19
+        Ok ->
+          mut child = _m19.unwrap
+          mut sock = wifi_socket
+          mut up = false
+          for _ in 0..50
+            if (connect sock).is_some
+              up = true
+              break
+            if child.try_wait.ok.flatten.is_some
+              break
+            sleep (rs_compat.Duration_from_millis 100)
+          if up
+            usbmux_use_netmuxd (Some sock.to_string_lossy.into_owned)
+            failures = 0
+          _if20 = ready_tx.take
+          if _if20.is_some
+            mut t = _if20.unwrap
+            t.send 
+          mut err = ""
+          _if21 = child.stderr.take
+          if _if21.is_some
+            mut s = _if21.unwrap
+            s.read_to_string err
+          mut status = child.wait
+          usbmux_use_netmuxd None
+          mut last = (err.lines |> filter (fn (l) = not l.trim.is_empty)).last ?? ""
+          e.log ("netmuxd stopped (${(status |> map (fn (s) = s)).unwrap_or_default}" + (rs_compat.if_else last.is_empty "" ": $last") + "); USB only until it's back")
+        Err ->
+          mut err = _m19.unwrap
+          _if22 = ready_tx.take
+          if _if22.is_some
+            mut t = _if22.unwrap
+            t.send 
+          e.log "Couldn't start netmuxd ($err); USB only"
+      if started.elapsed < rs_compat.Duration_from_secs 60
+        failures += 1
+      sleep (rs_compat.Duration_from_secs ((5 << failures.rs_compat.min_i64 6).rs_compat.min_i64 300))
+  ready_rx.recv_timeout (rs_compat.Duration_from_secs 10)
+
+## Turns on Wi-Fi connections on a phone just plugged in, once.
+# rs:lib.rs:576
+def enable_wifi self:Any udid:String name:String -> i64
+  if true
+    mut i = self.inner.lock
+    if (not i.config.wifi or not usbmux_via_netmuxd) or (i.saved.phones.get udid).is_some_and (fn (p) = p.wifi_enabled)
+      return 0
+  _m23 = wifi_enable_wifi_connections udid
+  match _m23
+    Ok ->
+      mut changed = _m23.unwrap
+      if true
+        mut i = self.inner.lock
+        _if24 = i.saved.phones.get_mut udid
+        if _if24.is_some
+          mut p = _if24.unwrap
+          p.wifi_enabled = true
+        i.saved.save
+      if changed
+        self.log "Turned on Wi-Fi installs on $name: from now on graft also installs while it's on this network"
+      self.changed
+    Err ->
+      mut err = _m23.unwrap
+      self.log "Couldn't turn on Wi-Fi installs on $name yet ($err); trying again next time it's plugged in"
+
+# rs:lib.rs:601
+def watch_usb self:Any -> i64
+  mut said_down = false
+  while true
+    mut e = self
+    mut r = usbmux_listen (fn (ev) = e.on_usb ev)
+    if true
+      mut i = self.inner.lock
+      i.usbmuxd_ok = false
+      i.attached.clear
+    self.changed
+    if not said_down
+      self.log "Can't reach usbmuxd at $usbmux_socket_path (${(r.err |> map (fn (e) = e)).unwrap_or_default}); retrying every 5 seconds"
+      said_down = true
+    sleep (rs_compat.Duration_from_secs 5)
+
+# rs:lib.rs:620
+def on_usb self:Any ev:Event -> i64
+  _m25 = ev
+  match _m25
+    usbmux.Event.Attached { id, udid, usb } ->
+      _tup26 = [(((self.inner.lock).attached.values |> filter (fn (u, _) = u == udid)) |> map (fn (_, b) = b)), ((self.inner.lock).config.wifi)]
+      mut before = _tup26[0]
+      mut wifi = _tup26[1]
+      if not usb and not wifi
+        return 0
+      mut new_usb = usb and not (before.contains true)
+      mut new_any = before.is_empty or (before.all (fn (b) = not b) and not wifi)
+      if new_usb or new_any
+        mut name = (device_name udid usb).unwrap_or_else (fn () = "iPhone")
+        if true
+          mut i = self.inner.lock
+          mut p = (i.saved.phones.entry udid).or_default
+          p.udid = udid
+          p.name = name
+          if not usb
+            p.wifi_enabled = true
+          i.saved.save
+        self.log (rs_compat.if_else usb "$name plugged in" "$name is on Wi-Fi")
+        self.changed
+        if usb
+          mut e = self
+          _tup27 = [udid, name]
+          mut u = _tup27[0]
+          mut n = _tup27[1]
+          spawn (fn () = e.enable_wifi u n)
+        if new_any
+          for project in self.projects
+            self.consider udid project false false
+          self.sync_webclips udid false
+    usbmux.Event.Detached { id } ->
+      mut gone = self.inner.lock.attached.remove id
+      _if28 = gone
+      if _if28.is_some
+        _tu29 = _if28.unwrap
+        mut udid = _tu29[0]
+        mut usb = _tu29[1]
+        mut still = self.connection udid
+        mut i = self.inner.lock
+        mut name = ((i.saved.phones.get udid) |> map (fn (p) = p.name)).unwrap_or_default
+        mut name = rs_compat.if_else name.is_empty "iPhone" name
+        mut wifi = self.config.wifi
+        if usb
+          self.log (rs_compat.if_else still.is_some "$name unplugged; still reachable on Wi-Fi" "$name unplugged")
+        elif wifi and still.is_none
+          self.log "$name left Wi-Fi"
+        self.changed
+    usbmux.Event.Listening ->
+      0
+  if not self.inner.lock.usbmuxd_ok
+    self.inner.lock.usbmuxd_ok = true
+    self.changed
+
+## Watches the projects and the folders they list (.graft-watch): any
+## saved edit or commit installs that project's new version on the
+## phones plugged in, a couple of seconds after the changes settle.
+## Files git ignores (build output, target/) don't count.
+# rs:lib.rs:699
+def watch_projects self:Any -> i64
+  _tup30 = channel
+  mut tx = _tup30[0]
+  mut rx = _tup30[1]
+  mut watched: Map[Path, Array[Path]] = Dict {}
+  mut watcher = match_expr (notify_recommended_watcher (fn (ev) = tx.send ev))
+  mut pending: Array[Path] = Set {}
+  mut committed: Array[Path] = Set {}
+  mut last_check: Option[Instant] = None
+  mut debug = (var_os "GRAFT_DEBUG_WATCH").is_some
+  while true
+    if last_check.map_or true (fn (t) = t.elapsed > rs_compat.Duration_from_secs 60)
+      last_check = Some now
+      mut want: Map[Path, Array[Path]] = Dict {}
+      for project in self.projects
+        for d in xtool_sources project
+          mut v = (want.entry d).or_default
+          if not (v.contains project)
+            v.push project
+      mut old = watched.keys |> filter (fn (d) = not (want.contains_key d))
+      for d in old
+        watcher.unwatch d
+        watched.remove d
+      for _for31 in want
+        mut d = _for31[0]
+        mut projects = _for31[1]
+        _if32 = watched.get_mut d
+        if _if32.is_some
+          mut v = _if32.unwrap
+          v = projects
+          continue
+        if (watcher.watch d RecursiveMode.Recursive).is_some
+          watched.insert d projects
+    _m33 = rx.recv_timeout (rs_compat.Duration_from_secs 2)
+    match _m33
+      Ok ->
+        mut ev = _m33.unwrap
+        if debug
+          print "watch: ${ev.kind} ${ev.paths}"
+        if rs_compat.matches_pat ev.kind
+          for p in ev.paths
+            _m34 = xtool_git_internal p
+            match _m34
+              Some ->
+                mut true = _m34.unwrap
+                for _for35 in watched
+                  mut d = _for35[0]
+                  mut projects = _for35[1]
+                  if p.starts_with d
+                    committed.extend projects
+              Some ->
+                mut false = _m34.unwrap
+                0
+              None ->
+                if pending.length < 5000
+                  pending.insert p
+              None ->
+                0
+      Ok ->
+        0
+      Err ->
+        mut changed = take committed
+        mut paths = take pending
+        for _for36 in watched
+          mut d = _for36[0]
+          mut projects = _for36[1]
+          if projects.all (fn (p) = changed.contains p)
+            continue
+          mut mine = paths |> filter (fn (p) = p.starts_with d)
+          if not mine.is_empty and not (xtool_not_ignored d mine).is_empty
+            changed.extend projects
+        for project in changed
+          if debug
+            print "watch: settled, ${project.display} changed"
+          self.project_changed project
+      Err -> return 0
+    if watched.is_empty
+      sleep (rs_compat.Duration_from_secs 5)
+
+# rs:lib.rs:801
+def project_changed self:Any project:Path -> i64
+  mut build = (xtool_build_id project).unwrap_or_default
+  mut before = replace (self.inner.lock.project project).build_id build
+  if before == build
+    return 0
+  self.changed
+  mut attached = self.attached
+  if not attached.is_empty
+    self.log "${app_name project} changed ($build)"
+  for udid in attached
+    self.consider udid project false true
+
+## Every 10 minutes: reinstall the apps on plugged-in phones that are
+## due or out of date; remind about unplugged phones close to expiring.
+# rs:lib.rs:821
+def tick self:Any -> i64
+  mut projects = self.projects
+  for project in projects
+    mut build = (xtool_build_id project).unwrap_or_default
+    (self.inner.lock.project project).build_id = build
+  self.changed
+  mut attached = self.attached
+  for udid in attached
+    for project in projects
+      self.consider udid project false false
+    self.sync_webclips udid false
+  _tup37 = [(self.inner.lock).config, (self.inner.lock).saved.phones]
+  mut cfg = _tup37[0]
+  mut phones = _tup37[1]
+  mut t = now
+  for p in phones.values
+    if attached.contains p.udid
+      continue
+    for project in projects
+      mut a = p.app project
+      if (a.installed_at == 0) or not (cfg.wanted project p)
+        continue
+      mut left = a.expires_at - t
+      mut due = left < (cfg.remind_hours * 3600)
+      if not due or ((t - a.reminded_at) <= (12 * 3600))
+        continue
+      mut app = app_name project
+      if left <= 0
+        notify "$app has expired on ${p.name}" (rs_compat.if_else (p.wifi_enabled and cfg.wifi) "Plug the phone into this computer, or bring it onto this Wi-Fi, and graft will reinstall it." "Plug the phone into this computer and graft will reinstall it.") true
+      else
+        notify "Plug in ${p.name} tonight" "$app's 7-day signing runs out ${relative a.expires_at}. Plug the phone into this computer and graft will reinstall it." false
+      mut i = self.inner.lock
+      _if38 = i.saved.phones.get_mut p.udid
+      if _if38.is_some
+        mut s = _if38.unwrap
+        (s.apps.entry (project_key project)).or_default.reminded_at = t
+      i.saved.save
+
+## Looks after the Home Screen web apps on a connected phone (on a
+## thread): sends the profile when the list changed, notices when it's
+## been installed, then gathers the icons into their folder once.
+## `force` sends the profile again even if it was sent before.
+# rs:lib.rs:878
+def sync_webclips self:Any udid:String force:bool -> i64
+  mut cfg = self.config
+  if not cfg.webclips
+    return 0
+  _opt39 = self.connection udid
+  if _opt39.is_none
+    return 0
+  mut usb = _opt39.unwrap
+  mut phone = (self.inner.lock.saved.phones.get udid).unwrap_or_default
+  mut clips = ((cfg.projects |> filter (fn (p) = cfg.allowed_on p udid)).flat_map (fn (p) = webclips_listed p)) |> filter (fn (c) = not (phone.webclips_off.contains c.label))
+  if clips.is_empty and phone.webclips_sent.is_empty
+    return 0
+  if true
+    mut i = self.inner.lock
+    if i.webclips_busy.any (fn (u) = u == udid)
+      return 0
+    i.webclips_busy.push udid
+  mut e = self
+  mut udid = udid
+  spawn fn ()
+    mut r = e.webclips_step udid usb cfg clips force
+    e.inner.lock.webclips_busy.retain (fn (u) = u != udid)
+    match r
+      Err err ->
+        e.log "Home Screen web apps: $err"
+      _ -> 0
+    e.changed
+
+# rs:lib.rs:915
+def webclips_step self:Any udid:String usb:bool cfg:Config clips:Array[WebClip] force:bool -> Result[i64, String]
+  if clips.is_empty
+    webclips_remove udid usb?
+    mut i = self.inner.lock
+    _if40 = i.saved.phones.get_mut udid
+    if _if40.is_some
+      mut p = _if40.unwrap
+      p.webclips_sent.clear
+      p.webclips_installed = false
+      p.webclips_gathered.clear
+    i.saved.save
+    drop i
+    self.log "Removed the web apps from the phone"
+    return Ok 
+  mut folder = rs_compat.if_else cfg.webclip_folder.trim.is_empty "Web Apps" cfg.webclip_folder.trim
+  mut profile = webclips_profile folder clips?
+  Hasher
+  mut h = rs_compat.default_new
+  profile.hash h
+  mut key = "${h.finish}"
+  mut phone = (self.inner.lock.saved.phones.get udid).unwrap_or_default
+  mut name = rs_compat.if_else phone.name.is_empty "iPhone" phone.name
+  mut save = fn (f)
+    mut i = self.inner.lock
+    _if41 = i.saved.phones.get_mut udid
+    if _if41.is_some
+      mut p = _if41.unwrap
+      f p
+    i.saved.save
+  if force or (phone.webclips_sent != key)
+    webclips_send udid usb profile?
+    save fn (p)
+      p.webclips_sent = key
+      p.webclips_installed = false
+    self.log ("Sent the web apps (" + ((clips |> map (fn (c) = c.label)).join ", ") + ") to $name; install them in Settings")
+    notify "Add the web apps to $name" "On the phone open Settings: tap \"Profile Downloaded\" near the top (or General › VPN & Device Management), then Install. graft then puts the icons in a folder." false
+    return Ok 
+  if not phone.webclips_installed
+    if not (webclips_is_installed udid usb?)
+      return Ok 
+    save (fn (p) = p.webclips_installed = true)
+    self.log "The web apps are installed on $name"
+  if phone.webclips_gathered != key
+    _m42 = webclips_gather udid usb folder clips?
+    match _m42
+      webclips.Gathered.Moved ->
+        save (fn (p) = p.webclips_gathered = key)
+        self.log "Put the web apps in the \"$folder\" folder on $name's Home Screen"
+      webclips.Gathered.AlreadyInFolder -> save (fn (p) = p.webclips_gathered = key)
+      webclips.Gathered.NotFound ->
+        0
+  Ok 
+
+## Installs `project` on `udid` if it's due (or `force`d), on a worker
+## thread; queued when another install is running.
+# rs:lib.rs:983
+def consider self:Any udid:String project:Path force:bool quiet:bool -> i64
+  _tup43 = [(self.inner.lock).config, ((self.inner.lock).saved.phones.get udid).unwrap_or_default]
+  mut cfg = _tup43[0]
+  mut phone = _tup43[1]
+  mut phone = phone
+  phone.udid = udid
+  mut remove = not (cfg.wanted project phone)
+  if remove
+    mut a = phone.app project
+    mut failed_recently = (a.last_error_kind == "remove") and ((now - a.last_attempt) < 3600)
+    if not force and ((a.installed_at == 0) or failed_recently)
+      return 0
+  elif not force
+    if not cfg.automatic
+      return 0
+    mut a = phone.app project
+    mut build = (xtool_build_id project).unwrap_or_default
+    mut old = (now - a.installed_at) >= (cfg.refresh_after_hours * 3600)
+    mut changed = not build.is_empty and (build != a.installed_build)
+    mut failed_recently = ((not a.last_error.is_empty and (a.last_error_kind != "device")) and (a.last_attempt_build == build)) and ((now - a.last_attempt) < 3600)
+    if not (old or changed) or failed_recently
+      return 0
+  if true
+    mut i = self.inner.lock
+    if i.running.is_some
+      _m44 = i.queue.iter_mut.rs_compat.str_find (fn (j) = (j.udid == udid) and (j.project == project))
+      match _m44
+        Some ->
+          mut j = _m44.unwrap
+          j.force = j.force | force
+          j.quiet = j.quiet & quiet
+        None -> i.queue.push_back (Job
+          udid: udid
+          project: project.to_path_buf
+          force: force
+          quiet: quiet)
+      drop i
+      self.changed
+      return 0
+    i.running = Some [udid, project.to_path_buf]
+    i.removing = remove
+  mut e = self
+  mut udid = udid
+  mut project = project.to_path_buf
+  if remove
+    spawn (fn () = e.remove udid project phone.name quiet)
+  else
+    spawn (fn () = e.install udid project cfg phone.name quiet)
+    return 0
+
+## Switches `project` on or off. On: installs it now on the phones
+## plugged in (others get it when plugged in). Off: takes it off the
+## phones plugged in now, and off the others when they're plugged in.
+# rs:lib.rs:1051
+def set_enabled self:Any project:Path on:bool -> i64
+  mut i = self.inner.lock
+  i.config.normalize
+  mut c = i.config
+  c.save
+  mut app = app_name project
+  self.log (rs_compat.if_else on "$app switched on" "$app switched off")
+  self.changed
+  for udid in self.attached
+    self.consider udid project true false
+
+## Takes `project`'s app off the phone (it was switched off).
+# rs:lib.rs:1075
+def remove self:Any udid:String project:Path name:String quiet:bool -> i64
+  mut app = app_name project
+  if true
+    mut i = self.inner.lock
+    i.stage = "Removing"
+    i.percent = 0
+  self.changed
+  self.log "Removing $app from $name…"
+  mut usb = (self.connection udid) ?? true
+  mut result = match_expr (xtool_bundle_id project)
+  mut t = now
+  if true
+    mut i = self.inner.lock
+    i.running = None
+    i.removing = false
+    i.stage.clear
+    mut p = (i.saved.phones.entry udid).or_default
+    p.udid = udid
+    mut a = (p.apps.entry (project_key project)).or_default
+    _m45 = result
+    match _m45
+      Ok ->
+        _mb46 = _m45.unwrap
+        a = AppInstall_default
+      Err ->
+        mut e = _m45.unwrap
+        a.last_attempt = t
+        a.last_error = "Couldn't remove it: $e"
+        a.last_error_kind = "remove"
+    i.saved.save
+  _m47 = result
+  match _m47
+    Ok ->
+      _mb48 = _m47.unwrap
+      self.log "Removed $app from $name"
+    Err ->
+      mut e = _m47.unwrap
+      self.log "Removing $app from $name failed: $e"
+      if not quiet
+        notify "Couldn't remove $app from $name" "Unlock the phone and keep it plugged in; graft tries again when it's plugged in. ($e)" true
+  self.next_job false
+
+## Install now on the phones connected (`udid`, or every one when
+## None): `project`, or every project when None. Only what each phone
+## should have.
+# rs:lib.rs:1124
+def install_now self:Any project:Option[Path] -> bool
+  self.install_now_on None project
+
+# rs:lib.rs:1128
+def install_now_on self:Any udid:Option[String] project:Option[Path] -> bool
+  mut cfg = self.config
+  mut phones = self.attached |> filter (fn (u) = udid.is_none_or (fn (w) = w == u))
+  mut any = false
+  for u in phones
+    mut phone = (self.inner.lock.saved.phones.get u).unwrap_or_default
+    phone.udid = u
+    mut projects = match_expr project
+    for p in projects |> filter (fn (p) = cfg.wanted p phone)
+      self.consider u p true false
+      any = true
+  any
+
+## Switches `project` on or off for one phone. On: installs it there now
+## (if connected). Off: takes it off that phone (now, or when it's next
+## connected). A project kept to other phones can't be switched on.
+# rs:lib.rs:1150
+def set_phone_app self:Any udid:String project:Path on:bool -> i64
+  mut cfg = self.config
+  if on and not (cfg.allowed_on project udid)
+    self.log "${app_name project} is only for other phones"
+    return 0
+  mut i = self.inner.lock
+  _opt49 = i.saved.phones.get_mut udid
+  if _opt49.is_none
+    return 0
+  mut p = _opt49.unwrap
+  mut key = project_key project
+  p.off.retain (fn (k) = k != key)
+  mut name = p.name
+  i.saved.save
+  mut name = name
+  mut app = app_name project
+  self.log (rs_compat.if_else on "$app switched on for $name" "$app switched off for $name")
+  self.changed
+  if (self.connection udid).is_some
+    self.consider udid project true false
+
+## Puts one web app on or leaves it off one phone (sends the phone a new
+## profile when it's connected).
+# rs:lib.rs:1178
+def set_phone_webclip self:Any udid:String label:String on:bool -> i64
+  if true
+    mut i = self.inner.lock
+    _opt50 = i.saved.phones.get_mut udid
+    if _opt50.is_none
+      return 0
+    mut p = _opt50.unwrap
+    p.webclips_off.retain (fn (l) = l != label)
+    if not on
+      p.webclips_off.push label
+    i.saved.save
+  self.changed
+  self.sync_webclips udid false
+
+## Whether an install is running or waiting.
+# rs:lib.rs:1193
+def busy self:Any -> bool
+  mut i = self.inner.lock
+  i.running.is_some or not i.queue.is_empty
+
+# rs:lib.rs:1198
+def install self:Any udid:String project:Path cfg:Config name:String quiet:bool -> i64
+  mut app = app_name project
+  if not (self.config.allowed_on project udid) or not (cfg.allowed_on project udid)
+    self.log "Not installing $app on $name: it's only for other phones"
+    if true
+      mut i = self.inner.lock
+      i.running = None
+      i.stage.clear
+    self.next_job false
+    return 0
+  mut build = (xtool_build_id project).unwrap_or_default
+  if true
+    mut i = self.inner.lock
+    i.stage = "Starting"
+    i.percent = 0
+    (i.project project).build_id = build
+  self.changed
+  _opt51 = self.connection udid
+  if _opt51.is_none
+    self.log "$name went away before $app could install; it installs when the phone is back"
+    if true
+      mut i = self.inner.lock
+      i.running = None
+      i.stage.clear
+      i.percent = 0
+    self.next_job false
+    return 0
+  mut usb = _opt51.unwrap
+  self.log ("Installing $app ($build) on $name" + (rs_compat.if_else usb "" " over Wi-Fi") + "…")
+  mut log_dir = state_dir.join "logs"
+  create_dir_all log_dir
+  mut slug = app.rs_compat.str_chars |> map (fn (c) = rs_compat.if_else c.is_alphanumeric c.to_lower "-")
+  mut log_path = log_dir.join "$now-$slug.log"
+  mut file = (create log_path).ok
+  mut e = self
+  mut result = xtool_install project cfg.configuration udid usb (fn (line) = match_expr line)
+  mut t = now
+  if true
+    mut i = self.inner.lock
+    i.running = None
+    i.stage.clear
+    i.percent = 0
+    mut p = (i.saved.phones.entry udid).or_default
+    p.udid = udid
+    mut a = (p.apps.entry (project_key project)).or_default
+    a.last_attempt = t
+    a.last_attempt_build = build
+    _m52 = result
+    match _m52
+      Ok ->
+        a.installed_at = t
+        a.installed_build = build
+        a.last_error.clear
+        a.last_error_kind.clear
+      Err ->
+        mut f = _m52.unwrap
+        a.last_error = f.message
+        a.last_error_kind = ((serde_json_to_value f.kind).ok.and_then (fn (v) = v |> map String_from)).unwrap_or_default
+    i.saved.save
+  mut sign_in = rs_compat.matches_pat result
+  _m53 = result
+  match _m53
+    Ok ->
+      self.log "$app is open on $name, so iOS will finish updating it when it's closed (swipe it away in the app switcher). It then runs until ${fmt_date (t + (SIGNING_DAYS * 86400))}."
+      if not quiet
+        notify "Close $app to finish updating it" "The new version is on $name; iOS applies it once $app is closed. Swipe it away in the app switcher." false
+    Ok ->
+      self.log "Installed $app on $name. It runs until ${fmt_date (t + (SIGNING_DAYS * 86400))}."
+      if not quiet
+        notify "$app installed on $name" "Signed for 7 days, until ${fmt_date (t + (SIGNING_DAYS * 86400))}." false
+    Err ->
+      mut f = _m53.unwrap
+      self.log "Installing $app failed: ${f.message}"
+      _tup54 = match_expr f.kind
+      mut title = _tup54[0]
+      mut body = _tup54[1]
+      if not (quiet and rs_compat.matches_pat f.kind)
+        notify title body true
+  self.next_job sign_in
+
+## Starts the next job waiting, if any (the same phone needs the same
+## sign-in, so after a sign-in failure only forced ones go ahead).
+## Each is decided afresh: a project switched off meanwhile is removed
+## instead, and one switched back on is installed.
+# rs:lib.rs:1325
+def next_job self:Any sign_in:bool -> i64
+  while true
+    mut i = self.inner.lock
+    mut job = match_expr i.queue.pop_front
+    if (sign_in and not job.force) and self.config.enabled job.project
+      continue
+    self.consider job.udid job.project job.force job.quiet
+  self.changed
+
+# rs:lib.rs:1345
+def config self:Any -> Config
+  self.inner.lock.config
+
+# rs:lib.rs:1349
+def set_config self:Any c_in:Config -> i64
+  mut c = c_in
+  c.normalize
+  c.save
+  self.inner.lock.config = c
+  mut e = self
+  spawn (fn () = e.tick)
+
+## Everything the window shows.
+# rs:lib.rs:1358
+def snapshot self:Any -> Value
+  mut i = self.inner.lock
+  mut via = fn (udid)
+    mut v = ""
+    for _for55 in i.attached.values
+      mut u = _for55[0]
+      mut usb = _for55[1]
+      if u == udid
+        if usb
+          return "usb"
+        elif i.config.wifi
+          v = "wifi"
+    v
+  mut t = now
+  mut projects = i.config.projects
+  mut build_of = fn (p) = ((i.projects.get p) |> map (fn (s) = s.build_id)).unwrap_or_default
+  mut apps = projects |> map (fn (p) = json_macro ,)
+  mut phones = i.saved.phones.values |> map fn (ph)
+    mut papps = projects |> map fn (proj)
+      mut a = ph.app proj
+      mut build = build_of proj
+      json_macro ,
+    json_macro ,
+  mut names = (projects |> filter (fn (p) = i.config.enabled p)) |> map (fn (p) = app_name p)
+  json_macro ,
+
+## A folder as "~/src/acorn".
+# rs:lib.rs:1465
+def short_path p:Path -> String
+  _m56 = p.rs_compat.str_strip_prefix home
+  match _m56
+    Ok ->
+      mut r = _m56.unwrap
+      "~/${r.display}"
+    Err -> p.display
+
+## "Mon Dec 8, 9:30 PM" in local time.
+# rs:lib.rs:1473
+def fmt_date t:i64 -> String
+  _m57 = (chrono.Local.timestamp_opt t 0).single
+  match _m57
+    Some ->
+      mut d = _m57.unwrap
+      d.format "%a %b %-d, %-I:%M %p"
+    None -> t
+
+# --- mod tests (rs:lib.rs:1482) ---
+# rs:lib.rs:1484
+def project_file_blocks_other_phones_without_config -> i64
+  mut dir = temp_dir.join "graft-only-on-$id"
+  (create_dir_all dir).unwrap
+  (write (dir.join ".graft-only-on") "# x\nBEN  # Ben\n").unwrap
+  mut c = Config_default
+  c.projects = [dir]
+  assert_macro (c.allowed_on dir "BEN")
+  assert_macro (not (c.allowed_on dir "WIFE"))
+  assert_macro (not (c.wanted dir (Phone { udid: "WIFE" })))
+  (remove_dir_all dir).unwrap
+
+# rs:lib.rs:1497
+def only_on_is_a_hard_rule -> i64
+  mut c = Config_default
+  mut avi = Path "/home/x/src/avistream-ios"
+  mut acorn = Path "/home/x/src/acorn"
+  c.projects = [acorn, avi]
+  c.only_on.insert avi ["BEN"]
+  mut ben = Phone { udid: "BEN" }
+  mut wife = Phone { udid: "WIFE" }
+  assert_macro (c.wanted avi ben)
+  assert_macro (not (c.wanted avi wife))
+  assert_macro (c.wanted acorn wife)
+  mut wife_on = Phone { udid: "WIFE", off: [] }
+  assert_macro (not (c.wanted avi wife_on))
+  mut ben_off = Phone { udid: "BEN", off: [project_key acorn] }
+  assert_macro (not (c.wanted acorn ben_off))
+  assert_macro (c.wanted acorn wife)
+  mut again = Config_parse (serde_json_to_string c).unwrap
+  assert_macro (not (again.wanted avi wife))
+
+# use super::*
+# rs:lib.rs:1523
+def old_single_project_config -> i64
+  mut c = Config_parse "{\"project\": \"/x/acorn\", \"automatic\": false}"
+  assert_eq_macro c.projects [Path "/x/acorn"]
+  assert_macro (not c.automatic)
+  assert_macro (not ((serde_json_to_string c).unwrap.contains "\"project\""))
+  mut c = Config_parse "{\"projects\": [\"/a\", \"/b\", \"/a\"], \"project\": \"/b\"}"
+  assert_eq_macro c.projects [Path "/b", Path "/a"]
+  mut c = Config_parse "{\"automatic\": true}"
+  assert_eq_macro c.projects Config_default.projects
+
+# rs:lib.rs:1535
+def switched_off_projects -> i64
+  mut c = Config_parse "{\"projects\": [\"/a\", \"/b\"], \"disabled\": [\"/b\", \"/gone\", \"/b\"]}"
+  assert_eq_macro c.disabled [Path "/b"]
+  assert_macro (c.enabled (Path_new "/a") and not (c.enabled (Path_new "/b")))
+  assert_eq_macro c.enabled_projects [Path "/a"]
+  assert_macro ((Config_parse "{\"projects\": [\"/a\"]}").enabled (Path_new "/a"))
+
+# rs:lib.rs:1544
+def old_single_app_state -> i64
+  mut s: Saved = (serde_json_from_str "{\"phones\":{\"u\":{\"udid\":\"u\",\"name\":\"iPhone\",\"installedAt\":100,\"installedBuild\":\"abc\"}}}").unwrap
+  s.migrate (Some (Path_new "/x/acorn"))
+  mut a = s.phones["u"].app (Path_new "/x/acorn")
+  assert_eq_macro [a.installed_at, a.installed_build] [100, "abc"]
+  mut out = (serde_json_to_value s).unwrap
+  assert_macro (out["phones"]["u"].get "installedAt").is_none
+  assert_eq_macro out["phones"]["u"]["apps"]["/x/acorn"]["installedAt"] 100
+

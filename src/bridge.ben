@@ -1,0 +1,109 @@
+## Direct 1-to-1 port of graft/src/bridge.rs
+import fs
+import process
+import string
+import core_lib
+import core_xtool
+import controller
+
+def _launch_sign_in ctl:GraftController -> ()
+  mut xcmd = "xtool"
+  if ctl.config.projects.length > 0
+    xcmd = core_xtool.xtool_command ctl.config.projects[0]
+  cmd = "${xcmd} auth login"
+  script = "echo 'Sign in with your Apple ID (graft installs with it). Choose 1: Password.'; echo; ${cmd}; rc=\$?; exec </dev/tty; stty sane 2>/dev/null; echo; if [ \$rc = 0 ]; then echo 'Signed in.'; else echo \"Sign-in failed (exit \$rc).\"; fi; read -rp 'Press Enter to close this window. ' _"
+  sh = "for t in \"\$TERMINAL\" tessera xterm xfce4-terminal foot kitty alacritty; do [ -n \"\$t\" ] && command -v \"\$t\" >/dev/null 2>&1 && exec \"\$t\" -e bash -c '${script}' </dev/null >/dev/null 2>&1 & done"
+  _ = process.run_sh sh
+
+def _pick_folder -> String
+  for cmd in ["zenity --file-selection --directory --title='Add an xtool project'", "kdialog --getexistingdirectory ~ 'Add an xtool project'"]
+    r = process.run_sh cmd
+    if not r.is_err
+      picked = (r ?? "").trim
+      if not picked.is_empty
+        return picked
+  ""
+
+def dispatch inout ctl:GraftController act:String -> ()
+  if act.is_empty
+    ctl.focus_folder = false
+    return
+  if act != "focus:folder"
+    ctl.focus_folder = false
+  if act == "window:close"
+    if ctl.tray_mode
+      ctl.window_visible = false
+    else
+      ctl.should_quit = true
+  elif act == "action:quit"
+    ctl.should_quit = true
+  elif act == "action:show"
+    ctl.window_visible = true
+  elif act == "action:help"
+    ctl.show_help = true
+  elif act == "action:help_close"
+    ctl.show_help = false
+  elif act == "focus:folder"
+    ctl.focus_folder = true
+  elif act == "cfg:auto"
+    ctl.config.automatic = not ctl.config.automatic
+    controller.save_config ctl
+  elif act == "cfg:wifi"
+    ctl.config.wifi = not ctl.config.wifi
+    controller.save_config ctl
+  elif act == "cfg:webclips"
+    ctl.config.webclips = not ctl.config.webclips
+    controller.save_config ctl
+  elif act == "cfg:build_mode"
+    if ctl.build_config == "release"
+      ctl.build_config = "debug"
+    else
+      ctl.build_config = "release"
+    controller.save_config ctl
+  elif act == "cfg:refresh_minus"
+    if ctl.config.refresh_after_hours > 1
+      ctl.config.refresh_after_hours = ctl.config.refresh_after_hours - 1
+      controller.save_config ctl
+  elif act == "cfg:refresh_plus"
+    if ctl.config.refresh_after_hours < 160
+      ctl.config.refresh_after_hours += 1
+      controller.save_config ctl
+  elif act == "cfg:remind_minus"
+    if ctl.config.remind_hours > 1
+      ctl.config.remind_hours = ctl.config.remind_hours - 1
+      controller.save_config ctl
+  elif act == "cfg:remind_plus"
+    if ctl.config.remind_hours < 160
+      ctl.config.remind_hours += 1
+      controller.save_config ctl
+  elif act == "action:install_all"
+    _ = controller.install_now ctl ""
+  elif act == "action:sign_in"
+    _launch_sign_in ctl
+    controller.append_log ctl "Opened terminal for `xtool auth login`."
+  elif act == "action:logs"
+    logs_dir = path_join core_lib.graft_state_dir "logs"
+    core_lib.open_folder logs_dir
+    controller.append_log ctl "Logs folder: ${logs_dir}"
+  elif act == "action:add_project"
+    picked = _pick_folder
+    if not picked.is_empty
+      controller.add_project ctl picked
+    else
+      controller.append_log ctl "Add project: select a folder containing xtool.yml"
+  elif act.starts_with "proj_toggle:"
+    parts = act.split ":"
+    if parts.length == 2
+      controller.toggle_project_enabled ctl (parts[1].to_i64 ?? -1)
+  elif act.starts_with "proj_remove:"
+    parts = act.split ":"
+    if parts.length == 2
+      controller.remove_project ctl (parts[1].to_i64 ?? -1)
+  elif act.starts_with "toggle:"
+    parts = act.split ":"
+    if parts.length == 3
+      controller.toggle_app ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1)
+  elif act.starts_with "wc:"
+    parts = act.split ":"
+    if parts.length == 3
+      controller.toggle_webclip ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1)

@@ -1,0 +1,452 @@
+## Auto-ported from xtool.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+import libc
+
+## Building and installing the project with xtool.
+## 
+## xtool reads stdin through an event loop that refuses anything but a
+## terminal, so it runs under `script` (a pseudo-terminal). Its output is
+## progress lines ("[Signing]  66%") plus text; a question it asks
+## ("Continue? (yes/no):") is answered "no" and reported, never guessed.
+# use std::io::{Read,Write}
+# use std::path::{Path,PathBuf}
+# use std::process::{Command,Stdio}
+# rs:xtool.rs:13
+enum Line
+  Progress(String, i64)
+  Text(String)
+
+# rs:xtool.rs:21
+enum FailureKind
+  SignIn
+  Question
+  Device
+  Build
+  Other
+
+## How an install ended well.
+# rs:xtool.rs:35
+enum Installed
+  Now
+  WhenClosed
+
+# rs:xtool.rs:45
+struct Failure
+  kind: FailureKind
+  message: String
+
+def Failure_default -> Failure
+  Failure
+    message: ""
+
+## The project's xtool wrapper (acorn's `scripts/xtool`, which runs xtool
+## in the project's Swift environment), else `xtool` on PATH.
+# rs:xtool.rs:52
+def xtool_command project:Path -> String
+  mut wrapper = project.join "scripts/xtool"
+  if wrapper.is_file
+    shell_quote wrapper.to_string_lossy
+  else
+    "xtool"
+
+# rs:xtool.rs:61
+def shell_quote s:String -> String
+  "'" + (s.replace ["'", "'\\''"]) + "'"
+
+## Strips terminal colour codes.
+# rs:xtool.rs:66
+def plain s:String -> String
+  mut out = String_with_capacity s.length
+  mut chars = s.rs_compat.str_chars.peekable
+  while true
+    _wl0 = chars.next
+    if _wl0.is_none
+      break
+    mut c = _wl0.unwrap
+    if c == "\u{1b}"
+      if chars.peek == Some "["
+        chars.next
+        for c in chars.by_ref
+          if c.is_ascii_alphabetic
+            break
+      continue
+    out.push c
+  out
+
+# rs:xtool.rs:86
+def parse_line raw:String -> Option[Array[Span]]
+  mut s = plain raw
+  mut s = s.trim
+  if s.is_empty
+    return None
+  _if1 = [s.rs_compat.str_strip_prefix "[", s.ends_with "%"]
+  if (_if1[0].is_some)
+    mut rest = _if1[0].unwrap
+    mut true = _if1[1]
+    _if2 = rest.split_once "]"
+    if _if2.is_some
+      _tu3 = _if2.unwrap
+      mut stage = _tu3[0]
+      mut pct = _tu3[1]
+      _if4 = (pct.trim.trim_end_matches "%").trim.parse
+      if _if4.is_some
+        mut p = _if4.unwrap
+        return Some (Line.Progress stage.trim (p.rs_compat.min_i64 100))
+  Some (Line.Text s)
+
+## What a failed run's output says went wrong.
+# rs:xtool.rs:103
+def classify output:Array[String] asked:Option[String] -> Failure
+  _if5 = asked
+  if _if5.is_some
+    mut q = _if5.unwrap
+    return Failure { kind: FailureKind.Question, message: "xtool asked something graft won't answer for you: $q" }
+  mut all = output.join "\n"
+  mut lower = all.to_lower
+  mut last_error = (output.rev.rs_compat.str_find (fn (l) = l.contains "Error" or l.contains "error:")).unwrap_or_else (fn () = output.last.unwrap_or_default)
+  mut kind = rs_compat.if_else (((((lower.contains "xtool auth" or lower.contains "not logged in") or lower.contains "log in again") or lower.contains "unauthorized") or lower.contains "401") or lower.contains "session has expired") FailureKind.SignIn (rs_compat.if_else (lower.contains "error: build failed" or (lower.contains "compiling" and lower.contains "error:")) FailureKind.Build (rs_compat.if_else (((((lower.contains "device is locked" or lower.contains "passcode") or lower.contains "no device") or lower.contains "device not found") or lower.contains "muxerror") or lower.contains "disconnected") FailureKind.Device FailureKind.Other))
+  Failure { kind: kind, message: last_error }
+
+## Seconds without any output before an install counts as stuck.
+# rs:xtool.rs:132
+def STALL_SECS -> i64
+  300
+## Once the copy to the phone is past 90%: quiet this long means iOS staged
+## the update because the app is open.
+# rs:xtool.rs:135
+def STAGED_SECS -> i64
+  45
+## How long xtool may sit at "Waiting for device to be connected": the
+## phone it was told to use (USB or Wi-Fi) isn't there, and xtool would
+## wait for it forever (2026-12-07: started over USB while the phone was
+## only on Wi-Fi). graft starts again once the phone shows up.
+# rs:xtool.rs:140
+def DEVICE_WAIT_SECS -> i64
+  30
+## A pseudo-terminal: (master, slave).
+# rs:xtool.rs:143
+def open_pty -> Result[Array[OwnedFd]]
+  _tup6 = [0, 0]
+  mut m = _tup6[0]
+  mut s = _tup6[1]
+  mut ws = libc.winsize
+    ws_row: 50
+    ws_col: 200
+    ws_xpixel: 0
+    ws_ypixel: 0
+  if libc.openpty m s null_mut null ws != 0
+    return Err last_os_error
+  Ok [from_raw_fd m, from_raw_fd s]
+
+## Builds the project and installs it on the phone `udid` over USB, or
+## over Wi-Fi when `usb` is false. `on_line` sees every line as it comes.
+## Blocks until xtool exits.
+# rs:xtool.rs:160
+def install project:Path configuration:String udid:String usb:bool on_line_in:Any -> Result[Installed, Failure]
+  mut on_line = on_line_in
+  mut inner = "${xtool_command project} dev run --configuration ${shell_quote configuration} " + (rs_compat.if_else usb "--usb" "--network") + " --udid ${shell_quote udid}"
+  mut fail = fn (m) = Failure { kind: FailureKind.Other, message: m }
+  _tup7 = open_pty.map_err (fn (e) = fail "couldn't open a terminal for xtool: $e")?
+  mut master = _tup7[0]
+  mut slave = _tup7[1]
+  mut cmd = Command_new "/bin/sh"
+  crate_usbmux_set_env cmd
+  if true
+    mut s = fn (f) = f.try_clone |> map Stdio_from
+    _tup8 = [s slave, s slave, s slave]
+    mut i = _tup8[0]
+    mut o = _tup8[1]
+    mut e = _tup8[2]
+    _opt9 = [i, o, e]
+    if (_opt9[0].is_none) or (_opt9[1].is_none) or (_opt9[2].is_none)
+      return Err (fail "couldn't open a terminal for xtool")
+    mut i = _opt9[0].unwrap
+    mut o = _opt9[1].unwrap
+    mut e = _opt9[2].unwrap
+    (((cmd.args ["-c", inner]).stdin i).stdout o).stderr e
+    cmd.pre_exec fn ()
+      libc.setsid
+      libc.ioctl 0 libc.TIOCSCTTY 0
+      Ok 
+  mut child = (((cmd.current_dir project).env "PWD" project).env "TERM" "dumb").spawn.map_err (fn (e) = fail "couldn't start xtool: $e")?
+  drop cmd
+  drop slave
+  mut stdout = r_from master
+  mut stdin = stdout.try_clone.ok
+  mut secs = fn () = ((now.duration_since UNIX_EPOCH) |> map (fn (d) = d.as_secs)) ?? 0
+  mut last_output = Arc_new (rs_compat.atomic_new secs)
+  mut install_pct = Arc_new (rs_compat.atomic_new 0)
+  mut finished = Arc_new (rs_compat.atomic_new false)
+  mut timed_out = Arc_new (rs_compat.atomic_new false)
+  mut waiting_since = Arc_new (rs_compat.atomic_new 0)
+  if true
+    _tup10 = [last_output, finished, timed_out, install_pct, waiting_since]
+    mut last_output = _tup10[0]
+    mut finished = _tup10[1]
+    mut timed_out = _tup10[2]
+    mut install_pct = _tup10[3]
+    mut waiting_since = _tup10[4]
+    mut pid = child.id
+    spawn fn ()
+      while not (finished.load 0)
+        sleep (from_secs 5)
+        mut limit = rs_compat.if_else (install_pct.load 0 >= 90) STAGED_SECS STALL_SECS
+        mut waiting = waiting_since.load 0
+        mut no_phone = (waiting != 0) and (secs.rs_compat.saturating_sub waiting > DEVICE_WAIT_SECS)
+        if no_phone or (secs.rs_compat.saturating_sub (last_output.load 0) > limit)
+          timed_out.store true 0
+          libc.kill -(pid) libc.SIGTERM
+          return 0
+  mut output: Array[String] = []
+  mut asked: Option[String] = None
+  mut pending = ""
+  mut buf = array_repeat 0 4096
+  mut installed = false
+  while true
+    mut n = match_expr (stdout.read buf)
+    last_output.store secs 0
+    pending += String_from_utf8_lossy buf[0:n]
+    while true
+      _wl11 = pending.rs_compat.str_find ["\n", "\r"]
+      if _wl11.is_none
+        break
+      mut pos = _wl11.unwrap
+      mut line = pending.drain (0..=pos)
+      if line.contains "is dirty"
+        continue
+      _if12 = parse_line line
+      if _if12.is_some
+        mut l = _if12.unwrap
+        match l
+          Line.Text(t) ->
+            output.push t
+            if t.contains "Waiting for device"
+              waiting_since.store secs 0
+            else
+              waiting_since.store 0 0
+          _ ->
+            waiting_since.store 0 0
+        match l
+          Line.Progress(stage, pct) ->
+            if stage == "Installing"
+              install_pct.fetch_max pct 0
+            if (pct == 100) and ((stage == "Installing") or (stage == "Verifying"))
+              installed = true
+          _ -> 0
+        on_line l
+    mut tail = plain pending
+    if asked.is_none and (tail.contains "(yes/no)" or tail.trim_end.ends_with "?")
+      mut q = tail.trim
+      on_line (Line.Text "$q → answered no")
+      output.push q
+      asked = Some q
+      pending.clear
+      _if13 = stdin.as_mut
+      if _if13.is_some
+        mut w = _if13.unwrap
+        w.write_all "no\n"
+        w.flush
+  drop stdin
+  finished.store true 0
+  mut status = child.wait.map_err (fn (e) = Failure { kind: FailureKind.Other, message: e })?
+  if timed_out.load 0 and (install_pct.load 0 >= 90)
+    return Ok Installed.WhenClosed
+  if timed_out.load 0 and (waiting_since.load 0 != 0)
+    return Err (Failure { kind: FailureKind.Device, message: ("the phone wasn't reachable " + (rs_compat.if_else usb "over USB" "over Wi-Fi") + " for $DEVICE_WAIT_SECS s, so graft stopped xtool; it tries again when the phone shows up") })
+  if timed_out.load 0
+    return Err (Failure { kind: FailureKind.Device, message: "xtool stopped responding for ${STALL_SECS / 60} minutes (last: ${output.last.unwrap_or_default}), so graft stopped it" })
+  if (status.success and asked.is_none) and installed
+    Ok Installed.Now
+  elif status.success and asked.is_none
+    Err (Failure { kind: FailureKind.Other, message: "xtool finished without the phone confirming the install" })
+  else
+    Err (classify output asked.as_deref)
+
+## The app's bundle ID (xtool.yml's `bundleID`).
+# rs:xtool.rs:311
+def bundle_id project:Path -> Option[String]
+  mut t = (read_to_string (project.join "xtool.yml")).ok?
+  t.lines.find_map fn (l)
+    mut v = (l.trim.rs_compat.str_strip_prefix "bundleID:"?).trim.trim_matches (fn (c) = (c == "\"") or (c == "'"))
+    (not v.is_empty).then (fn () = v)
+
+## The IDs the app is installed under on the phone (None when the phone
+## can't be asked). A free account's xtool install prefixes xtool.yml's ID
+## with its team ("XTL-7H5623WC2Z.com.benwbooth.acorn").
+# rs:xtool.rs:322
+def installed_ids udid:String bundle:String usb:bool -> Option[Array[String]]
+  (crate_phone_user_apps udid usb).ok |> map (fn (ids) = matching ids bundle)
+
+## The IDs that are `bundle` or end in ".`bundle`", sorted.
+# rs:xtool.rs:327
+def matching ids:IntoIterator[String] bundle:String -> Array[String]
+  mut suffix = ".$bundle"
+  mut m: Array[String] = ids |> filter (fn (id) = (id == bundle) or id.ends_with suffix)
+  m.sort
+  m
+
+## Takes the app off the phone (with its data). Ok when it's gone, also
+## when it wasn't there.
+# rs:xtool.rs:337
+def uninstall udid:String bundle:String usb:bool -> Result[i64, String]
+  mut unreachable = fn (detail)
+    if detail.is_empty
+      "couldn't reach the phone; unlock it and keep it plugged in"
+    else
+      "couldn't reach the phone ($detail)"
+  mut ids = (installed_ids udid bundle usb).ok_or_else (fn () = unreachable "")?
+  mut text = ""
+  for id in ids
+    match crate_phone_uninstall udid usb id
+      Err e ->
+        text = e
+      _ -> 0
+  _m14 = installed_ids udid bundle usb
+  match _m14
+    Some ->
+      mut left = _m14.unwrap
+      if left.is_empty
+        Ok 
+    Some -> Err ((last_line text).unwrap_or_else (fn () = "the phone kept it"))
+    None -> Err (unreachable (last_line text).unwrap_or_default)
+
+# rs:xtool.rs:353
+def last_line t:String -> Option[String]
+  ((t.lines |> map str_trim) |> filter (fn (l) = not l.is_empty)).last |> map String_from
+
+## The folders a build reads: the project, plus each folder listed in its
+## `.graft-watch` (one per line, relative to the project; `#` comments), such
+## as a Rust backend in a sibling checkout.
+# rs:xtool.rs:360
+def sources project:Path -> Array[Path]
+  mut out = [project.to_path_buf]
+  _if15 = read_to_string (project.join ".graft-watch")
+  if _if15.is_some
+    mut t = _if15.unwrap
+    for line in (t.lines |> map str_trim) |> filter (fn (l) = not l.is_empty and not (l.starts_with "#"))
+      _if16 = (project.join line).canonicalize
+      if _if16.is_some
+        mut p = _if16.unwrap
+        if p.is_dir and not (out.contains p)
+          out.push p
+  out
+
+## The repository `dir` is in, its work tree and `dir` relative to it.
+# rs:xtool.rs:375
+def repo_of dir:Path -> Option[Tuple[Repository, Path, Path]]
+  mut repo = (git2_Repository_discover dir).ok?
+  mut work = repo.workdir?.canonicalize.ok?
+  mut rel = (dir.canonicalize.ok?.rs_compat.str_strip_prefix work).ok?.to_path_buf
+  Some [repo, work, rel]
+
+## One folder's content as a git tree id (uncommitted edits and untracked
+## files included, ignored files not): `git add -A` into a copy of the
+## index (in memory, never saved), then that folder's tree.
+# rs:xtool.rs:385
+def tree_id dir:Path -> Option[String]
+  _tup17 = repo_of dir?
+  mut repo = _tup17[0]
+  mut rel = _tup17[2]
+  mut index = repo.index.ok?
+  mut spec = rs_compat.if_else rel.as_os_str.is_empty "." rel.to_string_lossy.into_owned
+  (index.add_all [spec] git2_IndexAddOption_DEFAULT None).ok?
+  (index.update_all [spec] None).ok?
+  mut tree = index.write_tree.ok?
+  if rel.as_os_str.is_empty
+    return Some tree
+  mut id = ((repo.find_tree tree).ok?.get_path rel).ok?.id
+  Some id
+
+## A fingerprint of what would be built: the content of the project and of
+## every folder it lists in `.graft-watch`, as git trees, so an unchanged
+## checkout never reinstalls, any saved edit does, and committing what's
+## already installed doesn't.
+# rs:xtool.rs:403
+def build_id project:Path -> Option[String]
+  mut ids = ((sources project) |> map (fn (d) = tree_id d))?
+  if ids.length == 1
+    return Some ids[0][0:12]
+  mut h: i64 = 0xcbf29ce484222325
+  for b in (ids.join "+").bytes
+    h = h ^ b
+    h = h.wrapping_mul 0x100000001b3
+  Some "$h"[0:12]
+
+## Which of `paths` (all inside `dir`'s repository) git doesn't ignore.
+# rs:xtool.rs:418
+def not_ignored dir:Path paths:Array[Path] -> Array[Path]
+  _opt18 = repo_of dir
+  if _opt18.is_none
+    return paths.to_vec
+  _tu19 = _opt18.unwrap
+  mut repo = _tu19[0]
+  mut work = _tu19[1]
+  paths |> filter fn (p)
+    mut rel = ((p.rs_compat.str_strip_prefix work).or_else (fn (_) = p.rs_compat.str_strip_prefix (repo.workdir ?? work))) ?? p
+    not ((repo.is_path_ignored rel) ?? false)
+
+## For a path inside a `.git` folder: Some(true) when it's HEAD or a ref (a
+## commit or checkout), Some(false) for the rest of git's own files; None
+## for any other path.
+# rs:xtool.rs:429
+def git_internal path:Path -> Option[bool]
+  mut comps = path.components |> map (fn (c) = c.as_os_str.to_string_lossy.into_owned)
+  mut i = comps.position (fn (c) = c == ".git")?
+  Some (rs_compat.matches_pat ((comps.get (i + 1)) |> map String_as_str) and not (comps.last.is_some_and (fn (l) = l.ends_with ".lock")))
+
+# --- mod tests (rs:xtool.rs:436) ---
+# use super::*
+# rs:xtool.rs:440
+def installed_ids_on_the_phone -> i64
+  mut list = fn () = ["XTL-7H5623WC2Z.com.benwbooth.acorn", "XTL-7H5623WC2Z.com.benwbooth.avistream", "com.benwbooth.avistreamer"] |> map String_from
+  assert_eq_macro (matching list "com.benwbooth.avistream") ["XTL-7H5623WC2Z.com.benwbooth.avistream"]
+  assert_eq_macro (matching list "com.benwbooth.nope") []
+
+# rs:xtool.rs:447
+def progress_and_text -> i64
+  assert_eq_macro (parse_line "[Installing]  40%\r") (Some (Line.Progress "Installing" 40))
+  assert_eq_macro (parse_line "\u{1b}[0;36m[Signing] 100%") (Some (Line.Progress "Signing" 100))
+  assert_eq_macro (parse_line "Build complete! (2.01 secs)\n") (Some (Line.Text "Build complete! (2.01 secs)"))
+  assert_eq_macro (parse_line "[1 / 2] Acorn-App-product") (Some (Line.Text "[1 / 2] Acorn-App-product"))
+  assert_eq_macro (parse_line "  \r") None
+
+# rs:xtool.rs:456
+def failures -> i64
+  mut out = ["Building…", "Error: Unexpected response, expected status code: created, response: unauthorized"]
+  assert_eq_macro (classify out None).kind FailureKind.SignIn
+  assert_eq_macro (classify [] (Some "Continue? (yes/no):")).kind FailureKind.Question
+  mut out = ["/x/ContentView.swift:6:17: error: 'buildBlock' is only available", "error: Build failed"]
+  assert_eq_macro (classify out None).kind FailureKind.Build
+
+# rs:xtool.rs:465
+def git_internal_paths -> i64
+  assert_eq_macro (git_internal (Path_new "/r/.git/HEAD")) (Some true)
+  assert_eq_macro (git_internal (Path_new "/r/.git/refs/heads/feature/x")) (Some true)
+  assert_eq_macro (git_internal (Path_new "/r/.git/refs/heads/main.lock")) (Some false)
+  assert_eq_macro (git_internal (Path_new "/r/.git/index")) (Some false)
+  assert_eq_macro (git_internal (Path_new "/r/src/main.swift")) None
+
+# rs:xtool.rs:474
+def many_ignored_paths_dont_hang -> i64
+  mut dir = temp_dir.join "graft-ignore-test-$id"
+  remove_dir_all dir
+  (create_dir_all (dir.join "build")).unwrap
+  (git2_Repository_init dir).unwrap
+  (write (dir.join ".gitignore") "build/\n").unwrap
+  mut paths: Array[Path] = (0..20000) |> map (fn (i) = dir.join "build/some/long/intermediate/path/object-$i.o")
+  paths.push (dir.join "src.swift")
+  mut kept = not_ignored dir paths
+  assert_eq_macro kept [dir.join "src.swift"]
+  remove_dir_all dir
+
+# --- mod git_parity (rs:xtool.rs:489) ---
+## GRAFT_TREE_DIR=<folder in a repo> GRAFT_TREE_EXPECT=<git's tree id>
+# rs:xtool.rs:493
+def tree_id_matches_git -> i64
+  mut d = (var "GRAFT_TREE_DIR").unwrap
+  assert_eq_macro (tree_id (rs_compat.default_new d)).unwrap (var "GRAFT_TREE_EXPECT").unwrap
+

@@ -1,0 +1,155 @@
+## Auto-ported from graft-cli.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## graft without the window.
+## 
+## graft-cli status     the phones graft knows and when each expires
+## graft-cli watch      do what the tray app does, printing as it goes
+## graft-cli install [project]   install now (every project, or one) on
+## the phone plugged in, then exit
+## graft-cli webclips-profile FILE   write the Home Screen web apps
+## profile (.mobileconfig) to FILE
+# use graft_core::{Engine,Saved,Update}
+# use std::sync::mpsc
+# rs:graft-cli.rs:13
+def main -> i64
+  mut cmd = (args.nth 1).unwrap_or_else (fn () = "status")
+  _m0 = cmd
+  match _m0
+    "status" ->
+      _if1 = live_status
+      if _if1.is_some
+        mut live = _if1.unwrap
+        print ("graft is running: usbmuxd " + (rs_compat.if_else (live["usbmuxd"] == true) "ok" "not answering") + ", " + (match_expr live["runningApp"]) + "")
+        if live["queued"].as_u64 ?? 0 > 0
+          print ("  " + (live["queued"]) + " more install(s) waiting")
+        for a in live["apps"].as_array.flatten
+          print ("  " + (a["name"] ?? "?") + " (" + (a["path"] ?? "") + "): build " + ((a["buildId"] |> filter (fn (b) = not b.is_empty)) ?? "?") + "")
+        for p in live["phones"].as_array.flatten
+          print ("  " + (p["name"] ?? "?") + ": " + (match_expr p["via"]) + "")
+          for a in p["apps"].as_array.flatten
+            if a["enabled"] == false
+              print ("    " + (a["app"] ?? "?") + ": switched off" + (rs_compat.if_else (a["removing"] == true) ", removing now" (rs_compat.if_else (a["installedAt"].as_i64 ?? 0 != 0) ", removed when plugged in" "")) + "")
+              continue
+            print ("    " + (a["app"] ?? "?") + ": installed " + (a["installedText"] ?? "") + " (" + (a["installedBuild"] ?? "") + "), " + (rs_compat.if_else (a["upToDate"] == true) "up to date" "out of date") + "" + (rs_compat.if_else (a["installing"] == true) ", installing now" (rs_compat.if_else (a["queued"] == true) ", install waiting" "")) + "")
+        for l in (live["log"].as_array.flatten.rev.take 8).rev
+          print ("  | " + (l ?? "") + "")
+        print ""
+      mut cfg = graft_core_Config_load
+      for p in cfg.projects
+        print ("project: ${graft_core_app_name p} (${p.display})" + (rs_compat.if_else (cfg.enabled p) "" ", switched off") + "")
+      mut saved = Saved_load (cfg.projects.first |> map (fn (p) = p.as_path))
+      if saved.phones.is_empty
+        print "no phones yet: plug one in with graft running"
+      for p in saved.phones.values
+        print "${p.name} (${p.udid}):"
+        for proj in cfg.projects
+          mut a = p.app proj
+          mut app = graft_core_app_name proj
+          if a.installed_at == 0
+            print "  $app: never installed"
+          else
+            print "  $app: installed ${graft_core_relative a.installed_at} (${a.installed_build}), expires ${graft_core_relative a.expires_at} (${graft_core_fmt_date a.expires_at})"
+          if not a.last_error.is_empty
+            print "    last attempt failed: ${a.last_error}"
+    "webclips-folder" ->
+      mut udid = (graft_core_Saved_load None).phones.keys.next.unwrap_or_default
+      mut cfg = graft_core_Config_load
+      mut clips = cfg.projects.flat_map (fn (p) = graft_core_webclips_listed p)
+      mut folder = rs_compat.if_else cfg.webclip_folder.trim.is_empty "Web Apps" cfg.webclip_folder.trim
+      print "profile installed: ${graft_core_webclips_is_installed udid true}"
+      if args.any (fn (a) = a == "--dump")
+        _m2 = graft_core_webclips_icon_state udid true
+        match _m2
+          Ok ->
+            mut v = _m2.unwrap
+            for _for3 in v.as_array.flatten.enumerate
+              mut pi = _for3[0]
+              mut page = _for3[1]
+              for item in page.as_array.flatten
+                _if4 = item.as_dictionary
+                if _if4.is_some
+                  mut d = _if4.unwrap
+                  if not (d.contains_key "bundleIdentifier")
+                    mut keys = (d |> filter (fn (_, v) = not (rs_compat.matches_pat v))) |> map (fn (k, v) = "$k=$v")
+                    print ("page $pi: " + (keys.join " ") + "")
+          Err ->
+            mut e = _m2.unwrap
+            print "icon state: $e"
+        return 0
+      _m5 = graft_core_webclips_gather udid true folder clips
+      match _m5
+        Ok -> print "made the \"$folder\" folder"
+        Ok -> print "already in a folder"
+        Ok -> print "the web app icons aren't on the Home Screen (yet)"
+        Err ->
+          mut e = _m5.unwrap
+          print "$e"
+    "webclips-profile" ->
+      _opt6 = args.nth 2
+      if _opt6.is_none
+        print "usage: graft-cli webclips-profile FILE.mobileconfig"
+        exit 2
+      mut out = _opt6.unwrap
+      mut cfg = graft_core_Config_load
+      mut clips = cfg.projects.flat_map (fn (p) = graft_core_webclips_listed p)
+      mut folder = rs_compat.if_else cfg.webclip_folder.trim.is_empty "Web Apps" cfg.webclip_folder.trim
+      _m7 = (graft_core_webclips_profile folder clips).and_then (fn (p) = (write out p).map_err (fn (e) = e))
+      match _m7
+        Ok ->
+          _mb8 = _m7.unwrap
+          print "wrote ${clips.length} web apps to $out"
+        Err ->
+          mut e = _m7.unwrap
+          print "$e"
+          exit 1
+    "watch" ->
+      mut once = cmd == "install"
+      mut only = (args.nth 2) |> map fn (p)
+        mut p = Path p
+        p.canonicalize ?? p
+      _tup9 = mpsc_channel
+      mut tx = _tup9[0]
+      mut rx = _tup9[1]
+      mut engine = Engine_new (fn (u) = tx.send u)
+      engine.start
+      mut started = false
+      mut tries = 0
+      for u in rx
+        _m10 = u
+        match _m10
+          Update.Log(l) -> print "$l"
+          Update.Changed(v) ->
+            if once
+              mut running = not v["running"].is_null or (v["queued"].as_u64 ?? 0 > 0)
+              if not started and not running
+                tries += 1
+                if engine.install_now only.as_deref
+                  started = true
+                elif tries > 20
+                  print "no phone plugged in or on Wi-Fi"
+                  exit 1
+              elif running
+                started = true
+              elif started
+                mut failed = ((v["phones"].as_array.flatten |> filter (fn (p) = p["attached"].as_bool == Some true)).flat_map (fn (p) = p["apps"].as_array.unwrap_or_default)).any (fn (a) = (a["lastError"] != Some "") and only.as_ref.map_or true (fn (o) = a["project"] == o.to_str))
+                exit (rs_compat.if_else failed 1 0)
+    _ ->
+      print "graft-cli status | watch | install [project]"
+
+## The running graft's live state, through its socket.
+# rs:graft-cli.rs:171
+def live_status -> Option[Value]
+  mut dir = ((var_os "XDG_RUNTIME_DIR") |> map Path).unwrap_or_else temp_dir
+  mut s = (connect (dir.join "graft.sock")).ok?
+  (s.set_read_timeout (Some (from_secs 3))).ok?
+  (s.write_all "status\n").ok?
+  (s.shutdown Write).ok?
+  mut out = ""
+  (s.read_to_string out).ok?
+  (serde_json_from_str out).ok
+

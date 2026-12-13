@@ -1,0 +1,208 @@
+## Direct 1-to-1 port of graft/core/src/xtool.rs
+## Pure BenLang xtool runner (PTY via script), .graft-watch source discovery,
+## git tree build_id fingerprinting, progress parsing, and failure classification.
+import encoding
+import fs
+import process
+import string
+
+struct XtoolLine
+  is_progress: bool
+  stage: String
+  percent: i64
+  text: String
+
+struct XtoolResult
+  ok: bool
+  when_closed: bool
+  failure_kind: String
+  message: String
+
+def shell_quote s:String -> String
+  rep = string.replace s "'" "'\"'\"'"
+  "'$rep'"
+
+def _path_basename p:String -> String
+  parts = p.split "/"
+  mut i = parts.length - 1
+  while i >= 0
+    if not parts[i].is_empty
+      return parts[i]
+    i -= 1
+  p
+
+def xtool_command project_dir:String -> String
+  wrapper = path_join project_dir "scripts/xtool"
+  if fs_is_file wrapper
+    return shell_quote wrapper
+  "xtool"
+
+def xtool_app_name project_dir:String -> String
+  yml = path_join project_dir "xtool.yml"
+  if fs.path_exists yml
+    raw = (fs.read_text yml) ?? ""
+    for ln in raw.lines
+      t = ln.trim
+      if t.starts_with "product:"
+        v = t[8:].trim
+        if not v.is_empty
+          return string.replace v "\"" ""
+  _path_basename project_dir
+
+def xtool_bundle_id project_dir:String -> String
+  yml = path_join project_dir "xtool.yml"
+  if not (fs.path_exists yml)
+    return ""
+  raw = (fs.read_text yml) ?? ""
+  for ln in raw.lines
+    t = ln.trim
+    if t.starts_with "bundleID:"
+      v1 = string.replace (t[9:].trim) "\"" ""
+      v = string.replace v1 "'" ""
+      if not v.is_empty
+        return v
+  ""
+
+def xtool_available -> bool
+  not (process.which "xtool").is_empty
+
+def xtool_sources project_dir:String -> Array[String]
+  mut out: Array[String] = [project_dir]
+  gw = path_join project_dir ".graft-watch"
+  if fs.path_exists gw
+    raw = (fs.read_text gw) ?? ""
+    for ln in raw.lines
+      t = (ln.split "#")[0].trim
+      if not t.is_empty
+        cand = path_join project_dir t
+        real = ((process.run_cmd "realpath" [cand]) ?? "").trim
+        mut resolved = cand
+        if not real.is_empty
+          resolved = real
+        if fs_is_dir resolved
+          mut seen = false
+          for existing in out
+            if existing == resolved
+              seen = true
+              break
+          if not seen
+            out.push resolved
+  out
+
+def xtool_build_id project_dir:String -> String
+  if not (fs_is_dir project_dir)
+    return ""
+  srcs = xtool_sources project_dir
+  mut combined = ""
+  for d in srcs
+    head = ((process.run_cmd "git" ["-C", d, "rev-parse", "HEAD^{tree}"]) ?? "").trim
+    st = ((process.run_cmd "git" ["-C", d, "status", "--porcelain=v1", "-uall"]) ?? "").trim
+    if head.is_empty and st.is_empty
+      continue
+    combined += "${d}:${head}:${st};"
+  if combined.is_empty
+    return ""
+  h = encoding.sha256_hex combined
+  h[0:12]
+
+def _strip_ansi s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if b == 27
+      i += 1
+      if i < n and (str_byte_at s i) == 91
+        i += 1
+        while i < n
+          c = str_byte_at s i
+          i += 1
+          if (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+            break
+      continue
+    out += str_from_byte b
+    i += 1
+  out
+
+def xtool_parse_line raw:String -> XtoolLine
+  s = (_strip_ansi raw).trim
+  if s.is_empty
+    return XtoolLine { is_progress: false, stage: "", percent: 0, text: "" }
+  if (s.starts_with "[") and (s.ends_with "%") and (s.contains "]")
+    rest = s[1:]
+    parts = rest.split "]"
+    if parts.length >= 2
+      stage = parts[0].trim
+      pct_s = (string.replace parts[1] "%" "").trim
+      pct = pct_s.to_i64 ?? -1
+      if pct >= 0
+        mut clamped = pct
+        if clamped > 100
+          clamped = 100
+        return XtoolLine { is_progress: true, stage, percent: clamped, text: s }
+  XtoolLine { is_progress: false, stage: "", percent: 0, text: s }
+
+def xtool_classify_failure output:Array[String] asked:String -> XtoolResult
+  if not asked.is_empty
+    return XtoolResult { ok: false, when_closed: false, failure_kind: "question", message: "xtool asked something graft won't answer for you: $asked" }
+  all = string.join output "\n"
+  lower = string.to_ascii_lower all
+  mut last_err = ""
+  mut i = output.length - 1
+  while i >= 0
+    if (output[i].contains "Error") or (output[i].contains "error:")
+      last_err = output[i]
+      break
+    i -= 1
+  if last_err.is_empty and output.length > 0
+    last_err = output[-1]
+  mut kind = "other"
+  if (lower.contains "xtool auth") or (lower.contains "not logged in") or (lower.contains "log in again") or (lower.contains "unauthorized") or (lower.contains "401") or (lower.contains "session has expired")
+    kind = "signIn"
+  elif (lower.contains "error: build failed") or ((lower.contains "compiling") and (lower.contains "error:"))
+    kind = "build"
+  elif (lower.contains "device is locked") or (lower.contains "passcode") or (lower.contains "no device") or (lower.contains "device not found") or (lower.contains "muxerror") or (lower.contains "disconnected")
+    kind = "device"
+  XtoolResult { ok: false, when_closed: false, failure_kind: kind, message: last_err }
+
+def xtool_install project_dir:String configuration:String udid:String usb:bool sock_path:String -> XtoolResult
+  mut conn_flag = "--network"
+  if usb
+    conn_flag = "--usb"
+  xcmd = xtool_command project_dir
+  inner = "cd ${shell_quote project_dir} && PWD=${shell_quote project_dir} TERM=dumb USBMUXD_SOCKET_ADDRESS=UNIX:${shell_quote sock_path} ${xcmd} dev run --configuration ${shell_quote configuration} ${conn_flag} --udid ${shell_quote udid}"
+  log_file = "/tmp/graft_xtool_${udid}.log"
+  _ = fs.remove_file log_file
+  sh_cmd = "printf 'no\\n' | timeout 300s script -q -e -c ${shell_quote inner} /dev/null > ${shell_quote log_file} 2>&1"
+  res = process.run_sh sh_cmd
+  raw = (fs.read_text log_file) ?? ""
+  _ = fs.remove_file log_file
+  mut lines: Array[String] = []
+  mut installed = false
+  mut install_pct: i64 = 0
+  mut asked = ""
+  for ln in raw.split "\n"
+    if ln.contains "is dirty"
+      continue
+    parsed = xtool_parse_line ln
+    if parsed.text.is_empty
+      continue
+    if parsed.is_progress
+      if parsed.stage == "Installing" and parsed.percent > install_pct
+        install_pct = parsed.percent
+      if parsed.percent == 100 and (parsed.stage == "Installing" or parsed.stage == "Verifying")
+        installed = true
+    else
+      if (parsed.text.contains "(yes/no)") or (parsed.text.ends_with "?")
+        asked = parsed.text
+      lines.push parsed.text
+  if res.is_err
+    if install_pct >= 90
+      return XtoolResult { ok: true, when_closed: true, failure_kind: "", message: "" }
+    return xtool_classify_failure lines asked
+  if asked.is_empty and installed
+    return XtoolResult { ok: true, when_closed: false, failure_kind: "", message: "" }
+  if asked.is_empty
+    return XtoolResult { ok: false, when_closed: false, failure_kind: "other", message: "xtool finished without the phone confirming the install" }
+  xtool_classify_failure lines asked

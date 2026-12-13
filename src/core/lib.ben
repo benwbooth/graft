@@ -1,0 +1,740 @@
+## Direct 1-to-1 port of graft/core/src/lib.rs — 100% pure BenLang!
+## Config (~/.config/graft/config.json), State (~/.local/state/graft/state.json),
+## Phone/AppInstall models, relative time formatting, 7-day signing window math,
+## .graft-only-on filtering, atomic JSON persistence, and D-Bus Notifications.
+import env
+import ffi
+import fs
+import json
+import process
+import string
+
+def SIGNING_DAYS -> i64 = 7
+
+struct PhoneWebClip
+  label: String
+  on: bool
+
+struct AppInstall
+  project: String
+  name: String
+  enabled: bool
+  globally_enabled: bool
+  phone_on: bool
+  allowed: bool
+  installed_at: i64
+  installed_build: String
+  last_attempt: i64
+  last_attempt_build: String
+  last_error: String
+  last_error_kind: String
+  reminded_at: i64
+  expires_at: i64
+  pct_remaining: i64
+  expired: bool
+  hours_left: i64
+  status_line: String
+  sub_line: String
+
+struct Phone
+  udid: String
+  name: String
+  connected: bool
+  via: String
+  wifi_enabled: bool
+  webclips_installed: bool
+  webclips_sent: String
+  webclips_gathered: String
+  off: Array[String]
+  webclips_off: Array[String]
+  apps: Array[AppInstall]
+  webclips: Array[PhoneWebClip]
+
+struct OnlyOnRule
+  project: String
+  udids: Array[String]
+
+struct GraftConfig
+  projects: Array[String]
+  disabled: Array[String]
+  refresh_after_hours: i64
+  configuration: String
+  automatic: bool
+  remind_hours: i64
+  wifi: bool
+  webclips: bool
+  webclip_folder: String
+  only_on: Array[OnlyOnRule]
+
+def now_secs -> i64
+  time_unix_secs
+
+def _home_dir -> String
+  env.get "HOME" ?? "/tmp"
+
+def graft_config_dir -> String
+  gd = env.get "GRAFT_CONFIG_DIR" ?? ""
+  if not gd.is_empty
+    return gd
+  xdg = env.get "XDG_CONFIG_HOME" ?? ""
+  if not xdg.is_empty
+    return path_join xdg "graft"
+  path_join (path_join _home_dir ".config") "graft"
+
+def graft_state_dir -> String
+  gd = env.get "GRAFT_STATE_DIR" ?? ""
+  if not gd.is_empty
+    return gd
+  xdg = env.get "XDG_STATE_HOME" ?? ""
+  if not xdg.is_empty
+    return path_join xdg "graft"
+  path_join (path_join _home_dir ".local/state") "graft"
+
+def short_path p:String -> String
+  hm = _home_dir
+  if not hm.is_empty and (p.starts_with "${hm}/")
+    return "~/${p[(hm.length + 1):]}"
+  p
+
+## ---- Pure-BenLang JSON Object/Array Parser ----
+
+def _is_ws b:i64 -> bool
+  b == 32 or b == 9 or b == 10 or b == 13
+
+def _skip_ws raw:String start:i64 -> i64
+  n = raw.length
+  mut i = start
+  while i < n and (_is_ws (str_byte_at raw i))
+    i += 1
+  i
+
+def _scan_json_string raw:String start:i64 -> i64
+  ## start points to opening '"'
+  n = raw.length
+  mut i = start + 1
+  while i < n
+    b = str_byte_at raw i
+    if b == 92
+      i += 2
+      continue
+    if b == 34
+      return i + 1
+    i += 1
+  n
+
+def _unescape_json_string quoted:String -> String
+  if quoted.length < 2
+    return ""
+  n = quoted.length - 1
+  mut out = ""
+  mut i: i64 = 1
+  while i < n
+    b = str_byte_at quoted i
+    if b == 92 and i + 1 < n
+      i += 1
+      c = str_byte_at quoted i
+      if c == 110
+        out += "\n"
+      elif c == 114
+        out += "\r"
+      elif c == 116
+        out += "\t"
+      else
+        out += str_from_byte c
+    else
+      out += str_from_byte b
+    i += 1
+  out
+
+def _scan_json_value raw:String start:i64 -> i64
+  n = raw.length
+  if start >= n
+    return start
+  b = str_byte_at raw start
+  if b == 34
+    return _scan_json_string raw start
+  if b == 123 or b == 91
+    mut depth: i64 = 1
+    mut i = start + 1
+    while i < n and depth > 0
+      c = str_byte_at raw i
+      if c == 34
+        i = _scan_json_string raw i
+        continue
+      if c == 123 or c == 91
+        depth += 1
+      elif c == 125 or c == 93
+        depth -= 1
+      i += 1
+    return i
+  mut i = start
+  while i < n
+    c = str_byte_at raw i
+    if c == 44 or c == 125 or c == 93 or (_is_ws c)
+      break
+    i += 1
+  i
+
+def json_object_entries obj_raw:String -> Array[Array[String]]
+  mut entries: Array[Array[String]] = []
+  t = obj_raw.trim
+  if t.length < 2 or (str_byte_at t 0) != 123
+    return entries
+  n = t.length
+  mut i = _skip_ws t 1
+  while i < n
+    i = _skip_ws t i
+    if i >= n or (str_byte_at t i) == 125
+      break
+    if (str_byte_at t i) == 44
+      i += 1
+      continue
+    if (str_byte_at t i) != 34
+      break
+    k_end = _scan_json_string t i
+    key = _unescape_json_string t[i:k_end]
+    i = _skip_ws t k_end
+    if i >= n or (str_byte_at t i) != 58
+      break
+    i = _skip_ws t (i + 1)
+    v_end = _scan_json_value t i
+    val = t[i:v_end]
+    entries.push [key, val]
+    i = v_end
+  entries
+
+def json_array_strings arr_raw:String -> Array[String]
+  mut out: Array[String] = []
+  t = arr_raw.trim
+  if t.length < 2 or (str_byte_at t 0) != 91
+    return out
+  n = t.length
+  mut i = _skip_ws t 1
+  while i < n
+    i = _skip_ws t i
+    if i >= n or (str_byte_at t i) == 93
+      break
+    if (str_byte_at t i) == 44
+      i += 1
+      continue
+    if (str_byte_at t i) == 34
+      v_end = _scan_json_string t i
+      out.push (_unescape_json_string t[i:v_end])
+      i = v_end
+    else
+      v_end = _scan_json_value t i
+      i = v_end
+  out
+
+def _entry_lookup entries:Array[Array[String]] key:String -> String
+  for e in entries
+    if e.length >= 2 and e[0] == key
+      return e[1]
+  ""
+
+def _entry_has entries:Array[Array[String]] key:String -> bool
+  for e in entries
+    if e.length >= 2 and e[0] == key
+      return true
+  false
+
+def _val_as_str raw_val:String def_val:String -> String
+  t = raw_val.trim
+  if t.length >= 2 and (str_byte_at t 0) == 34
+    return _unescape_json_string t
+  def_val
+
+def _val_as_i64 raw_val:String def_val:i64 -> i64
+  t = raw_val.trim
+  if t.is_empty
+    return def_val
+  t.to_i64 ?? def_val
+
+def _val_as_bool raw_val:String def_val:bool -> bool
+  t = raw_val.trim
+  if t == "true"
+    return true
+  if t == "false"
+    return false
+  def_val
+
+## ---- App Name, Time & Signing Window ----
+
+def _capitalize_ascii s:String -> String
+  if s.is_empty
+    return s
+  b0 = str_byte_at s 0
+  if b0 >= 97 and b0 <= 122
+    return "${str_from_byte (b0 - 32)}${s[1:]}"
+  s
+
+def app_name_from_path p:String -> String
+  plist = path_join p "Info.plist"
+  if fs.path_exists plist
+    raw = (fs.read_text plist) ?? ""
+    needle = "<key>CFBundleDisplayName</key>"
+    if raw.contains needle
+      parts = raw.split needle
+      if parts.length >= 2
+        s1 = parts[1].split "<string>"
+        if s1.length >= 2
+          s2 = s1[1].split "</string>"
+          if s2.length >= 1
+            nm = s2[0].trim
+            if not nm.is_empty
+              return nm
+  parts = p.split "/"
+  mut base = ""
+  mut i = parts.length - 1
+  while i >= 0
+    if not parts[i].is_empty
+      base = parts[i]
+      break
+    i -= 1
+  if base == "ios" and parts.length >= 2
+    mut j = parts.length - 2
+    while j >= 0
+      if not parts[j].is_empty and parts[j] != "ios"
+        base = parts[j]
+        break
+      j -= 1
+  if base.is_empty
+    return "the app"
+  _capitalize_ascii base
+
+def fmt_date ts:i64 -> String
+  if ts <= 0
+    return ""
+  mut out = "${ts}"
+  unsafe
+    h = ffi.dlopen ""
+    fn_localtime_r = ffi.dlsym h "localtime_r"
+    fn_strftime = ffi.dlsym h "strftime"
+    if fn_localtime_r != 0 and fn_strftime != 0
+      tbox = ffi.alloc 8
+      tm_buf = ffi.alloc 128
+      str_buf = ffi.alloc 64
+      ffi.write_i64 tbox 0 ts
+      tm_ptr = ffi.call2 fn_localtime_r tbox tm_buf
+      if tm_ptr != 0
+        n = ffi.call4 fn_strftime str_buf 64 (ffi.cstr "%a %b %e, %l:%M %p") tm_ptr
+        if n > 0
+          raw = ffi.read_cstr str_buf
+          out = (string.replace (raw.trim) "  " " ")
+      ffi.free str_buf
+      ffi.free tm_buf
+      ffi.free tbox
+  out
+
+def relative_time t:i64 now_t:i64 -> String
+  d = t - now_t
+  mut a = d
+  if a < 0
+    a = 0 - a
+  mut n: i64 = 0
+  mut unit = ""
+  if a >= 2 * 86400
+    n = a / 86400
+    unit = "day"
+  elif a >= 2 * 3600
+    n = a / 3600
+    unit = "hour"
+  elif a >= 120
+    n = a / 60
+    unit = "minute"
+  if unit.is_empty
+    return "now"
+  mut s = "s"
+  if n == 1
+    s = ""
+  if d > 0
+    return "in $n ${unit}$s"
+  "$n ${unit}$s ago"
+
+def and_list names:Array[String] -> String
+  if names.is_empty
+    return ""
+  if names.length == 1
+    return names[0]
+  mut head: Array[String] = []
+  mut i: i64 = 0
+  while i < names.length - 1
+    head.push names[i]
+    i += 1
+  "${string.join head ", "} and ${names[-1]}"
+
+## ---- Config Load / Save / Rules ----
+
+def _dedup_nonempty xs:Array[String] -> Array[String]
+  mut out: Array[String] = []
+  for x in xs
+    t = x.trim
+    if t.is_empty
+      continue
+    mut seen = false
+    for e in out
+      if e == t
+        seen = true
+        break
+    if not seen
+      out.push t
+  out
+
+def _str_in xs:Array[String] target:String -> bool
+  for x in xs
+    if x == target
+      return true
+  false
+
+def load_graft_config -> GraftConfig
+  cfg_path = path_join graft_config_dir "config.json"
+  raw = (fs.read_text cfg_path) ?? "{}"
+  entries = json_object_entries raw
+  mut projects: Array[String] = []
+  if _entry_has entries "projects"
+    projects = _dedup_nonempty (json_array_strings (_entry_lookup entries "projects"))
+  elif _entry_has entries "project"
+    p1 = _val_as_str (_entry_lookup entries "project") ""
+    if not p1.is_empty
+      projects = [p1]
+  else
+    projects = [path_join _home_dir "src/acorn"]
+
+  raw_dis = _dedup_nonempty (json_array_strings (_entry_lookup entries "disabled"))
+  mut disabled: Array[String] = []
+  for d in raw_dis
+    if _str_in projects d
+      disabled.push d
+
+  mut only_on: Array[OnlyOnRule] = []
+  oo_raw = _entry_lookup entries "onlyOn"
+  if not oo_raw.is_empty
+    for oe in json_object_entries oo_raw
+      if oe.length >= 2
+        only_on.push (OnlyOnRule { project: oe[0], udids: _dedup_nonempty (json_array_strings oe[1]) })
+
+  mut cfg_mode = _val_as_str (_entry_lookup entries "configuration") "release"
+  if cfg_mode != "debug" and cfg_mode != "release"
+    cfg_mode = "release"
+
+  GraftConfig {
+    projects,
+    disabled,
+    refresh_after_hours: _val_as_i64 (_entry_lookup entries "refreshAfterHours") 20,
+    configuration: cfg_mode,
+    automatic: _val_as_bool (_entry_lookup entries "automatic") true,
+    remind_hours: _val_as_i64 (_entry_lookup entries "remindHours") 36,
+    wifi: _val_as_bool (_entry_lookup entries "wifi") true,
+    webclips: _val_as_bool (_entry_lookup entries "webclips") true,
+    webclip_folder: _val_as_str (_entry_lookup entries "webclipFolder") "Web Apps",
+    only_on,
+  }
+
+def _json_str_array xs:Array[String] -> String
+  mut q: Array[String] = []
+  for x in xs
+    q.push (json.quote x)
+  "[${string.join q ", "}]"
+
+def save_graft_config cfg:GraftConfig -> bool
+  cdir = graft_config_dir
+  _ = fs.mkdir_p cdir
+  mut oo_items: Array[String] = []
+  for rule in cfg.only_on
+    oo_items.push "${json.quote rule.project}: ${_json_str_array rule.udids}"
+  oo_json = "{${string.join oo_items ", "}}"
+  body = """
+  {
+    "projects": ${_json_str_array cfg.projects},
+    "disabled": ${_json_str_array cfg.disabled},
+    "refreshAfterHours": ${cfg.refresh_after_hours},
+    "configuration": ${json.quote cfg.configuration},
+    "automatic": ${cfg.automatic},
+    "remindHours": ${cfg.remind_hours},
+    "wifi": ${cfg.wifi},
+    "webclips": ${cfg.webclips},
+    "webclipFolder": ${json.quote cfg.webclip_folder},
+    "onlyOn": ${oo_json}
+  }
+  """
+  target = path_join cdir "config.json"
+  tmp = path_join cdir "config.json.tmp"
+  w = fs.write_text tmp body
+  if w.is_err
+    return false
+  m = fs.move_path tmp target
+  not m.is_err
+
+def config_enabled cfg:GraftConfig project:String -> bool
+  not (_str_in cfg.disabled project)
+
+def project_only_on project:String -> Array[String]
+  p = path_join project ".graft-only-on"
+  if not (fs.path_exists p)
+    return []
+  raw = (fs.read_text p) ?? ""
+  mut out: Array[String] = []
+  for ln in raw.lines
+    t = (ln.split "#")[0].trim
+    if not t.is_empty
+      out.push t
+  out
+
+def has_project_only_on project:String -> bool
+  fs.path_exists (path_join project ".graft-only-on")
+
+def config_allowed_on cfg:GraftConfig project:String udid:String -> bool
+  mut cfg_ok = true
+  for rule in cfg.only_on
+    if rule.project == project
+      cfg_ok = _str_in rule.udids udid
+      break
+  if not cfg_ok
+    return false
+  if has_project_only_on project
+    return _str_in (project_only_on project) udid
+  true
+
+def config_wanted cfg:GraftConfig project:String ph:Phone -> bool
+  (config_enabled cfg project) and (config_allowed_on cfg project ph.udid) and (not (_str_in ph.off project))
+
+## ---- Dynamic Phone & App State Load / Save ----
+
+def _build_app_install proj:String app_obj:String cfg:GraftConfig ph_name:String ph_udid:String ph_off:Array[String] now_t:i64 -> AppInstall
+  app_name = app_name_from_path proj
+  entries = json_object_entries app_obj
+  installed_at = _val_as_i64 (_entry_lookup entries "installedAt") 0
+  installed_build = _val_as_str (_entry_lookup entries "installedBuild") ""
+  last_attempt = _val_as_i64 (_entry_lookup entries "lastAttempt") 0
+  last_attempt_build = _val_as_str (_entry_lookup entries "lastAttemptBuild") ""
+  last_error = _val_as_str (_entry_lookup entries "lastError") ""
+  last_error_kind = _val_as_str (_entry_lookup entries "lastErrorKind") ""
+  reminded_at = _val_as_i64 (_entry_lookup entries "remindedAt") 0
+
+  globally_enabled = config_enabled cfg proj
+  allowed = config_allowed_on cfg proj ph_udid
+  phone_on = not (_str_in ph_off proj)
+  enabled = globally_enabled and allowed and phone_on
+
+  mut expires_at: i64 = 0
+  mut hours_left: i64 = -1
+  mut expired = false
+  mut pct_remaining: i64 = 0
+  if installed_at > 0
+    expires_at = installed_at + SIGNING_DAYS * 86400
+    diff = expires_at - now_t
+    hours_left = diff / 3600
+    expired = expires_at <= now_t
+    pct = (diff * 100) / (SIGNING_DAYS * 86400)
+    if pct > 100
+      pct_remaining = 100
+    elif pct > 0
+      pct_remaining = pct
+
+  mut status_line = ""
+  mut sub_line = ""
+  if not enabled
+    status_line = "${app_name} is switched off"
+    if installed_at > 0
+      sub_line = "Removed from ${ph_name} when it's connected."
+    elif not globally_enabled
+      sub_line = "Not on ${ph_name}. Switch it on in Settings to install it."
+    else
+      sub_line = "Switched off for ${ph_name}."
+  elif installed_at == 0
+    status_line = "${app_name} isn't installed yet"
+    sub_line = "Plug it in to install."
+  elif expired
+    status_line = "${app_name} expired ${relative_time expires_at now_t}"
+    sub_line = "Plug it in to reinstall. installed ${relative_time installed_at now_t}"
+  else
+    status_line = "${app_name} works until ${fmt_date expires_at}"
+    exp_rel = _capitalize_ascii (relative_time expires_at now_t)
+    inst_rel = relative_time installed_at now_t
+    sub_line = "${exp_rel} · installed ${inst_rel}"
+
+  AppInstall {
+    project: proj,
+    name: app_name,
+    enabled,
+    globally_enabled,
+    phone_on,
+    allowed,
+    installed_at,
+    installed_build,
+    last_attempt,
+    last_attempt_build,
+    last_error,
+    last_error_kind,
+    reminded_at,
+    expires_at,
+    pct_remaining,
+    expired,
+    hours_left,
+    status_line,
+    sub_line,
+  }
+
+def _listed_webclip_labels projects:Array[String] -> Array[String]
+  mut labels: Array[String] = []
+  for proj in projects
+    p = path_join proj ".graft-webclips"
+    if fs.path_exists p
+      raw = (fs.read_text p) ?? ""
+      for raw_line in (raw.split "\n")
+        no_comment = ((raw_line.split "#")[0].replace "\t" " ").trim
+        if no_comment.is_empty
+          continue
+        words = no_comment.split " "
+        mut url_idx: i64 = -1
+        mut wi: i64 = 0
+        while wi < words.length
+          w = words[wi].trim
+          if (w.starts_with "https://") or (w.starts_with "http://")
+            url_idx = wi
+            break
+          wi += 1
+        if url_idx > 0
+          mut lbl = ""
+          mut j: i64 = 0
+          while j < url_idx
+            w = words[j].trim
+            if not w.is_empty
+              if not lbl.is_empty
+                lbl = "${lbl} "
+              lbl = "${lbl}${w}"
+            j += 1
+          if not lbl.is_empty
+            labels.push lbl
+  labels
+
+def load_graft_phones_with_cfg cfg:GraftConfig -> Array[Phone]
+  st_path = path_join graft_state_dir "state.json"
+  st_raw = (fs.read_text st_path) ?? "{}"
+  top = json_object_entries st_raw
+  phones_obj = _entry_lookup top "phones"
+  phone_entries = json_object_entries phones_obj
+  now_t = now_secs
+  mut phones: Array[Phone] = []
+
+  for pe in phone_entries
+    if pe.length < 2
+      continue
+    key_udid = pe[0]
+    p_entries = json_object_entries pe[1]
+    mut udid = _val_as_str (_entry_lookup p_entries "udid") key_udid
+    if udid.is_empty
+      udid = key_udid
+    mut pname = _val_as_str (_entry_lookup p_entries "name") "iPhone"
+    if pname.is_empty
+      pname = "iPhone"
+    wifi_enabled = _val_as_bool (_entry_lookup p_entries "wifiEnabled") false
+    webclips_installed = _val_as_bool (_entry_lookup p_entries "webclipsInstalled") false
+    webclips_sent = _val_as_str (_entry_lookup p_entries "webclipsSent") ""
+    webclips_gathered = _val_as_str (_entry_lookup p_entries "webclipsGathered") ""
+    off = _dedup_nonempty (json_array_strings (_entry_lookup p_entries "off"))
+    webclips_off = _dedup_nonempty (json_array_strings (_entry_lookup p_entries "webclipsOff"))
+    apps_obj = _entry_lookup p_entries "apps"
+    app_entries = json_object_entries apps_obj
+
+    mut apps: Array[AppInstall] = []
+    for proj in cfg.projects
+      a_raw = _entry_lookup app_entries proj
+      apps.push (_build_app_install proj a_raw cfg pname udid off now_t)
+
+    mut allowed_projects: Array[String] = []
+    for proj in cfg.projects
+      if config_allowed_on cfg proj udid
+        allowed_projects.push proj
+    listed_wc = _listed_webclip_labels allowed_projects
+    mut phone_wcs: Array[PhoneWebClip] = []
+    for lbl in listed_wc
+      phone_wcs.push (PhoneWebClip { label: lbl, on: not (_str_in webclips_off lbl) })
+
+    phones.push (Phone {
+      udid,
+      name: pname,
+      connected: false,
+      via: "",
+      wifi_enabled,
+      webclips_installed,
+      webclips_sent,
+      webclips_gathered,
+      off,
+      webclips_off,
+      apps,
+      webclips: phone_wcs,
+    })
+  phones
+
+def load_graft_phones -> Array[Phone]
+  cfg = load_graft_config
+  load_graft_phones_with_cfg cfg
+
+def save_graft_phones phones:Array[Phone] -> bool
+  sdir = graft_state_dir
+  _ = fs.mkdir_p sdir
+  mut phone_items: Array[String] = []
+  for ph in phones
+    mut app_items: Array[String] = []
+    for a in ph.apps
+      a_json = """
+      {
+            "installedAt": ${a.installed_at},
+            "installedBuild": ${json.quote a.installed_build},
+            "lastAttempt": ${a.last_attempt},
+            "lastAttemptBuild": ${json.quote a.last_attempt_build},
+            "lastError": ${json.quote a.last_error},
+            "lastErrorKind": ${json.quote a.last_error_kind},
+            "remindedAt": ${a.reminded_at}
+          }
+      """
+      app_items.push "${json.quote a.project}: ${a_json}"
+    p_json = """
+    {
+          "udid": ${json.quote ph.udid},
+          "name": ${json.quote ph.name},
+          "apps": {${string.join app_items ", "}},
+          "wifiEnabled": ${ph.wifi_enabled},
+          "off": ${_json_str_array ph.off},
+          "webclipsOff": ${_json_str_array ph.webclips_off},
+          "webclipsSent": ${json.quote ph.webclips_sent},
+          "webclipsInstalled": ${ph.webclips_installed},
+          "webclipsGathered": ${json.quote ph.webclips_gathered}
+        }
+    """
+    phone_items.push "${json.quote ph.udid}: ${p_json}"
+  body = "{\n  \"phones\": {\n    ${string.join phone_items ",\n    "}\n  }\n}\n"
+  target = path_join sdir "state.json"
+  tmp = path_join sdir "state.json.tmp"
+  w = fs.write_text tmp body
+  if w.is_err
+    return false
+  m = fs.move_path tmp target
+  not m.is_err
+
+## ---- Desktop Notifications & Open Folder ----
+
+def notify summary:String body:String urgent:bool -> ()
+  no_n = env.get "GRAFT_NO_NOTIFY" ?? ""
+  if not no_n.is_empty
+    return ()
+  mut urg = "normal"
+  if urgent
+    urg = "critical"
+  ## Try D-Bus Notifications via gdbus (pure session D-Bus org.freedesktop.Notifications)
+  _ = process.run_cmd "gdbus" [
+    "call", "--session",
+    "--dest", "org.freedesktop.Notifications",
+    "--object-path", "/org/freedesktop/Notifications",
+    "--method", "org.freedesktop.Notifications.Notify",
+    "graft", "0", "graft", summary, body, "[]", "{'urgency': <byte ${urg}>}", "-1"
+  ]
+  ()
+
+def open_folder dir:String -> ()
+  _ = fs.mkdir_p dir
+  r = process.run_cmd "gio" ["open", dir]
+  if r.is_err
+    _ = process.run_cmd "xdg-open" [dir]
+  ()

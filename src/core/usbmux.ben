@@ -1,0 +1,125 @@
+## Direct 1-to-1 port of graft/core/src/usbmux.rs — 100% pure BenLang!
+## Speaks Apple usbmuxd v1 length-prefixed XML plist protocol over AF_UNIX sockets.
+import env
+import fs
+import net
+import string
+
+struct AttachedDevice
+  udid: String
+  via_usb: bool
+
+struct UsbmuxEvent
+  kind: String
+  device_id: i64
+  udid: String
+  via_usb: bool
+
+def usbmux_socket_path -> String
+  rt = env.get "XDG_RUNTIME_DIR" ?? "/tmp"
+  nm = path_join rt "graft-usbmuxd"
+  if fs.path_exists nm
+    return nm
+  env_addr = env.get "USBMUXD_SOCKET_ADDRESS" ?? ""
+  if env_addr.starts_with "UNIX:"
+    return env_addr[5:]
+  if env_addr.starts_with "/"
+    return env_addr
+  "/var/run/usbmuxd"
+
+def usbmux_send_plist fd:i64 body:String -> bool
+  total_len = 16 + body.length
+  ok1 = net.unix_write_u32_le fd total_len
+  ok2 = net.unix_write_u32_le fd 1
+  ok3 = net.unix_write_u32_le fd 8
+  ok4 = net.unix_write_u32_le fd 1
+  nw = net.unix_write fd body
+  ok1 and ok2 and ok3 and ok4 and nw >= 0
+
+def usbmux_read_plist fd:i64 -> String
+  rlen = net.unix_read_u32_le fd
+  _ = net.unix_read_u32_le fd
+  _ = net.unix_read_u32_le fd
+  _ = net.unix_read_u32_le fd
+  if rlen <= 16
+    return ""
+  net.unix_read_n fd (rlen - 16)
+
+def usbmux_request_list_xml sock_path:String -> String
+  fd = net.unix_connect sock_path 1000
+  if fd < 0
+    return ""
+  body = """
+  <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>MessageType</key><string>ListDevices</string><key>ClientVersionString</key><string>graft-ben</string><key>ProgName</key><string>graft-ben</string><key>kLibUSBMuxVersion</key><integer>3</integer></dict></plist>
+  """
+  if not (usbmux_send_plist fd body)
+    net.unix_close fd
+    return ""
+  resp = usbmux_read_plist fd
+  net.unix_close fd
+  resp
+
+def usbmux_available -> bool
+  xml = usbmux_request_list_xml usbmux_socket_path
+  not xml.is_empty
+
+def _extract_tag_val seg:String key:String tag:String -> String
+  needle = "<key>$key</key>"
+  if not (seg.contains needle)
+    return ""
+  parts = seg.split needle
+  if parts.length < 2
+    return ""
+  open_t = "<$tag>"
+  close_t = "</$tag>"
+  s1 = parts[1].split open_t
+  if s1.length < 2
+    return ""
+  s2 = s1[1].split close_t
+  if s2.length < 1
+    return ""
+  s2[0].trim
+
+def usbmux_list_devices -> Array[AttachedDevice]
+  xml = usbmux_request_list_xml usbmux_socket_path
+  mut out: Array[AttachedDevice] = []
+  if xml.is_empty
+    return out
+  ## Extract <key>SerialNumber</key><string>...</string> from usbmuxd plist XML
+  parts = xml.split "<key>SerialNumber</key>"
+  mut i: i64 = 1
+  while i < parts.length
+    seg = parts[i]
+    s1 = seg.split "<string>"
+    if s1.length >= 2
+      s2 = s1[1].split "</string>"
+      if s2.length >= 1
+        udid = s2[0].trim
+        if not udid.is_empty
+          via_usb = (parts[i - 1].contains "<string>USB</string>") or (seg.contains "<string>USB</string>")
+          out.push (AttachedDevice { udid, via_usb })
+    i += 1
+  out
+
+def usbmux_open_listen sock_path:String -> i64
+  fd = net.unix_connect sock_path 0
+  if fd < 0
+    return -1
+  body = """
+  <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>MessageType</key><string>Listen</string><key>ClientVersionString</key><string>graft-ben</string><key>ProgName</key><string>graft-ben</string><key>kLibUSBMuxVersion</key><integer>3</integer></dict></plist>
+  """
+  if not (usbmux_send_plist fd body)
+    net.unix_close fd
+    return -1
+  fd
+
+def usbmux_parse_event xml:String -> UsbmuxEvent
+  mtype = _extract_tag_val xml "MessageType" "string"
+  dev_id = (_extract_tag_val xml "DeviceID" "integer").to_i64 ?? 0
+  if mtype == "Attached"
+    udid = _extract_tag_val xml "SerialNumber" "string"
+    conn = _extract_tag_val xml "ConnectionType" "string"
+    return UsbmuxEvent { kind: "attached", device_id: dev_id, udid, via_usb: conn == "USB" }
+  if mtype == "Detached"
+    return UsbmuxEvent { kind: "detached", device_id: dev_id, udid: "", via_usb: false }
+  UsbmuxEvent { kind: "other", device_id: 0, udid: "", via_usb: false }

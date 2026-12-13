@@ -1,0 +1,13 @@
+## Direct 1-to-1 port of graft/qml/Main.qml Help Popup
+import ui
+import controller
+import ui_theme
+
+def view ctl:GraftController th:GraftTheme -> El
+  ui.Sheet
+    ui.Card pad=20 spacing=12 width=460 radius=14 bg=(ui.rgb 42 44 48) border=(ui.rgb 76 80 88)
+      ui.Label text="How graft works" size=16 bold=true fg=th.fg height=24
+      ui.WrapLabel text="A free Apple ID signs apps for 7 days; after that the app won't open until it's installed again. graft watches for your iPhone on USB and Wi-Fi via usbmuxd. Every app installed more than ${ctl.config.refresh_after_hours} hours ago is built with xtool and reinstalled automatically." size=13 fg=th.fg_secondary
+      ui.Row spacing=8 height=32
+        ui.Spacer flex=1
+        ui.Button text="Done" width=82 height=30 primary=true action="action:help_close"

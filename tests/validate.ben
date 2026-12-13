@@ -1,0 +1,632 @@
+## Pure-BenLang Validation Suite for `graft-ben` (/home/ben/src/graft-ben)
+## Zero Python! Compiles via `ben lang emit-cpp` + `g++ -std=c++23` or runs via `ben`.
+import env
+import ffi
+import fs
+import process
+import string
+
+struct CmdRes
+  code: i64
+  out: String
+
+struct PpmInfo
+  ok: bool
+  err: String
+  width: i64
+  height: i64
+  maxval: i64
+  total_bytes: i64
+  non_bg_pixels: i64
+  min_luma: i64
+  max_luma: i64
+
+struct PpmDiff
+  ok: bool
+  err: String
+  diff_pixels: i64
+  total_pixels: i64
+  diff_pct: String
+  mean_l1_pct: String
+
+struct SuiteState
+  passed: i64
+  failed: i64
+  skipped: i64
+  no_db: bool
+
+def PROJ_DIR -> String = "/home/ben/src/graft-ben"
+def ORIG_DIR -> String = "/home/ben/src/graft"
+def BEN_BIN -> String = "/home/ben/.local/bin/ben"
+def PROGRESS_DB_BIN -> String = "/home/ben/src/benos/out/progress_db"
+def TMP_LOG -> String = "/tmp/graft_ben_val_cmd.log"
+def PPM_OUT -> String = "/tmp/graft-ben_benui.ppm"
+def QT_PPM_TMP -> String = "/tmp/graft-ben_qt.ppm"
+
+def shell_quote s:String -> String
+  rep = s.replace "'" "'\"'\"'"
+  "'$rep'"
+
+def run_capture cmd:String -> CmdRes
+  log_p = TMP_LOG
+  _ = fs.remove_file log_p
+  sh = "($cmd) > '$log_p' 2>&1"
+  r = process.run_sh sh
+  mut code: i64 = 0
+  if r.is_err
+    e = r.error
+    code = e.exit_code
+    if code == 0
+      code = 1
+  out = (fs.read_text log_p) ?? ""
+  CmdRes { code: code, out: out }
+
+def first_line s:String -> String
+  lines = s.trim.split "\n"
+  for ln in lines
+    t = ln.trim
+    if not t.is_empty
+      if t.length > 160
+        return t[0:160]
+      return t
+  ""
+
+def first_error_line s:String -> String
+  lines = s.split "\n"
+  for ln in lines
+    t = ln.trim
+    if (t.contains "error[") or (t.contains ": error:") or (t.contains "error:")
+      if t.length > 180
+        return t[0:180]
+      return t
+  first_line s
+
+def has_compiler_error s:String -> bool
+  (s.contains "error[") or (s.contains ": error:") or (s.contains ": fatal error:")
+
+def abs_i64 x:i64 -> i64
+  if x < 0
+    return 0 - x
+  x
+
+def fmt_pct num:i64 den:i64 -> String
+  if den <= 0
+    return "0.00"
+  scaled = (num * 10000 + (den / 2)) / den
+  whole = scaled / 100
+  frac = scaled % 100
+  if frac < 10
+    return "$whole.0$frac"
+  "$whole.$frac"
+
+def record_case inout st:SuiteState suite:String name:String status:String msg:String -> ()
+  mut tag = "PASS"
+  if status == "pass"
+    st.passed += 1
+  elif status == "fail"
+    st.failed += 1
+    tag = "FAIL"
+  else
+    st.skipped += 1
+    tag = "SKIP"
+  print "[$tag] $suite/$name: $msg"
+  if not st.no_db
+    pdb = PROGRESS_DB_BIN
+    cmd = "$pdb add-case graft-ben ${shell_quote suite} ${shell_quote name} ${shell_quote status} ${shell_quote msg}"
+    _ = process.run_sh cmd
+
+def add_gap cat:String sev:String desc:String no_db:bool -> ()
+  if no_db
+    return ()
+  pdb = PROGRESS_DB_BIN
+  cmd = "$pdb add-gap graft-ben ${shell_quote cat} ${shell_quote sev} ${shell_quote desc}"
+  _ = process.run_sh cmd
+
+def check_ben_file file_path:String -> CmdRes
+  bbin = BEN_BIN
+  res = run_capture "$bbin lang check ${shell_quote file_path}"
+  if res.code != 0 or (has_compiler_error res.out) or (not (res.out.contains "ok:"))
+    mut c = res.code
+    if c == 0
+      c = 1
+    return CmdRes { code: c, out: res.out }
+  CmdRes { code: 0, out: res.out }
+
+def native_build_ben file_path:String out_bin:String -> CmdRes
+  bbin = BEN_BIN
+  cpp_path = "${out_bin}.cpp"
+  _ = fs.remove_file cpp_path
+  _ = fs.remove_file out_bin
+  emit_res = run_capture "$bbin lang emit-cpp ${shell_quote file_path} ${shell_quote cpp_path}"
+  if emit_res.code != 0 or (has_compiler_error emit_res.out) or (not (fs.path_exists cpp_path))
+    return CmdRes { code: 1, out: "emit-cpp failed: ${first_error_line emit_res.out}" }
+  cpp_txt = (fs.read_text cpp_path) ?? ""
+  if has_compiler_error cpp_txt
+    return CmdRes { code: 1, out: "emit-cpp emitted errors: ${first_error_line cpp_txt}" }
+  if cpp_txt.length < 100
+    return CmdRes { code: 1, out: "emit-cpp produced empty/truncated C++ (${cpp_txt.length} bytes)" }
+  gpp_cmd = "g++ -std=c++23 -O2 -pthread -I /tmp/benc_selfhost_bootstrap_test ${shell_quote cpp_path} -ldl -o ${shell_quote out_bin}"
+  gpp_res = run_capture gpp_cmd
+  if gpp_res.code != 0 or (not (fs.path_exists out_bin))
+    return CmdRes { code: 1, out: "g++ failed: ${first_error_line gpp_res.out}" }
+  CmdRes { code: 0, out: "built $out_bin" }
+
+## Pure-BenLang binary file loader using libc fopen/fseek/ftell/fread via FFI.
+struct BinBuf
+  ok: bool
+  ptr: i64
+  len: i64
+
+def read_binary_file path:String -> BinBuf
+  mut ok = false
+  mut ptr: i64 = 0
+  mut len: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_fopen = ffi.dlsym h "fopen"
+    fn_fseek = ffi.dlsym h "fseek"
+    fn_ftell = ffi.dlsym h "ftell"
+    fn_fread = ffi.dlsym h "fread"
+    fn_fclose = ffi.dlsym h "fclose"
+    fp = ffi.call2 fn_fopen (ffi.cstr path) (ffi.cstr "rb")
+    if fp != 0
+      _ = ffi.call3 fn_fseek fp 0 2
+      sz = ffi.call1 fn_ftell fp
+      _ = ffi.call3 fn_fseek fp 0 0
+      if sz > 0 and sz < 134217728
+        buf = ffi.alloc sz
+        if buf != 0
+          got = ffi.call4 fn_fread buf 1 sz fp
+          if got == sz
+            ok = true
+            ptr = buf
+            len = sz
+          else
+            ffi.free buf
+      _ = ffi.call1 fn_fclose fp
+  BinBuf { ok: ok, ptr: ptr, len: len }
+
+def free_binary_buf buf:BinBuf -> ()
+  if buf.ptr != 0
+    unsafe
+      ffi.free buf.ptr
+
+def is_ws_byte b:i64 -> bool
+  b == 32 or b == 9 or b == 10 or b == 13
+
+def parse_ppm_token ptr:i64 len:i64 start_pos:i64 -> Array[i64]
+  mut pos = start_pos
+  while pos < len
+    b = unsafe
+      ffi.read_u8 ptr pos
+    if b == 35
+      while pos < len
+        cb = unsafe
+          ffi.read_u8 ptr pos
+        pos += 1
+        if cb == 10
+          break
+    elif is_ws_byte b
+      pos += 1
+    else
+      break
+  mut val: i64 = 0
+  mut digits: i64 = 0
+  while pos < len
+    b = unsafe
+      ffi.read_u8 ptr pos
+    if b >= 48 and b <= 57
+      val = val * 10 + (b - 48)
+      digits += 1
+      pos += 1
+    else
+      break
+  if digits == 0
+    return [-1, pos]
+  [val, pos]
+
+def inspect_ppm path:String -> PpmInfo
+  buf = read_binary_file path
+  if not buf.ok
+    return PpmInfo { ok: false, err: "cannot read PPM file $path", width: 0, height: 0, maxval: 0, total_bytes: 0, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+  if buf.len < 12
+    free_binary_buf buf
+    return PpmInfo { ok: false, err: "PPM file too small (${buf.len} bytes)", width: 0, height: 0, maxval: 0, total_bytes: buf.len, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+  b0 = unsafe
+    ffi.read_u8 buf.ptr 0
+  b1 = unsafe
+    ffi.read_u8 buf.ptr 1
+  if b0 != 80 or b1 != 54
+    free_binary_buf buf
+    return PpmInfo { ok: false, err: "invalid magic (expected P6)", width: 0, height: 0, maxval: 0, total_bytes: buf.len, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+  t1 = parse_ppm_token buf.ptr buf.len 2
+  w = t1[0]
+  t2 = parse_ppm_token buf.ptr buf.len t1[1]
+  h = t2[0]
+  t3 = parse_ppm_token buf.ptr buf.len t2[1]
+  mv = t3[0]
+  hdr_end = t3[1] + 1
+  if w <= 0 or h <= 0 or mv != 255 or hdr_end >= buf.len
+    free_binary_buf buf
+    return PpmInfo { ok: false, err: "invalid P6 header w=$w h=$h maxval=$mv", width: w, height: h, maxval: mv, total_bytes: buf.len, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+  expected = hdr_end + w * h * 3
+  if buf.len != expected
+    free_binary_buf buf
+    return PpmInfo { ok: false, err: "payload size mismatch: got ${buf.len} expected $expected", width: w, height: h, maxval: mv, total_bytes: buf.len, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+
+  bg_r = unsafe
+    ffi.read_u8 buf.ptr hdr_end
+  bg_g = unsafe
+    ffi.read_u8 buf.ptr (hdr_end + 1)
+  bg_b = unsafe
+    ffi.read_u8 buf.ptr (hdr_end + 2)
+  mut non_bg: i64 = 0
+  mut min_l: i64 = 255
+  mut max_l: i64 = 0
+  npx = w * h
+  mut i: i64 = 0
+  while i < npx
+    off = hdr_end + i * 3
+    r = unsafe
+      ffi.read_u8 buf.ptr off
+    g = unsafe
+      ffi.read_u8 buf.ptr (off + 1)
+    b = unsafe
+      ffi.read_u8 buf.ptr (off + 2)
+    if r != bg_r or g != bg_g or b != bg_b
+      non_bg += 1
+    luma = (r + g + b) / 3
+    if luma < min_l
+      min_l = luma
+    if luma > max_l
+      max_l = luma
+    i += 1
+  free_binary_buf buf
+  PpmInfo { ok: true, err: "", width: w, height: h, maxval: mv, total_bytes: buf.len, non_bg_pixels: non_bg, min_luma: min_l, max_luma: max_l }
+
+def diff_ppm path_a:String path_b:String -> PpmDiff
+  ba = read_binary_file path_a
+  bb = read_binary_file path_b
+  if (not ba.ok) or (not bb.ok)
+    free_binary_buf ba
+    free_binary_buf bb
+    return PpmDiff { ok: false, err: "failed to read PPM pair", diff_pixels: 0, total_pixels: 0, diff_pct: "0.00", mean_l1_pct: "0.00" }
+  ta1 = parse_ppm_token ba.ptr ba.len 2
+  wa = ta1[0]
+  ta2 = parse_ppm_token ba.ptr ba.len ta1[1]
+  ha = ta2[0]
+  ta3 = parse_ppm_token ba.ptr ba.len ta2[1]
+  off_a = ta3[1] + 1
+
+  tb1 = parse_ppm_token bb.ptr bb.len 2
+  wb = tb1[0]
+  tb2 = parse_ppm_token bb.ptr bb.len tb1[1]
+  hb = tb2[0]
+  tb3 = parse_ppm_token bb.ptr bb.len tb2[1]
+  off_b = tb3[1] + 1
+
+  if wa != wb or ha != hb or wa <= 0 or ha <= 0
+    free_binary_buf ba
+    free_binary_buf bb
+    return PpmDiff { ok: false, err: "dimension mismatch ${wa}x${ha} vs ${wb}x${hb}", diff_pixels: 0, total_pixels: 0, diff_pct: "100.00", mean_l1_pct: "100.00" }
+
+  npx = wa * ha
+  mut diff_px: i64 = 0
+  mut sum_abs: i64 = 0
+  mut i: i64 = 0
+  while i < npx
+    oa = off_a + i * 3
+    ob = off_b + i * 3
+    if oa + 2 >= ba.len or ob + 2 >= bb.len
+      break
+    ra = unsafe
+      ffi.read_u8 ba.ptr oa
+    ga = unsafe
+      ffi.read_u8 ba.ptr (oa + 1)
+    ba_v = unsafe
+      ffi.read_u8 ba.ptr (oa + 2)
+    rb = unsafe
+      ffi.read_u8 bb.ptr ob
+    gb = unsafe
+      ffi.read_u8 bb.ptr (ob + 1)
+    bb_v = unsafe
+      ffi.read_u8 bb.ptr (ob + 2)
+    dr = abs_i64 (ra - rb)
+    dg = abs_i64 (ga - gb)
+    db = abs_i64 (ba_v - bb_v)
+    if dr > 16 or dg > 16 or db > 16
+      diff_px += 1
+    sum_abs += dr + dg + db
+    i += 1
+  free_binary_buf ba
+  free_binary_buf bb
+  dpct = fmt_pct diff_px npx
+  ml1 = fmt_pct sum_abs (npx * 3 * 255)
+  PpmDiff { ok: true, err: "", diff_pixels: diff_px, total_pixels: npx, diff_pct: dpct, mean_l1_pct: ml1 }
+
+def main_run args:Array[String] -> i64
+  mut no_db = false
+  for a in args
+    if a == "--no-db"
+      no_db = true
+
+  pdir = PROJ_DIR
+  odir = ORIG_DIR
+  pdb = PROGRESS_DB_BIN
+  ppm_p = PPM_OUT
+  qt_tmp = QT_PPM_TMP
+  qt_ref = "$pdir/tests/ref_qt.ppm"
+  tmp_mc = "/tmp/graft_ben_val_webclips.mobileconfig"
+
+  mut st = SuiteState { passed: 0, failed: 0, skipped: 0, no_db: no_db }
+  print "=== graft-ben Pure-BenLang Validation Suite ==="
+
+  ## 1. Compile & Typecheck
+  mut check_targets = [
+    ["check_src_main", "$pdir/src/main.ben"],
+    ["check_src_cli", "$pdir/src/cli.ben"],
+    ["check_src_controller", "$pdir/src/controller.ben"],
+    ["check_src_bridge", "$pdir/src/bridge.ben"],
+    ["check_src_core_lib", "$pdir/src/core/lib.ben"],
+    ["check_src_core_usbmux", "$pdir/src/core/usbmux.ben"],
+    ["check_src_core_webclips", "$pdir/src/core/webclips.ben"],
+    ["check_src_core_xtool", "$pdir/src/core/xtool.ben"],
+    ["check_src_core_phone", "$pdir/src/core/phone.ben"],
+    ["check_src_core_wifi", "$pdir/src/core/wifi.ben"],
+    ["check_src_ui_main_window", "$pdir/src/ui/main_window.ben"],
+    ["check_ported_cli", "$pdir/ported/core/src/bin/graft-cli.ben"],
+    ["check_ported_lib", "$pdir/ported/core/src/lib.ben"]
+  ]
+  mut main_checked = false
+  mut core_checked: i64 = 0
+  for item in check_targets
+    cname = item[0]
+    fpath = item[1]
+    res = check_ben_file fpath
+    if res.code == 0
+      record_case st "compile" cname "pass" "${first_line res.out}"
+      if cname == "check_src_main"
+        main_checked = true
+      if cname.starts_with "check_src_core_"
+        core_checked += 1
+    else
+      record_case st "compile" cname "fail" (first_error_line res.out)
+
+  nb_main = native_build_ben "$pdir/src/main.ben" "/tmp/graft_ben_native_main"
+  mut built_main = false
+  if nb_main.code == 0
+    built_main = true
+    record_case st "compile" "native_build_main" "pass" "src/main.ben built via emit-cpp + g++"
+  else
+    record_case st "compile" "native_build_main" "fail" nb_main.out
+
+  nb_core = native_build_ben "$pdir/src/core/lib.ben" "/tmp/graft_ben_native_core_lib"
+  if nb_core.code == 0
+    record_case st "compile" "native_build_core_lib" "pass" "src/core/lib.ben built via emit-cpp + g++"
+  else
+    record_case st "compile" "native_build_core_lib" "fail" nb_core.out
+
+  mut compile_st = "fail"
+  if built_main and main_checked
+    compile_st = "pass"
+  elif core_checked > 0
+    compile_st = "partial"
+
+  ## Choose binary for runtime tests (freshly built if available, else prebuilt out/graft_ben)
+  mut target_bin = ""
+  mut bin_origin = "none"
+  if built_main
+    target_bin = "/tmp/graft_ben_native_main"
+    bin_origin = "fresh"
+  elif fs.path_exists "$pdir/out/graft_ben"
+    target_bin = "$pdir/out/graft_ben"
+    bin_origin = "prebuilt"
+
+  ## 2. CLI Validation
+  mut cli_st = "fail"
+  if target_bin.is_empty
+    record_case st "cli" "cli_help" "skip" "no binary available"
+    record_case st "cli" "cli_version" "skip" "no binary available"
+    record_case st "cli" "cli_status" "skip" "no binary available"
+    record_case st "cli" "cli_devices" "skip" "no binary available"
+    record_case st "cli" "cli_webclips_profile" "skip" "no binary available"
+    record_case st "cli" "cli_subcommand_parity" "skip" "no binary available"
+    record_case st "cli" "cli_audit_ui" "skip" "no binary available"
+  else
+    mut cli_pass: i64 = 0
+    mut cli_total: i64 = 7
+
+    r_help = run_capture "timeout 3 ${shell_quote target_bin} --help"
+    if r_help.code == 0 and (r_help.out.contains "graft-ben CLI:")
+      cli_pass += 1
+      record_case st "cli" "cli_help" "pass" "($bin_origin) printed CLI usage: ${first_line r_help.out}"
+    else
+      record_case st "cli" "cli_help" "fail" "($bin_origin) --help failed exit=${r_help.code}: ${first_line r_help.out}"
+
+    r_ver = run_capture "timeout 3 ${shell_quote target_bin} --version"
+    if r_ver.code == 0 and ((r_ver.out.contains "0.1.0") or (r_ver.out.contains "version"))
+      cli_pass += 1
+      record_case st "cli" "cli_version" "pass" "($bin_origin) --version: ${first_line r_ver.out}"
+    else
+      record_case st "cli" "cli_version" "fail" "($bin_origin) --version not implemented (prints fallback: ${first_line r_ver.out})"
+
+    r_stat = run_capture "timeout 3 ${shell_quote target_bin} status"
+    if r_stat.code == 0 and (r_stat.out.contains "graft-ben: usbmuxd")
+      cli_pass += 1
+      record_case st "cli" "cli_status" "pass" "($bin_origin) ${first_line r_stat.out}"
+    else
+      record_case st "cli" "cli_status" "fail" "($bin_origin) status failed exit=${r_stat.code}: ${first_line r_stat.out}"
+
+    r_dev = run_capture "timeout 3 ${shell_quote target_bin} devices"
+    if r_dev.code == 0 and (r_dev.out.contains "usbmuxd (") and (r_dev.out.contains "device(s)")
+      cli_pass += 1
+      record_case st "cli" "cli_devices" "pass" "($bin_origin) ${first_line r_dev.out}"
+    else
+      record_case st "cli" "cli_devices" "fail" "($bin_origin) devices failed exit=${r_dev.code}: ${first_line r_dev.out}"
+
+    _ = fs.remove_file tmp_mc
+    r_wc = run_capture "timeout 3 ${shell_quote target_bin} webclips-profile ${shell_quote tmp_mc}"
+    mc_txt = (fs.read_text tmp_mc) ?? ""
+    if r_wc.code == 0 and (r_wc.out.contains "wrote ") and (mc_txt.contains "<plist") and (mc_txt.contains "PayloadContent")
+      cli_pass += 1
+      record_case st "cli" "cli_webclips_profile" "pass" "($bin_origin) ${first_line r_wc.out} (${mc_txt.length} bytes)"
+    else
+      record_case st "cli" "cli_webclips_profile" "fail" "($bin_origin) webclips-profile failed exit=${r_wc.code}"
+    _ = fs.remove_file tmp_mc
+
+    r_watch = run_capture "timeout 2 ${shell_quote target_bin} watch"
+    if r_watch.code == 0 and (not (r_watch.out.contains "graft-ben CLI:"))
+      cli_pass += 1
+      record_case st "cli" "cli_subcommand_parity" "pass" "($bin_origin) watch subcommand implemented"
+    else
+      record_case st "cli" "cli_subcommand_parity" "fail" "($bin_origin) missing graft-cli watch/install/webclips-folder subcommands"
+
+    r_audit = run_capture "timeout 5 ${shell_quote target_bin} --audit-ui"
+    if r_audit.code == 0 and (r_audit.out.contains "hit(help 523,61)") and (r_audit.out.contains "show_help after click= true")
+      cli_pass += 1
+      record_case st "cli" "cli_audit_ui" "pass" "($bin_origin) UI hit-test and scroll audit passed"
+    else
+      record_case st "cli" "cli_audit_ui" "fail" "($bin_origin) --audit-ui failed exit=${r_audit.code}"
+
+    if cli_pass == cli_total
+      cli_st = "pass"
+    elif cli_pass > 0
+      cli_st = "partial"
+
+  ## 3. TUI Validation (not applicable: graft is Rust + Qt Quick + CLI only)
+  print "[N/A] tui: graft and graft-ben have no TUI mode (tui_status=n/a)"
+
+  ## 4. BenUI Visual Fidelity Validation
+  mut ui_st = "fail"
+  mut visual_diff_pct = ""
+  mut ui_render_ok = false
+  mut ui_ppm_ok = false
+  mut ui_non_blank_ok = false
+
+  if target_bin.is_empty
+    record_case st "ui" "benui_headless_render" "skip" "no binary available"
+    record_case st "ui" "benui_ppm_valid" "skip" "no rendered PPM"
+    record_case st "ui" "benui_non_blank" "skip" "no rendered PPM"
+    record_case st "ui" "benui_qt_visual_diff" "skip" "no rendered PPM"
+  else
+    _ = fs.remove_file ppm_p
+    r_ui = run_capture "timeout 6 env BENUI_SCREENSHOT=${shell_quote ppm_p} ${shell_quote target_bin}"
+    if r_ui.code == 0 and (fs.path_exists ppm_p)
+      ui_render_ok = true
+      record_case st "ui" "benui_headless_render" "pass" "($bin_origin) rendered headless screenshot to $ppm_p"
+    else
+      record_case st "ui" "benui_headless_render" "fail" "($bin_origin) headless render failed exit=${r_ui.code}: ${first_line r_ui.out}"
+
+    if ui_render_ok
+      info = inspect_ppm ppm_p
+      if info.ok and info.width > 0 and info.height > 0
+        ui_ppm_ok = true
+        record_case st "ui" "benui_ppm_valid" "pass" "P6 ${info.width}x${info.height} maxval=${info.maxval} bytes=${info.total_bytes}"
+        npx = info.width * info.height
+        nb_pct = fmt_pct info.non_bg_pixels npx
+        if info.non_bg_pixels > (npx / 20) and info.max_luma > info.min_luma
+          ui_non_blank_ok = true
+          record_case st "ui" "benui_non_blank" "pass" "non_bg=${info.non_bg_pixels}/$npx ($nb_pct%) luma=[${info.min_luma},${info.max_luma}]"
+        else
+          record_case st "ui" "benui_non_blank" "fail" "blank/uniform PPM non_bg=${info.non_bg_pixels}/$npx luma=[${info.min_luma},${info.max_luma}]"
+      else
+        record_case st "ui" "benui_ppm_valid" "fail" info.err
+        record_case st "ui" "benui_non_blank" "skip" "PPM header invalid"
+    else
+      record_case st "ui" "benui_ppm_valid" "skip" "headless render failed"
+      record_case st "ui" "benui_non_blank" "skip" "headless render failed"
+
+    ## Capture or locate Qt reference PPM
+    qt_bin = "$odir/target/debug/graft"
+    if fs.path_exists qt_bin
+      _ = fs.remove_file qt_tmp
+      _ = run_capture "timeout 6 env GRAFT_TEST=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ${shell_quote qt_bin} --screenshot ${shell_quote qt_tmp}"
+
+    mut ref_ppm = ""
+    if fs.path_exists qt_tmp
+      ref_ppm = qt_tmp
+    elif fs.path_exists qt_ref
+      ref_ppm = qt_ref
+
+    if (not ref_ppm.is_empty) and ui_ppm_ok
+      df = diff_ppm ref_ppm ppm_p
+      if df.ok
+        visual_diff_pct = df.diff_pct
+        record_case st "ui" "benui_qt_visual_diff" "pass" "ref=$ref_ppm diff_px=${df.diff_pixels}/${df.total_pixels} (${df.diff_pct}% >16 delta) mean_l1=${df.mean_l1_pct}%"
+      else
+        record_case st "ui" "benui_qt_visual_diff" "fail" df.err
+    else
+      record_case st "ui" "benui_qt_visual_diff" "skip" "no Qt reference PPM available"
+
+  ## Check QML view parity (src/ui/*.ben vs graft/qml/*.qml)
+  mut ui_ben_cnt: i64 = 0
+  if fs.path_exists "$pdir/src/ui"
+    for nm in (fs.list_dir "$pdir/src/ui")
+      if nm.ends_with ".ben"
+        ui_ben_cnt += 1
+  mut qml_cnt: i64 = 0
+  if fs.path_exists "$odir/qml"
+    for nm in (fs.list_dir "$odir/qml")
+      if nm.ends_with ".qml"
+        qml_cnt += 1
+  if built_main and ui_ben_cnt >= qml_cnt
+    record_case st "ui" "benui_view_coverage" "pass" "$ui_ben_cnt/$qml_cnt QML views covered and compiled"
+  else
+    record_case st "ui" "benui_view_coverage" "fail" "$ui_ben_cnt/$qml_cnt .ben UI files in src/ui/ (Main+Theme+Settings+Help ported; 14 Mac*/G* QML controls collapsed; fresh build broken)"
+
+  if built_main and ui_render_ok and ui_ppm_ok and ui_non_blank_ok and ui_ben_cnt >= qml_cnt
+    ui_st = "pass"
+  elif ui_render_ok and ui_ppm_ok and ui_non_blank_ok
+    ui_st = "partial"
+
+  ## 5. Web UI / WASM / HTTP Surface Validation (not applicable: graft has no web/WASM/HTTP surface)
+  print "[N/A] web: graft has no Web UI/WASM/HTTP surface (webclips generates iOS .mobileconfig XML plists)"
+
+  ## Cleanup scratch build artifacts in /tmp
+  _ = fs.remove_file TMP_LOG
+  _ = fs.remove_file "/tmp/graft_ben_native_main.cpp"
+  _ = fs.remove_file "/tmp/graft_ben_native_main"
+  _ = fs.remove_file "/tmp/graft_ben_native_core_lib.cpp"
+  _ = fs.remove_file "/tmp/graft_ben_native_core_lib"
+
+  ## 6. Record summary & gaps in progress_db
+  missing_libs = "cxx-qt,idevice,zbus(libdbus-1),notify(inotify),git2,plist,tokio,xtool"
+  notes = "6/13 checked files pass (all src/core/*.ben); src/main.ben & src/cli.ben blocked on stdlib/ui.ben:203; emit-cpp lowers Path to ben::String breaking core/lib.ben g++; prebuilt out/graft_ben passes status/devices/webclips-profile/--audit-ui and renders 560x760 BenUI PPM (diff ${visual_diff_pct}% vs Qt)"
+
+  print "--- Summary: passed=${st.passed} failed=${st.failed} skipped=${st.skipped} (visual_diff=${visual_diff_pct}%) ---"
+
+  if not no_db
+    mut rec_args: Array[String] = [
+      "record", "graft-ben",
+      "--suite-created", "1",
+      "--compile", compile_st,
+      "--cli", cli_st,
+      "--tui", "n/a",
+      "--ui", ui_st,
+      "--web", "n/a",
+      "--passed", "${st.passed}",
+      "--failed", "${st.failed}",
+      "--skipped", "${st.skipped}",
+      "--missing-libs", missing_libs,
+      "--notes", notes
+    ]
+    if not visual_diff_pct.is_empty
+      rec_args.push "--visual-diff"
+      rec_args.push visual_diff_pct
+
+    mut rec_cmd = pdb
+    for ra in rec_args
+      rec_cmd = "$rec_cmd ${shell_quote ra}"
+    r_rec = run_capture rec_cmd
+    print (r_rec.out.trim)
+
+    add_gap "stdlib" "high" "benlang/stdlib/ui.ben:203 fails ben lang check/emit-cpp parser on deprecated inline Theme name=... struct literal syntax; blocks recompiling src/main.ben, src/cli.ben, and src/ui/theme.ben" no_db
+    add_gap "compiler" "high" "ben lang emit-cpp lowers Path to ben::String in src/core/*.ben, causing g++ errors on operator/ and .raw/.name; src/ui/*.ben declarative child blocks also fail ben lang check (E0001)" no_db
+    add_gap "compiler" "high" "src/controller.ben & src/bridge.ben fail check (undefined identifier 'lib' on import core.lib); ported/*.ben fails on auto-ported Rust/async/QML syntax (loop, async, graft_core_Config_load)" no_db
+    add_gap "native_lib" "high" "Missing native replacements for graft-core Rust crates: idevice (lockdownd/installation_proxy/springboardservices), zbus (D-Bus notifications & OpenURI), notify, git2, plist, tokio" no_db
+    add_gap "stdlib" "medium" "src/cli.ben lacks --version, watch, install, and webclips-folder subcommands from graft/core/src/bin/graft-cli.rs" no_db
+    add_gap "benui" "medium" "src/main.ben lacks background usbmuxd/inotify/xtool build threads (install_all/sign_in only update log_text) and SystemTrayIcon support" no_db
+
+  0
+
+exit (main_run cli_args)

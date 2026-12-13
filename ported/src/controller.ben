@@ -1,0 +1,167 @@
+## Auto-ported from controller.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## The `Graft` controller's invokables (declared in bridge.rs).
+# use crate::bridge::ffi
+# use cxx_qt::{CxxQtType,Threading}
+# use cxx_qt_lib::QString
+# use graft_core::{Config,Engine,Update}
+# use std::io::{BufRead,BufReader,Read}
+# use std::pin::Pin
+# use std::process::{Command,Stdio}
+# rs:controller.rs:11
+def qs s:String -> String
+  QString_from s
+
+# rs:controller.rs:16
+struct GraftRust
+  state_json: String
+  engine: Option[Engine]
+
+def GraftRust_default -> GraftRust
+  GraftRust
+    state_json: ""
+    engine: None
+
+## Where a second launch finds the running graft.
+# rs:controller.rs:22
+def socket_path -> Path
+  mut dir = ((var_os "XDG_RUNTIME_DIR") |> map Path).unwrap_or_else temp_dir
+  dir.join "graft.sock"
+
+## Asks a running graft to show its window; true if one answered.
+# rs:controller.rs:28
+def hand_over -> bool
+  _m0 = connect socket_path
+  match _m0
+    Ok ->
+      mut s = _m0.unwrap
+      (s.write_all "show\n").is_some
+    Err -> false
+
+# --- impl Graft (rs:controller.rs:36) ---
+# rs:controller.rs:37
+def Graft_start inout self:Graft -> i64
+  if self.rust.engine.is_some
+    return 0
+  mut qt = self.qt_thread
+  mut engine = Engine_new (fn (u) = match_expr u)
+  mut first = engine.snapshot
+  self.as_mut.set_state_json (qs first)
+  if (var_os "GRAFT_TEST").is_none
+    engine.start
+  self.as_mut.rust_mut.get_mut.engine = Some engine
+  self.listen
+
+# rs:controller.rs:61
+def Graft_listen self:Graft -> i64
+  mut path = socket_path
+  remove_file path
+  _opt1 = bind path
+  if _opt1.is_none
+    return 0
+  mut listener = _opt1.unwrap
+  mut qt = self.qt_thread
+  mut engine = self.rust.engine
+  spawn fn ()
+    for stream in listener.incoming.flatten
+      mut line = ""
+      ((BufReader_new stream).take 64).read_line line
+      if line.trim == "status"
+        _if2 = engine
+        if _if2.is_some
+          mut e = _if2.unwrap
+          stream.write_all e.snapshot
+        continue
+      qt.queue (fn (s) = s.as_mut.show_requested)
+
+# rs:controller.rs:84
+def Graft_install_now self:Graft project:String -> bool
+  mut project = project
+  mut only = (not project.is_empty).then (fn () = Path project)
+  (self.rust.engine.as_ref |> map (fn (e) = e.install_now only.as_deref)) ?? false
+
+# rs:controller.rs:92
+def Graft_install_on self:Graft udid:String project:String -> bool
+  _tup3 = [udid, Path project]
+  mut udid = _tup3[0]
+  mut project = _tup3[1]
+  (self.rust.engine.as_ref |> map (fn (e) = e.install_now_on (Some udid) (Some project))) ?? false
+
+# rs:controller.rs:97
+def Graft_set_phone_app self:Graft udid:String project:String on:bool -> i64
+  _tup4 = [udid, Path project]
+  mut udid = _tup4[0]
+  mut project = _tup4[1]
+  _if5 = self.rust.engine
+  if _if5.is_some
+    mut e = _if5.unwrap
+    spawn (fn () = e.set_phone_app udid project on)
+
+# rs:controller.rs:104
+def Graft_set_phone_webclip self:Graft udid:String label:String on:bool -> i64
+  _tup6 = [udid, label]
+  mut udid = _tup6[0]
+  mut label = _tup6[1]
+  _if7 = self.rust.engine
+  if _if7.is_some
+    mut e = _if7.unwrap
+    spawn (fn () = e.set_phone_webclip udid label on)
+
+# rs:controller.rs:111
+def Graft_set_enabled self:Graft project:String on:bool -> i64
+  mut project = Path project
+  _if8 = self.rust.engine
+  if _if8.is_some
+    mut e = _if8.unwrap
+    spawn (fn () = e.set_enabled project on)
+
+# rs:controller.rs:119
+def Graft_save_config self:Graft json:String -> i64
+  _opt9 = serde_json_from_str json
+  if _opt9.is_none
+    return 0
+  mut c = _opt9.unwrap
+  _if10 = self.rust.engine
+  if _if10.is_some
+    mut e = _if10.unwrap
+    spawn (fn () = e.set_config c)
+
+# rs:controller.rs:127
+def Graft_sign_in self:Graft -> i64
+  _opt11 = self.rust.engine.as_ref
+  if _opt11.is_none
+    return 0
+  mut e = _opt11.unwrap
+  mut cmd = e.snapshot["signInCommand"] ?? "xtool auth login"
+  mut script = "echo 'Sign in with your Apple ID (graft installs with it). Choose 1: Password.'; echo; $cmd; rc=\$?; exec </dev/tty; stty sane 2>/dev/null; echo; if [ \$rc = 0 ]; then echo 'Signed in. graft will retry the install by itself.'; else echo \"Sign-in failed (exit \$rc).\"; fi; read -rp 'Press Enter to close this window. ' _"
+  mut terminal = (var "TERMINAL").ok |> filter (fn (t) = not t.is_empty)
+  spawn fn ()
+    mut tries = [terminal |> map (fn (t) = [t, "-e"]), Some ["tessera", "-e"], Some ["xterm", "-e"]].flatten
+    for t in tries
+      t.extend ["bash", "-c", script]
+      if (((Command_new t[0]).args t[rs_compat.range_from 1]).stdin Stdio_null).spawn.is_some
+        return 0
+
+# rs:controller.rs:151
+def Graft_open_logs self:Graft -> i64
+  mut dir = graft_core_state_dir.join "logs"
+  create_dir_all dir
+  spawn (fn () = graft_core_open_folder dir)
+
+# rs:controller.rs:159
+def Graft_set_icon_theme self:Graft dark:bool -> i64
+  ffi_graft_set_icon_theme dark
+
+# rs:controller.rs:163
+def Graft_env self:Graft name:String -> String
+  qs (var name).unwrap_or_default
+
+# rs:controller.rs:167
+def Graft_grab_windows self:Graft path:String -> i64
+  ffi_graft_grab_windows path
+

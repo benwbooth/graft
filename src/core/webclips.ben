@@ -1,0 +1,202 @@
+## Direct 1-to-1 port of graft/core/src/webclips.rs
+## Parses real `.graft-webclips` files and generates real Apple `.mobileconfig` XML profiles!
+import encoding
+import ffi
+import fs
+import process
+import string
+
+struct WebClip
+  label: String
+  url: String
+  icon_path: String
+
+def webclips_profile_id -> String
+  "io.github.benwbooth.graft.webapps"
+
+def webclips_slug s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    ch = s[i:i + 1]
+    if ch == " " or ch == "_" or ch == "/"
+      out = "${out}-"
+    else
+      out = "${out}${ch}"
+    i += 1
+  out
+
+def webclips_stable_uuid name:String -> String
+  h = encoding.sha256_hex "graft-webclip:$name"
+  "${h[0:8]}-${h[8:12]}-5${h[13:16]}-8${h[17:20]}-${h[20:32]}"
+
+def webclips_parse text:String project_dir:String -> Array[WebClip]
+  mut out: Array[WebClip] = []
+  for raw_line in (text.split "\n")
+    no_comment = ((raw_line.split "#")[0].replace "\t" " ").trim
+    if no_comment.is_empty
+      continue
+    words = no_comment.split " "
+    mut url_idx: i64 = -1
+    mut i: i64 = 0
+    while i < words.length
+      w = words[i].trim
+      if (w.starts_with "https://") or (w.starts_with "http://")
+        url_idx = i
+        break
+      i += 1
+    if url_idx > 0
+      mut label = ""
+      mut j: i64 = 0
+      while j < url_idx
+        w = words[j].trim
+        if not w.is_empty
+          if not label.is_empty
+            label = "${label} "
+          label = "${label}${w}"
+        j += 1
+      url = words[url_idx].trim
+      mut icon_path = ""
+      mut k: i64 = url_idx + 1
+      while k < words.length
+        ic = words[k].trim
+        if not ic.is_empty
+          icon_path = path_join project_dir ic
+          break
+        k += 1
+      if not label.is_empty
+        out.push (WebClip { label, url, icon_path })
+  out
+
+def webclips_listed project_dir:String -> Array[WebClip]
+  p = path_join project_dir ".graft-webclips"
+  if not (fs.path_exists p)
+    mut empty: Array[WebClip] = []
+    return empty
+  raw = (fs.read_text p) ?? ""
+  webclips_parse raw project_dir
+
+def webclips_listed_all projects:Array[String] -> Array[WebClip]
+  mut all: Array[WebClip] = []
+  for proj in projects
+    for c in webclips_listed proj
+      all.push c
+  all
+
+def _b64_char idx:i64 -> String
+  tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  tbl[idx:(idx + 1)]
+
+def _read_file_base64 path:String -> String
+  mut out = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_fopen = ffi.dlsym h "fopen"
+    fn_fseek = ffi.dlsym h "fseek"
+    fn_ftell = ffi.dlsym h "ftell"
+    fn_fread = ffi.dlsym h "fread"
+    fn_fclose = ffi.dlsym h "fclose"
+    fp = ffi.call2 fn_fopen (ffi.cstr path) (ffi.cstr "rb")
+    if fp != 0
+      _ = ffi.call3 fn_fseek fp 0 2
+      sz = ffi.call1 fn_ftell fp
+      _ = ffi.call3 fn_fseek fp 0 0
+      if sz > 0 and sz < 4194304
+        buf = ffi.alloc sz
+        if buf != 0
+          got = ffi.call4 fn_fread buf 1 sz fp
+          if got == sz
+            mut i: i64 = 0
+            while i < got
+              b0 = ffi.read_u8 buf i
+              mut b1: i64 = 0
+              mut b2: i64 = 0
+              mut has1 = false
+              mut has2 = false
+              if i + 1 < got
+                b1 = ffi.read_u8 buf (i + 1)
+                has1 = true
+              if i + 2 < got
+                b2 = ffi.read_u8 buf (i + 2)
+                has2 = true
+              n = (b0 << 16) | (b1 << 8) | b2
+              c0 = (n >> 18) & 63
+              c1 = (n >> 12) & 63
+              c2 = (n >> 6) & 63
+              c3 = n & 63
+              out += _b64_char c0
+              out += _b64_char c1
+              if has1
+                out += _b64_char c2
+              else
+                out += "="
+              if has2
+                out += _b64_char c3
+              else
+                out += "="
+              i += 3
+          ffi.free buf
+      _ = ffi.call1 fn_fclose fp
+  out
+
+def xml_escape s:String -> String
+  r1 = s.replace "&" "&amp;"
+  r2 = r1.replace "<" "&lt;"
+  r2.replace ">" "&gt;"
+
+## Generates a real Apple Configuration Profile (.mobileconfig XML) for Home Screen Web Clips.
+def webclips_build_profile folder_name:String clips:Array[WebClip] -> String
+  pid = webclips_profile_id
+  mut effective_folder = folder_name.trim
+  if effective_folder.is_empty
+    effective_folder = "Web Apps"
+  mut items = ""
+  for c in clips
+    cid = "${pid}.${webclips_slug c.label}"
+    mut icon_xml = ""
+    if (not c.icon_path.is_empty) and (fs.path_exists c.icon_path)
+      b64 = _read_file_base64 c.icon_path
+      if not b64.is_empty
+        icon_xml = "\n      <key>Icon</key><data>${b64}</data>"
+    entry = """
+        <dict>
+          <key>PayloadType</key><string>com.apple.webClip.managed</string>
+          <key>PayloadVersion</key><integer>1</integer>
+          <key>PayloadIdentifier</key><string>${cid}</string>
+          <key>PayloadUUID</key><string>${webclips_stable_uuid cid}</string>
+          <key>PayloadDisplayName</key><string>${xml_escape c.label}</string>
+          <key>Label</key><string>${xml_escape c.label}</string>
+          <key>URL</key><string>${xml_escape c.url}</string>
+          <key>FullScreen</key><true/>
+          <key>IsRemovable</key><true/>
+          <key>Precomposed</key><true/>${icon_xml}
+        </dict>
+    """
+    items = "${items}${entry}\n"
+
+  """
+  <?xml version="1.0" encoding="UTF-8"?>
+  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+  <plist version="1.0">
+  <dict>
+    <key>PayloadType</key><string>Configuration</string>
+    <key>PayloadVersion</key><integer>1</integer>
+    <key>PayloadIdentifier</key><string>${pid}</string>
+    <key>PayloadUUID</key><string>${webclips_stable_uuid pid}</string>
+    <key>PayloadDisplayName</key><string>${xml_escape effective_folder}</string>
+    <key>PayloadDescription</key><string>Home Screen icons for the web versions of your apps, kept up to date by graft.</string>
+    <key>PayloadOrganization</key><string>graft</string>
+    <key>PayloadRemovalDisallowed</key><false/>
+    <key>PayloadContent</key>
+    <array>
+  ${items}  </array>
+  </dict>
+  </plist>
+  """
+
+def webclips_send udid:String profile_xml:String -> bool
+  tmp = "/tmp/graft_webclips_${udid}.mobileconfig"
+  _ = fs.write_text tmp profile_xml
+  r = process.run_cmd "cfg" ["install_profile", "-u", udid, tmp]
+  _ = fs.remove_file tmp
+  not r.is_err

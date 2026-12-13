@@ -1,0 +1,288 @@
+## Direct 1-to-1 port of graft/src/controller.rs
+## Pure BenLang controller + engine orchestration (usbmuxd, wifi/netmuxd, xtool, webclips, reminders).
+import env
+import fs
+import process
+import string
+import core_lib
+import core_phone
+import core_usbmux
+import core_webclips
+import core_wifi
+import core_xtool
+
+struct GraftController
+  config: GraftConfig
+  phones: Array[Phone]
+  build_config: String
+  usbmux_ok: bool
+  attached_count: i64
+  show_help: bool
+  focus_folder: bool
+  log_text: String
+  should_quit: bool
+  running: bool
+  running_app: String
+  stage: String
+  percent: i64
+  queued: i64
+  removing: bool
+  dark_theme: bool
+  tray_mode: bool
+  window_visible: bool
+
+def _sync_attached_into_phones inout phones:Array[Phone] devs:Array[AttachedDevice] cfg:GraftConfig -> ()
+  mut pi: i64 = 0
+  while pi < phones.length
+    mut ph = phones[pi]
+    ph.connected = false
+    ph.via = ""
+    for d in devs
+      if d.udid == ph.udid
+        if d.via_usb
+          ph.connected = true
+          ph.via = "usb"
+        elif cfg.wifi and (not ph.connected)
+          ph.connected = true
+          ph.via = "wifi"
+    phones.set pi ph
+    pi += 1
+
+def new -> GraftController
+  config = core_lib.load_graft_config
+  mut phones = core_lib.load_graft_phones_with_cfg config
+  usbmux_ok = core_usbmux.usbmux_available
+  devs = core_usbmux.usbmux_list_devices
+  _sync_attached_into_phones phones devs config
+  GraftController {
+    config,
+    phones,
+    build_config: config.configuration,
+    usbmux_ok,
+    attached_count: devs.length,
+    show_help: false,
+    focus_folder: false,
+    log_text: "Nothing yet.",
+    should_quit: false,
+    running: false,
+    running_app: "",
+    stage: "",
+    percent: 0,
+    queued: 0,
+    removing: false,
+    dark_theme: true,
+    tray_mode: false,
+    window_visible: true,
+  }
+
+def append_log inout ctl:GraftController msg:String -> ()
+  if msg.trim.is_empty
+    return ()
+  if ctl.log_text == "Nothing yet." or ctl.log_text.is_empty
+    ctl.log_text = msg
+  else
+    ctl.log_text = "${ctl.log_text}\n${msg}"
+  if ctl.log_text.length > 60000
+    ctl.log_text = ctl.log_text[(ctl.log_text.length - 60000):]
+
+def reload_phones inout ctl:GraftController -> ()
+  mut phones = core_lib.load_graft_phones_with_cfg ctl.config
+  devs = core_usbmux.usbmux_list_devices
+  _sync_attached_into_phones phones devs ctl.config
+  ctl.phones = phones
+  ctl.attached_count = devs.length
+
+def save_config inout ctl:GraftController -> ()
+  ctl.config.configuration = ctl.build_config
+  _ = core_lib.save_graft_config ctl.config
+
+def _remove_str xs:Array[String] target:String -> Array[String]
+  mut out: Array[String] = []
+  for x in xs
+    if x != target
+      out.push x
+  out
+
+def _has_str xs:Array[String] target:String -> bool
+  for x in xs
+    if x == target
+      return true
+  false
+
+def toggle_app inout ctl:GraftController pi:i64 ai:i64 -> ()
+  if pi >= 0 and pi < ctl.phones.length
+    mut ph = ctl.phones[pi]
+    if ai >= 0 and ai < ph.apps.length
+      mut app = ph.apps[ai]
+      app.enabled = not app.enabled
+      app.phone_on = app.enabled
+      if app.enabled
+        ph.off = _remove_str ph.off app.project
+        app.status_line = "${app.name} isn't installed yet"
+        app.sub_line = "Plug it in to install."
+      else
+        if not (_has_str ph.off app.project)
+          ph.off.push app.project
+        app.status_line = "${app.name} is switched off"
+        app.sub_line = "Switched off for ${ph.name}."
+      ph.apps.set ai app
+      ctl.phones.set pi ph
+      _ = core_lib.save_graft_phones ctl.phones
+
+def toggle_webclip inout ctl:GraftController pi:i64 wi:i64 -> ()
+  if pi >= 0 and pi < ctl.phones.length
+    mut ph = ctl.phones[pi]
+    if wi >= 0 and wi < ph.webclips.length
+      mut wc = ph.webclips[wi]
+      wc.on = not wc.on
+      if wc.on
+        ph.webclips_off = _remove_str ph.webclips_off wc.label
+      else
+        if not (_has_str ph.webclips_off wc.label)
+          ph.webclips_off.push wc.label
+      ph.webclips.set wi wc
+      ctl.phones.set pi ph
+      _ = core_lib.save_graft_phones ctl.phones
+
+def toggle_project_enabled inout ctl:GraftController idx:i64 -> ()
+  if idx < 0 or idx >= ctl.config.projects.length
+    return ()
+  proj = ctl.config.projects[idx]
+  if _has_str ctl.config.disabled proj
+    ctl.config.disabled = _remove_str ctl.config.disabled proj
+    append_log ctl "${core_lib.app_name_from_path proj} switched on"
+  else
+    ctl.config.disabled.push proj
+    append_log ctl "${core_lib.app_name_from_path proj} switched off"
+  save_config ctl
+  reload_phones ctl
+
+def remove_project inout ctl:GraftController idx:i64 -> ()
+  if idx < 0 or idx >= ctl.config.projects.length
+    return ()
+  proj = ctl.config.projects[idx]
+  ctl.config.projects = _remove_str ctl.config.projects proj
+  ctl.config.disabled = _remove_str ctl.config.disabled proj
+  append_log ctl "Removed ${core_lib.app_name_from_path proj}"
+  save_config ctl
+  reload_phones ctl
+
+def add_project inout ctl:GraftController proj_path:String -> ()
+  t = proj_path.trim
+  if t.is_empty
+    return ()
+  if not (_has_str ctl.config.projects t)
+    ctl.config.projects.push t
+    append_log ctl "Added ${core_lib.app_name_from_path t} (${t})"
+    save_config ctl
+    reload_phones ctl
+
+def install_now inout ctl:GraftController only_project:String -> bool
+  devs = core_usbmux.usbmux_list_devices
+  ctl.attached_count = devs.length
+  ctl.usbmux_ok = core_usbmux.usbmux_available
+  if devs.is_empty
+    append_log ctl "Checked usbmuxd (${ctl.attached_count} device(s) connected). Plug in an iPhone to install."
+    return false
+  sock = core_usbmux.usbmux_socket_path
+  mut any_started = false
+  for d in devs
+    if (not d.via_usb) and (not ctl.config.wifi)
+      continue
+    mut pi: i64 = 0
+    while pi < ctl.phones.length
+      mut ph = ctl.phones[pi]
+      if ph.udid == d.udid
+        mut ai: i64 = 0
+        while ai < ph.apps.length
+          mut app = ph.apps[ai]
+          if (only_project.is_empty or app.project == only_project) and app.enabled and app.allowed
+            any_started = true
+            ctl.running = true
+            ctl.running_app = app.name
+            ctl.stage = "Installing"
+            append_log ctl "Installing ${app.name} on ${ph.name}..."
+            bid = core_xtool.xtool_build_id app.project
+            res = core_xtool.xtool_install app.project ctl.build_config d.udid d.via_usb sock
+            now_t = core_lib.now_secs
+            app.last_attempt = now_t
+            app.last_attempt_build = bid
+            if res.ok
+              app.installed_at = now_t
+              app.installed_build = bid
+              app.last_error = ""
+              app.last_error_kind = ""
+              exp = now_t + 7 * 86400
+              app.expires_at = exp
+              app.pct_remaining = 100
+              app.status_line = "${app.name} works until ${core_lib.fmt_date exp}"
+              append_log ctl "Installed ${app.name} on ${ph.name}. Runs until ${core_lib.fmt_date exp}."
+              core_lib.notify "${app.name} installed on ${ph.name}" "Signed for 7 days, until ${core_lib.fmt_date exp}." false
+            else
+              app.last_error = res.message
+              app.last_error_kind = res.failure_kind
+              append_log ctl "Installing ${app.name} failed: ${res.message}"
+              if res.failure_kind == "signIn"
+                core_lib.notify "Sign in to Apple again to install ${app.name}" "Open graft and choose \"Sign In to Apple…\"." true
+            ph.apps.set ai app
+            ctl.phones.set pi ph
+            _ = core_lib.save_graft_phones ctl.phones
+            ctl.running = false
+            ctl.running_app = ""
+            ctl.stage = ""
+          ai += 1
+      pi += 1
+  if not any_started
+    append_log ctl "Checked usbmuxd (${ctl.attached_count} device(s) connected). No eligible apps to install."
+  any_started
+
+def check_expiry_reminders inout ctl:GraftController -> ()
+  now_t = core_lib.now_secs
+  mut changed = false
+  mut pi: i64 = 0
+  while pi < ctl.phones.length
+    mut ph = ctl.phones[pi]
+    if not ph.connected
+      mut ai: i64 = 0
+      while ai < ph.apps.length
+        mut app = ph.apps[ai]
+        if app.enabled and app.installed_at > 0 and app.expires_at > 0
+          left = app.expires_at - now_t
+          due = left < (ctl.config.remind_hours * 3600)
+          if due and (now_t - app.reminded_at > 12 * 3600)
+            if left <= 0
+              core_lib.notify "${app.name} has expired on ${ph.name}" "Plug the phone into this computer and graft will reinstall it." true
+            else
+              core_lib.notify "Plug in ${ph.name} tonight" "${app.name}'s 7-day signing runs out ${core_lib.relative_time app.expires_at now_t}. Plug in to reinstall." false
+            app.reminded_at = now_t
+            ph.apps.set ai app
+            ctl.phones.set pi ph
+            changed = true
+        ai += 1
+    pi += 1
+  if changed
+    _ = core_lib.save_graft_phones ctl.phones
+
+def poll_once inout ctl:GraftController -> bool
+  prev_count = ctl.attached_count
+  prev_mux = ctl.usbmux_ok
+  devs = core_usbmux.usbmux_list_devices
+  ctl.usbmux_ok = core_usbmux.usbmux_available
+  ctl.attached_count = devs.length
+  _sync_attached_into_phones ctl.phones devs ctl.config
+  if ctl.attached_count != prev_count or ctl.usbmux_ok != prev_mux
+    append_log ctl "usbmuxd=${ctl.usbmux_ok}, attached=${ctl.attached_count}"
+    return true
+  false
+
+def summary ctl:GraftController -> String
+  if ctl.running
+    return "Installing ${ctl.running_app}…"
+  if ctl.phones.is_empty
+    return "Plug your iPhone in to install"
+  if ctl.config.projects.is_empty
+    return "Add an xtool project in graft's settings"
+  "${ctl.phones[0].name}: ${ctl.attached_count} connected"
+
+def snapshot_json ctl:GraftController -> String
+  "{\"usbmuxd\":${ctl.usbmux_ok},\"attached\":${ctl.attached_count},\"running\":${ctl.running},\"queued\":${ctl.queued},\"stage\":\"${ctl.stage}\",\"percent\":${ctl.percent}}"

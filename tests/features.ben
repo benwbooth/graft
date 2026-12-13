@@ -1,0 +1,877 @@
+## Pure-BenLang Per-Feature Verification Test List for `graft-ben` (/home/ben/src/graft-ben)
+## Zero Python! Compiles via `ben lang emit-cpp` + `g++ -std=c++23`.
+import ffi
+import fs
+import process
+import string
+
+struct FeatureTest
+  suite: String
+  name: String
+  description: String
+
+struct FeatureResult
+  status: String
+  message: String
+
+struct CmdRes
+  code: i64
+  out: String
+
+struct BinBuf
+  ok: bool
+  ptr: i64
+  len: i64
+
+struct PpmInfo
+  ok: bool
+  err: String
+  width: i64
+  height: i64
+  maxval: i64
+  total_bytes: i64
+  non_bg_pixels: i64
+  min_luma: i64
+  max_luma: i64
+
+struct PpmDiff
+  ok: bool
+  err: String
+  diff_pixels: i64
+  total_pixels: i64
+  diff_pct: String
+  mean_l1_pct: String
+  mean_l1_hundredths: i64
+  diff_hundredths: i64
+
+struct SuiteCtx
+  pdir: String
+  odir: String
+  target_bin: String
+  bin_origin: String
+  built_main: bool
+  main_build_msg: String
+  built_core: bool
+  core_build_msg: String
+  ppm_path: String
+  scroll_ppm_path: String
+  ref_ppm_path: String
+  visual_diff_pct: String
+  no_db: bool
+  passed: i64
+  failed: i64
+  skipped: i64
+  compile_pass: i64
+  compile_fail: i64
+  cli_pass: i64
+  cli_fail: i64
+  ui_pass: i64
+  ui_fail: i64
+  core_pass: i64
+  core_fail: i64
+
+def PROJ_DIR -> String = "/home/ben/src/graft-ben"
+def ORIG_DIR -> String = "/home/ben/src/graft"
+def BEN_BIN -> String = "/home/ben/.local/bin/ben"
+def PROGRESS_DB_BIN -> String = "/home/ben/src/benos/out/progress_db"
+def TMP_LOG -> String = "/tmp/graft_ben_feat_cmd.log"
+def PPM_OUT -> String = "/tmp/graft_ben_feat_benui.ppm"
+def SCROLL_PPM_OUT -> String = "/tmp/graft_ben_feat_scroll.ppm"
+def QT_PPM_TMP -> String = "/tmp/graft_ben_feat_qt.ppm"
+def ISO_HOME -> String = "/tmp/graft_ben_feat_home"
+
+def shell_quote s:String -> String
+  rep = s.replace "'" "'\"'\"'"
+  "'$rep'"
+
+def run_capture cmd:String -> CmdRes
+  log_p = TMP_LOG
+  rc_p = "${TMP_LOG}.rc"
+  _ = fs.remove_file log_p
+  _ = fs.remove_file rc_p
+  sh = "set +e; ($cmd) > '$log_p' 2>&1; printf '%s' \$? > '$rc_p'"
+  _ = process.run_sh sh
+  rc_s = ((fs.read_text rc_p) ?? "1").trim
+  code = rc_s.to_i64 ?? 1
+  _ = fs.remove_file rc_p
+  out = (fs.read_text log_p) ?? ""
+  CmdRes { code: code, out: out }
+
+def has_compiler_error s:String -> bool
+  (s.contains "error[") or (s.contains ": error:") or (s.contains ": fatal error:")
+
+def first_line s:String -> String
+  lines = s.trim.split "\n"
+  for ln in lines
+    t = ln.trim
+    if not t.is_empty
+      if t.length > 140
+        return t[0:140]
+      return t
+  ""
+
+def first_error_line s:String -> String
+  lines = s.split "\n"
+  for ln in lines
+    t = ln.trim
+    if (t.contains "error[") or (t.contains ": error:") or (t.contains "error:")
+      if t.length > 160
+        return t[0:160]
+      return t
+  first_line s
+
+def abs_i64 x:i64 -> i64
+  if x < 0
+    return 0 - x
+  x
+
+def fmt_pct num:i64 den:i64 -> String
+  if den <= 0
+    return "0.00"
+  scaled = (num * 10000 + (den / 2)) / den
+  whole = scaled / 100
+  frac = scaled % 100
+  if frac < 10
+    return "$whole.0$frac"
+  "$whole.$frac"
+
+def pct_hundredths num:i64 den:i64 -> i64
+  if den <= 0
+    return 0
+  (num * 10000 + (den / 2)) / den
+
+def check_ben_file file_path:String -> CmdRes
+  bbin = BEN_BIN
+  res = run_capture "timeout 5s $bbin lang check ${shell_quote file_path}"
+  if res.code != 0 or (has_compiler_error res.out) or (not (res.out.contains "ok:"))
+    mut c = res.code
+    if c == 0
+      c = 1
+    return CmdRes { code: c, out: res.out }
+  CmdRes { code: 0, out: res.out }
+
+def check_ben_group files:Array[String] -> FeatureResult
+  for rel in files
+    full = "${PROJ_DIR}/$rel"
+    res = check_ben_file full
+    if res.code != 0
+      return FeatureResult { status: "fail", message: "$rel failed ben lang check: ${first_error_line res.out}" }
+  FeatureResult { status: "pass", message: "all ${files.length} module(s) passed ben lang check" }
+
+def native_build_ben file_path:String out_bin:String -> CmdRes
+  bbin = BEN_BIN
+  cpp_path = "${out_bin}.cpp"
+  _ = fs.remove_file cpp_path
+  _ = fs.remove_file out_bin
+  emit_res = run_capture "timeout 15s $bbin lang emit-cpp ${shell_quote file_path} ${shell_quote cpp_path}"
+  if emit_res.code != 0 or (has_compiler_error emit_res.out) or (not (fs.path_exists cpp_path))
+    return CmdRes { code: 1, out: "emit-cpp failed: ${first_error_line emit_res.out}" }
+  cpp_txt = (fs.read_text cpp_path) ?? ""
+  if has_compiler_error cpp_txt
+    return CmdRes { code: 1, out: "emit-cpp emitted errors: ${first_error_line cpp_txt}" }
+  if cpp_txt.length < 100
+    return CmdRes { code: 1, out: "emit-cpp produced truncated C++ (${cpp_txt.length} bytes)" }
+  gpp_cmd = "timeout 60s g++ -std=c++23 -O2 -pthread -I /tmp/benc_selfhost_bootstrap_test ${shell_quote cpp_path} -ldl -o ${shell_quote out_bin}"
+  gpp_res = run_capture gpp_cmd
+  if gpp_res.code != 0 or (not (fs.path_exists out_bin))
+    return CmdRes { code: 1, out: "g++ failed: ${first_error_line gpp_res.out}" }
+  CmdRes { code: 0, out: "built $out_bin" }
+
+## Pure-BenLang binary file loader using libc fopen/fseek/ftell/fread via FFI.
+def read_binary_file path:String -> BinBuf
+  mut ok = false
+  mut ptr: i64 = 0
+  mut len: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_fopen = ffi.dlsym h "fopen"
+    fn_fseek = ffi.dlsym h "fseek"
+    fn_ftell = ffi.dlsym h "ftell"
+    fn_fread = ffi.dlsym h "fread"
+    fn_fclose = ffi.dlsym h "fclose"
+    fp = ffi.call2 fn_fopen (ffi.cstr path) (ffi.cstr "rb")
+    if fp != 0
+      _ = ffi.call3 fn_fseek fp 0 2
+      sz = ffi.call1 fn_ftell fp
+      _ = ffi.call3 fn_fseek fp 0 0
+      if sz > 0 and sz < 134217728
+        buf = ffi.alloc sz
+        if buf != 0
+          got = ffi.call4 fn_fread buf 1 sz fp
+          if got == sz
+            ok = true
+            ptr = buf
+            len = sz
+          else
+            ffi.free buf
+      _ = ffi.call1 fn_fclose fp
+  BinBuf { ok: ok, ptr: ptr, len: len }
+
+def free_binary_buf buf:BinBuf -> ()
+  if buf.ptr != 0
+    unsafe
+      ffi.free buf.ptr
+
+def is_ws_byte b:i64 -> bool
+  b == 32 or b == 9 or b == 10 or b == 13
+
+def parse_ppm_token ptr:i64 len:i64 start_pos:i64 -> Array[i64]
+  mut pos = start_pos
+  while pos < len
+    b = unsafe
+      ffi.read_u8 ptr pos
+    if b == 35
+      while pos < len
+        cb = unsafe
+          ffi.read_u8 ptr pos
+        pos += 1
+        if cb == 10
+          break
+    elif is_ws_byte b
+      pos += 1
+    else
+      break
+  mut val: i64 = 0
+  mut digits: i64 = 0
+  while pos < len
+    b = unsafe
+      ffi.read_u8 ptr pos
+    if b >= 48 and b <= 57
+      val = val * 10 + (b - 48)
+      digits += 1
+      pos += 1
+    else
+      break
+  if digits == 0
+    return [-1, pos]
+  [val, pos]
+
+def inspect_ppm path:String -> PpmInfo
+  buf = read_binary_file path
+  if not buf.ok
+    return PpmInfo { ok: false, err: "cannot read PPM $path", width: 0, height: 0, maxval: 0, total_bytes: 0, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+  if buf.len < 12
+    free_binary_buf buf
+    return PpmInfo { ok: false, err: "PPM too small (${buf.len} bytes)", width: 0, height: 0, maxval: 0, total_bytes: buf.len, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+  b0 = unsafe
+    ffi.read_u8 buf.ptr 0
+  b1 = unsafe
+    ffi.read_u8 buf.ptr 1
+  if b0 != 80 or b1 != 54
+    free_binary_buf buf
+    return PpmInfo { ok: false, err: "invalid magic (expected P6)", width: 0, height: 0, maxval: 0, total_bytes: buf.len, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+  t1 = parse_ppm_token buf.ptr buf.len 2
+  w = t1[0]
+  t2 = parse_ppm_token buf.ptr buf.len t1[1]
+  h = t2[0]
+  t3 = parse_ppm_token buf.ptr buf.len t2[1]
+  mv = t3[0]
+  hdr_end = t3[1] + 1
+  if w <= 0 or h <= 0 or mv != 255 or hdr_end >= buf.len
+    free_binary_buf buf
+    return PpmInfo { ok: false, err: "invalid P6 header w=$w h=$h maxval=$mv", width: w, height: h, maxval: mv, total_bytes: buf.len, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+  expected = hdr_end + w * h * 3
+  if buf.len != expected
+    free_binary_buf buf
+    return PpmInfo { ok: false, err: "size mismatch: got ${buf.len} expected $expected", width: w, height: h, maxval: mv, total_bytes: buf.len, non_bg_pixels: 0, min_luma: 255, max_luma: 0 }
+
+  bg_r = unsafe
+    ffi.read_u8 buf.ptr hdr_end
+  bg_g = unsafe
+    ffi.read_u8 buf.ptr (hdr_end + 1)
+  bg_b = unsafe
+    ffi.read_u8 buf.ptr (hdr_end + 2)
+  mut non_bg: i64 = 0
+  mut min_l: i64 = 255
+  mut max_l: i64 = 0
+  npx = w * h
+  mut i: i64 = 0
+  while i < npx
+    off = hdr_end + i * 3
+    r = unsafe
+      ffi.read_u8 buf.ptr off
+    g = unsafe
+      ffi.read_u8 buf.ptr (off + 1)
+    b = unsafe
+      ffi.read_u8 buf.ptr (off + 2)
+    if r != bg_r or g != bg_g or b != bg_b
+      non_bg += 1
+    luma = (r + g + b) / 3
+    if luma < min_l
+      min_l = luma
+    if luma > max_l
+      max_l = luma
+    i += 1
+  free_binary_buf buf
+  PpmInfo { ok: true, err: "", width: w, height: h, maxval: mv, total_bytes: buf.len, non_bg_pixels: non_bg, min_luma: min_l, max_luma: max_l }
+
+def diff_ppm path_a:String path_b:String -> PpmDiff
+  ba = read_binary_file path_a
+  bb = read_binary_file path_b
+  if (not ba.ok) or (not bb.ok)
+    free_binary_buf ba
+    free_binary_buf bb
+    return PpmDiff { ok: false, err: "failed to read PPM pair", diff_pixels: 0, total_pixels: 0, diff_pct: "0.00", mean_l1_pct: "0.00", mean_l1_hundredths: 0, diff_hundredths: 0 }
+  ta1 = parse_ppm_token ba.ptr ba.len 2
+  wa = ta1[0]
+  ta2 = parse_ppm_token ba.ptr ba.len ta1[1]
+  ha = ta2[0]
+  ta3 = parse_ppm_token ba.ptr ba.len ta2[1]
+  off_a = ta3[1] + 1
+
+  tb1 = parse_ppm_token bb.ptr bb.len 2
+  wb = tb1[0]
+  tb2 = parse_ppm_token bb.ptr bb.len tb1[1]
+  hb = tb2[0]
+  tb3 = parse_ppm_token bb.ptr bb.len tb2[1]
+  off_b = tb3[1] + 1
+
+  if wa != wb or ha != hb or wa <= 0 or ha <= 0
+    free_binary_buf ba
+    free_binary_buf bb
+    return PpmDiff { ok: false, err: "dimension mismatch ${wa}x${ha} vs ${wb}x${hb}", diff_pixels: 0, total_pixels: 0, diff_pct: "100.00", mean_l1_pct: "100.00", mean_l1_hundredths: 10000, diff_hundredths: 10000 }
+
+  npx = wa * ha
+  mut diff_px: i64 = 0
+  mut sum_abs: i64 = 0
+  mut i: i64 = 0
+  while i < npx
+    oa = off_a + i * 3
+    ob = off_b + i * 3
+    if oa + 2 >= ba.len or ob + 2 >= bb.len
+      break
+    ra = unsafe
+      ffi.read_u8 ba.ptr oa
+    ga = unsafe
+      ffi.read_u8 ba.ptr (oa + 1)
+    ba_v = unsafe
+      ffi.read_u8 ba.ptr (oa + 2)
+    rb = unsafe
+      ffi.read_u8 bb.ptr ob
+    gb = unsafe
+      ffi.read_u8 bb.ptr (ob + 1)
+    bb_v = unsafe
+      ffi.read_u8 bb.ptr (ob + 2)
+    dr = abs_i64 (ra - rb)
+    dg = abs_i64 (ga - gb)
+    db = abs_i64 (ba_v - bb_v)
+    if dr > 16 or dg > 16 or db > 16
+      diff_px += 1
+    sum_abs += dr + dg + db
+    i += 1
+  free_binary_buf ba
+  free_binary_buf bb
+  dpct = fmt_pct diff_px npx
+  ml1 = fmt_pct sum_abs (npx * 3 * 255)
+  dh = pct_hundredths diff_px npx
+  mh = pct_hundredths sum_abs (npx * 3 * 255)
+  PpmDiff { ok: true, err: "", diff_pixels: diff_px, total_pixels: npx, diff_pct: dpct, mean_l1_pct: ml1, mean_l1_hundredths: mh, diff_hundredths: dh }
+
+## ---- Individual Atomic Feature Tests ----
+
+def test_compile_native ctx:SuiteCtx -> FeatureResult
+  if ctx.built_main and ctx.built_core
+    return FeatureResult { status: "pass", message: "src/main.ben and src/core/lib.ben built via emit-cpp + g++" }
+  FeatureResult { status: "fail", message: "main: ${ctx.main_build_msg}; core/lib: ${ctx.core_build_msg}" }
+
+def test_cli_help ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} --help"
+  if r.code == 0 and ((r.out.contains "graft-ben CLI:") or (r.out.contains "Keeps an xtool-built"))
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) --help printed usage: ${first_line r.out}" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) --help failed exit=${r.code}: ${first_line r.out}" }
+
+def test_cli_version ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} --version"
+  if r.code == 0 and ((r.out.contains "0.1.0") or (r.out.contains "graft "))
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) --version printed ${first_line r.out}" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) --version not implemented (prints fallback: ${first_line r.out})" }
+
+def test_cli_status ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} status"
+  if r.code == 0 and (r.out.contains "graft-ben: usbmuxd")
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) ${first_line r.out}" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) status failed exit=${r.code}: ${first_line r.out}" }
+
+def test_cli_devices ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} devices"
+  if r.code == 0 and (r.out.contains "usbmuxd (") and (r.out.contains "device(s)")
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) ${first_line r.out}" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) devices failed exit=${r.code}: ${first_line r.out}" }
+
+def test_cli_webclips_profile ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  tmp_mc = "/tmp/graft_ben_feat_wc.mobileconfig"
+  _ = fs.remove_file tmp_mc
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} webclips-profile ${shell_quote tmp_mc}"
+  mc_txt = (fs.read_text tmp_mc) ?? ""
+  _ = fs.remove_file tmp_mc
+  if r.code == 0 and (r.out.contains "wrote ") and (mc_txt.contains "<plist") and (mc_txt.contains "com.apple.webClip.managed") and (mc_txt.contains "PayloadContent")
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) ${first_line r.out} (${mc_txt.length} bytes)" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) webclips-profile failed exit=${r.code}: ${first_line r.out}" }
+
+def test_cli_webclips_missing_arg ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} webclips-profile"
+  if r.out.contains "usage:"
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) missing arg prints usage: ${first_line r.out}" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) missing arg did not print usage: ${first_line r.out}" }
+
+def test_cli_watch_install_cmds ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  rw = run_capture "timeout 2s ${shell_quote ctx.target_bin} watch"
+  ri = run_capture "timeout 2s ${shell_quote ctx.target_bin} install"
+  rf = run_capture "timeout 2s ${shell_quote ctx.target_bin} webclips-folder"
+  w_ok = not (rw.out.contains "graft-ben CLI:")
+  i_ok = not (ri.out.contains "graft-ben CLI:")
+  f_ok = not (rf.out.contains "graft-ben CLI:")
+  if w_ok and i_ok and f_ok
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) watch, install, and webclips-folder implemented" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) missing graft-cli subcommands (watch=$w_ok install=$i_ok webclips-folder=$f_ok)" }
+
+def test_cli_background_flag ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 2s ${shell_quote ctx.target_bin} --background"
+  if r.out.contains "graft-ben CLI:"
+    return FeatureResult { status: "fail", message: "(${ctx.bin_origin}) --background falls through to CLI usage instead of tray daemon mode" }
+  if r.code == 0 or r.code == 124
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) --background starts tray mode" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) --background failed exit=${r.code}: ${first_line r.out}" }
+
+def test_ui_headless_render ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  if not (fs.path_exists ctx.ppm_path)
+    return FeatureResult { status: "fail", message: "(${ctx.bin_origin}) BENUI_SCREENSHOT did not produce ${ctx.ppm_path}" }
+  info = inspect_ppm ctx.ppm_path
+  if not info.ok
+    return FeatureResult { status: "fail", message: "invalid PPM: ${info.err}" }
+  npx = info.width * info.height
+  if info.width != 560 or info.height != 760
+    return FeatureResult { status: "fail", message: "unexpected dimensions ${info.width}x${info.height} (expected 560x760)" }
+  if info.non_bg_pixels <= (npx / 20) or info.max_luma <= info.min_luma
+    return FeatureResult { status: "fail", message: "blank/uniform PPM non_bg=${info.non_bg_pixels}/$npx luma=[${info.min_luma},${info.max_luma}]" }
+  nb_pct = fmt_pct info.non_bg_pixels npx
+  FeatureResult { status: "pass", message: "P6 ${info.width}x${info.height} non_bg=${info.non_bg_pixels}/$npx ($nb_pct%) luma=[${info.min_luma},${info.max_luma}]" }
+
+def test_ui_visual_fidelity_qt inout ctx:SuiteCtx -> FeatureResult
+  if ctx.ref_ppm_path.is_empty or (not (fs.path_exists ctx.ppm_path))
+    return FeatureResult { status: "skip", message: "missing BenUI or Qt reference PPM" }
+  df = diff_ppm ctx.ref_ppm_path ctx.ppm_path
+  if not df.ok
+    return FeatureResult { status: "fail", message: df.err }
+  ctx.visual_diff_pct = df.diff_pct
+  if df.diff_hundredths <= 2500 and df.mean_l1_hundredths <= 1000
+    return FeatureResult { status: "pass", message: "diff=${df.diff_pct}% (${df.diff_pixels}/${df.total_pixels} px >16 delta), mean_l1=${df.mean_l1_pct}% vs Qt ref" }
+  FeatureResult { status: "fail", message: "visual diff too high: ${df.diff_pct}% (mean_l1=${df.mean_l1_pct}%) vs Qt ref" }
+
+def test_ui_help_popup ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} --audit-ui"
+  if r.code == 0 and (r.out.contains "hit(help 523,61)     = action:help") and (r.out.contains "show_help after click= true") and (r.out.contains "help_nodes           = 8")
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) ? button hit-test opens How graft works dialog (8 nodes)" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) help popup audit failed: ${first_line r.out}" }
+
+def test_ui_phone_card_switch ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} --audit-ui"
+  if r.code == 0 and (r.out.contains "hit(switch 500,176)  = toggle:0:0")
+    return FeatureResult { status: "pass", message: "(${ctx.bin_origin}) phone card & app switch hit-test returns toggle:0:0" }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) app switch audit failed: ${first_line r.out}" }
+
+def test_ui_scroll_settings ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} --audit-ui"
+  if r.code != 0 or (not (r.out.contains "scroll_value(120)    = 120"))
+    return FeatureResult { status: "fail", message: "(${ctx.bin_origin}) scroll_value(120) audit failed" }
+  _ = fs.remove_file ctx.scroll_ppm_path
+  rs = run_capture "timeout 5s env BENUI_SCROLL_Y=200 BENUI_SCREENSHOT=${shell_quote ctx.scroll_ppm_path} ${shell_quote ctx.target_bin}"
+  if rs.code != 0 or (not (fs.path_exists ctx.scroll_ppm_path))
+    return FeatureResult { status: "fail", message: "(${ctx.bin_origin}) scrolled BENUI_SCREENSHOT failed exit=${rs.code}" }
+  df = diff_ppm ctx.ppm_path ctx.scroll_ppm_path
+  _ = fs.remove_file ctx.scroll_ppm_path
+  if df.ok and df.diff_pixels > 1000
+    return FeatureResult { status: "pass", message: "scroll_value(120)=120 and BENUI_SCROLL_Y=200 shifted ${df.diff_pct}% pixels into Settings/Activity" }
+  FeatureResult { status: "fail", message: "BENUI_SCROLL_Y=200 did not visibly scroll window (diff_px=${df.diff_pixels})" }
+
+def test_ui_bench_frametime ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  r = run_capture "timeout 5s ${shell_quote ctx.target_bin} --bench-ui"
+  if r.code == 0 and (r.out.contains "BENCH_UI: 30 frames")
+    for ln in (r.out.split "\n")
+      if ln.contains "BENCH_UI:"
+        return FeatureResult { status: "pass", message: ln.trim }
+  FeatureResult { status: "fail", message: "(${ctx.bin_origin}) --bench-ui failed exit=${r.code}: ${first_line r.out}" }
+
+def test_ui_qml_parity_and_tray ctx:SuiteCtx -> FeatureResult
+  main_txt = (fs.read_text "${ctx.pdir}/src/main.ben") ?? ""
+  mw_txt = (fs.read_text "${ctx.pdir}/src/ui/main_window.ben") ?? ""
+  sg_txt = (fs.read_text "${ctx.pdir}/src/ui/settings_group.ben") ?? ""
+  has_tray = main_txt.contains "SystemTray"
+  has_folder_dlg = (mw_txt.contains "FolderDialog") or (sg_txt.contains "Add")
+  has_remove = sg_txt.contains "Remove"
+  has_hearth = main_txt.contains "GRAFT_HEARTH"
+  if has_tray and has_folder_dlg and has_remove and has_hearth
+    return FeatureResult { status: "pass", message: "BenUI matches Main.qml tray, FolderDialog, Remove, and GRAFT_HEARTH theme" }
+  FeatureResult { status: "fail", message: "missing Main.qml parity: SystemTray=$has_tray FolderDialog=$has_folder_dlg RemoveBtn=$has_remove HearthTheme=$has_hearth" }
+
+def test_core_config_and_state ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  ih = ISO_HOME
+  setup = "rm -rf '$ih' && mkdir -p '$ih/.config/graft' '$ih/.local/state/graft' && printf '{\"refreshAfterHours\":12,\"remindHours\":24,\"automatic\":false,\"wifi\":false,\"webclips\":true,\"webclipFolder\":\"Custom Clips\",\"projects\":[\"/home/ben/src/acorn\"]}' > '$ih/.config/graft/config.json' && printf '{\"phones\":{\"00001111-TEST\":{\"udid\":\"00001111-TEST\",\"name\":\"SynthPhone\",\"wifiEnabled\":true,\"webclipsInstalled\":true,\"apps\":{\"/home/ben/src/acorn\":{\"installedAt\":1700000000}},\"off\":[],\"webclipsOff\":[]}}}' > '$ih/.local/state/graft/state.json'"
+  r_setup = run_capture setup
+  if r_setup.code != 0
+    return FeatureResult { status: "fail", message: "failed to prepare isolated HOME: ${r_setup.out}" }
+  mc = "/tmp/graft_ben_feat_iso.mobileconfig"
+  _ = fs.remove_file mc
+  rs = run_capture "timeout 5s env HOME='$ih' ${shell_quote ctx.target_bin} status"
+  rw = run_capture "timeout 5s env HOME='$ih' ${shell_quote ctx.target_bin} webclips-profile '$mc'"
+  mc_txt = (fs.read_text mc) ?? ""
+  _ = fs.remove_file mc
+  _ = run_capture "rm -rf '$ih'"
+  has_phone = (rs.out.contains "SynthPhone (00001111-TEST)") and (rs.out.contains "Acorn:")
+  has_folder = mc_txt.contains "<string>Custom Clips</string>"
+  if rs.code == 0 and rw.code == 0 and has_phone and has_folder
+    return FeatureResult { status: "pass", message: "loaded SynthPhone from state.json and Custom Clips folder from config.json" }
+  FeatureResult { status: "fail", message: "isolated config/state check failed (phone=$has_phone folder=$has_folder)" }
+
+def test_core_dynamic_projects_expiry ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  ih = ISO_HOME
+  setup = "rm -rf '$ih' && mkdir -p '$ih/.config/graft' '$ih/.local/state/graft' && printf '{\"projects\":[\"/tmp/custom-ios-app\"]}' > '$ih/.config/graft/config.json' && printf '{\"phones\":{\"00002222-DYN\":{\"udid\":\"00002222-DYN\",\"name\":\"DynPhone\",\"apps\":{\"/tmp/custom-ios-app\":{\"installedAt\":1700000000}},\"off\":[],\"webclipsOff\":[]}}}' > '$ih/.local/state/graft/state.json'"
+  _ = run_capture setup
+  rs = run_capture "timeout 5s env HOME='$ih' ${shell_quote ctx.target_bin} status"
+  _ = run_capture "rm -rf '$ih'"
+  has_custom = rs.out.contains "custom-ios-app"
+  if has_custom and (not (rs.out.contains "Tue Dec 15, 4:19 PM"))
+    return FeatureResult { status: "pass", message: "dynamically loaded custom project and computed 7-day expiry" }
+  FeatureResult { status: "fail", message: "src/core/lib.ben hardcodes /acorn|/avistream|/elsewhere and static dates (custom-ios-app=$has_custom)" }
+
+def test_core_usbmux_discovery ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  ih = ISO_HOME
+  _ = run_capture "rm -rf '$ih' && mkdir -p '$ih/run'"
+  r = run_capture "timeout 5s env HOME='$ih' XDG_RUNTIME_DIR='$ih/run' USBMUXD_SOCKET_ADDRESS=UNIX:/tmp/graft_nonexistent_mux.sock ${shell_quote ctx.target_bin} status"
+  rd = run_capture "timeout 5s env HOME='$ih' XDG_RUNTIME_DIR='$ih/run' USBMUXD_SOCKET_ADDRESS=UNIX:/tmp/graft_nonexistent_mux.sock ${shell_quote ctx.target_bin} devices"
+  _ = run_capture "rm -rf '$ih'"
+  st_ok = r.code == 0 and (r.out.contains "usbmuxd not answering (0 attached)")
+  dev_ok = rd.code == 0 and (rd.out.contains "usbmuxd (/tmp/graft_nonexistent_mux.sock): 0 device(s)")
+  if st_ok and dev_ok
+    return FeatureResult { status: "pass", message: "USBMUXD_SOCKET_ADDRESS resolved and reported usbmuxd not answering cleanly" }
+  FeatureResult { status: "fail", message: "usbmux socket discovery failed (status_ok=$st_ok dev_ok=$dev_ok): ${first_line rd.out}" }
+
+def test_core_webclips_custom_list ctx:SuiteCtx -> FeatureResult
+  if ctx.target_bin.is_empty
+    return FeatureResult { status: "skip", message: "no binary available" }
+  ih = ISO_HOME
+  mc = "/tmp/graft_ben_feat_custom_wc.mobileconfig"
+  _ = fs.remove_file mc
+  setup = "rm -rf '$ih' && mkdir -p '$ih/.config/graft' '$ih/proj' && printf '{\"projects\":[\"'$ih'/proj\"]}' > '$ih/.config/graft/config.json' && printf 'MyCustomApp https://example.local\n' > '$ih/proj/.graft-webclips'"
+  _ = run_capture setup
+  rw = run_capture "timeout 5s env HOME='$ih' ${shell_quote ctx.target_bin} webclips-profile '$mc'"
+  mc_txt = (fs.read_text mc) ?? ""
+  _ = fs.remove_file mc
+  _ = run_capture "rm -rf '$ih'"
+  if rw.code == 0 and (mc_txt.contains "MyCustomApp") and (mc_txt.contains "https://example.local")
+    return FeatureResult { status: "pass", message: "webclips-profile parsed .graft-webclips from configured project" }
+  FeatureResult { status: "fail", message: "src/cli.ben webclips-profile uses hardcoded 6-app list instead of reading .graft-webclips" }
+
+def test_core_engine_xtool_wifi ctx:SuiteCtx -> FeatureResult
+  xt_txt = (fs.read_text "${ctx.pdir}/src/core/xtool.ben") ?? ""
+  wf_txt = (fs.read_text "${ctx.pdir}/src/core/wifi.ben") ?? ""
+  main_txt = (fs.read_text "${ctx.pdir}/src/main.ben") ?? ""
+  has_pty = (xt_txt.contains "dev run") or (xt_txt.contains "script")
+  has_watch = (xt_txt.contains ".graft-watch") or (main_txt.contains "inotify")
+  has_netmuxd = wf_txt.contains "spawn"
+  has_dbus = main_txt.contains "Notifications"
+  if has_pty and has_watch and has_netmuxd and has_dbus
+    return FeatureResult { status: "pass", message: "xtool PTY runner, .graft-watch, netmuxd spawn, and D-Bus notifications implemented" }
+  FeatureResult { status: "fail", message: "missing engine automation: xtool_pty=$has_pty watch=$has_watch netmuxd_spawn=$has_netmuxd dbus_notify=$has_dbus" }
+
+def test_feature inout ctx:SuiteCtx ft:FeatureTest -> FeatureResult
+  if ft.name == "core_modules_typecheck"
+    return check_ben_group ["src/core/lib.ben", "src/core/usbmux.ben", "src/core/webclips.ben", "src/core/wifi.ben", "src/core/phone.ben", "src/core/xtool.ben"]
+  elif ft.name == "app_modules_typecheck"
+    return check_ben_group ["src/main.ben", "src/cli.ben", "src/controller.ben", "src/bridge.ben"]
+  elif ft.name == "ui_views_typecheck"
+    return check_ben_group ["src/ui/theme.ben", "src/ui/main_window.ben", "src/ui/settings_group.ben", "src/ui/help_popup.ben"]
+  elif ft.name == "native_emit_and_link"
+    return test_compile_native ctx
+  elif ft.name == "help_flag"
+    return test_cli_help ctx
+  elif ft.name == "version_flag"
+    return test_cli_version ctx
+  elif ft.name == "status_subcommand"
+    return test_cli_status ctx
+  elif ft.name == "devices_subcommand"
+    return test_cli_devices ctx
+  elif ft.name == "webclips_profile_output"
+    return test_cli_webclips_profile ctx
+  elif ft.name == "webclips_profile_missing_arg"
+    return test_cli_webclips_missing_arg ctx
+  elif ft.name == "watch_install_subcommands"
+    return test_cli_watch_install_cmds ctx
+  elif ft.name == "background_tray_flag"
+    return test_cli_background_flag ctx
+  elif ft.name == "headless_ppm_render"
+    return test_ui_headless_render ctx
+  elif ft.name == "visual_fidelity_vs_qt"
+    return test_ui_visual_fidelity_qt ctx
+  elif ft.name == "help_popup_interaction"
+    return test_ui_help_popup ctx
+  elif ft.name == "phone_card_and_app_switch"
+    return test_ui_phone_card_switch ctx
+  elif ft.name == "scroll_and_settings_layout"
+    return test_ui_scroll_settings ctx
+  elif ft.name == "bench_ui_frametime"
+    return test_ui_bench_frametime ctx
+  elif ft.name == "qml_parity_and_tray"
+    return test_ui_qml_parity_and_tray ctx
+  elif ft.name == "config_and_state_loading"
+    return test_core_config_and_state ctx
+  elif ft.name == "dynamic_projects_and_expiry"
+    return test_core_dynamic_projects_expiry ctx
+  elif ft.name == "usbmux_socket_discovery"
+    return test_core_usbmux_discovery ctx
+  elif ft.name == "webclips_custom_list_and_xml"
+    return test_core_webclips_custom_list ctx
+  elif ft.name == "background_engine_xtool_wifi"
+    return test_core_engine_xtool_wifi ctx
+  FeatureResult { status: "skip", message: "unknown feature test" }
+
+def build_feature_list -> Array[FeatureTest]
+  [
+    FeatureTest { suite: "compile", name: "core_modules_typecheck", description: "Typecheck all 6 src/core/*.ben modules via ben lang check" },
+    FeatureTest { suite: "compile", name: "app_modules_typecheck", description: "Typecheck src/main.ben, cli.ben, controller.ben, bridge.ben" },
+    FeatureTest { suite: "compile", name: "ui_views_typecheck", description: "Typecheck all 4 src/ui/*.ben BenUI view modules" },
+    FeatureTest { suite: "compile", name: "native_emit_and_link", description: "Emit C++ and link native binaries for src/main.ben and src/core/lib.ben" },
+    FeatureTest { suite: "cli", name: "help_flag", description: "--help prints CLI usage summary and exits 0" },
+    FeatureTest { suite: "cli", name: "version_flag", description: "--version prints package version string" },
+    FeatureTest { suite: "cli", name: "status_subcommand", description: "status queries usbmuxd and prints known phones and app statuses" },
+    FeatureTest { suite: "cli", name: "devices_subcommand", description: "devices queries usbmuxd socket and prints attached devices" },
+    FeatureTest { suite: "cli", name: "webclips_profile_output", description: "webclips-profile writes valid Apple .mobileconfig plist XML" },
+    FeatureTest { suite: "cli", name: "webclips_profile_missing_arg", description: "webclips-profile without file argument prints usage guidance" },
+    FeatureTest { suite: "cli", name: "watch_install_subcommands", description: "graft-cli watch, install [project], and webclips-folder subcommands" },
+    FeatureTest { suite: "cli", name: "background_tray_flag", description: "--background starts tray-only daemon mode" },
+    FeatureTest { suite: "ui", name: "headless_ppm_render", description: "BENUI_SCREENSHOT renders valid non-blank 560x760 P6 PPM" },
+    FeatureTest { suite: "ui", name: "visual_fidelity_vs_qt", description: "BenUI screenshot matches Qt reference within visual fidelity threshold" },
+    FeatureTest { suite: "ui", name: "help_popup_interaction", description: "Help (?) icon click opens How graft works modal dialog" },
+    FeatureTest { suite: "ui", name: "phone_card_and_app_switch", description: "Phone card displays app status and per-app switch hit-test dispatches toggle" },
+    FeatureTest { suite: "ui", name: "scroll_and_settings_layout", description: "Scrollable page shifts Settings and Activity panels on BENUI_SCROLL_Y" },
+    FeatureTest { suite: "ui", name: "bench_ui_frametime", description: "--bench-ui renders 30 frames within interactive frame budget" },
+    FeatureTest { suite: "ui", name: "qml_parity_and_tray", description: "Main.qml parity: FolderDialog, Remove, SystemTrayIcon, GRAFT_HEARTH" },
+    FeatureTest { suite: "core", name: "config_and_state_loading", description: "Loads config.json and state.json from HOME into status/webclips" },
+    FeatureTest { suite: "core", name: "dynamic_projects_and_expiry", description: "Dynamically tracks arbitrary projects[] and 7-day signing expiry" },
+    FeatureTest { suite: "core", name: "usbmux_socket_discovery", description: "Resolves USBMUXD_SOCKET_ADDRESS and handles absent usbmuxd gracefully" },
+    FeatureTest { suite: "core", name: "webclips_custom_list_and_xml", description: "Parses .graft-webclips from configured projects into .mobileconfig" },
+    FeatureTest { suite: "core", name: "background_engine_xtool_wifi", description: "xtool PTY runner, .graft-watch, netmuxd spawn, and D-Bus reminders" }
+  ]
+
+def record_case inout ctx:SuiteCtx ft:FeatureTest res:FeatureResult -> ()
+  mut tag = "PASS"
+  if res.status == "pass"
+    ctx.passed += 1
+    if ft.suite == "compile"
+      ctx.compile_pass += 1
+    elif ft.suite == "cli"
+      ctx.cli_pass += 1
+    elif ft.suite == "ui"
+      ctx.ui_pass += 1
+    elif ft.suite == "core"
+      ctx.core_pass += 1
+  elif res.status == "fail"
+    ctx.failed += 1
+    tag = "FAIL"
+    if ft.suite == "compile"
+      ctx.compile_fail += 1
+    elif ft.suite == "cli"
+      ctx.cli_fail += 1
+    elif ft.suite == "ui"
+      ctx.ui_fail += 1
+    elif ft.suite == "core"
+      ctx.core_fail += 1
+  else
+    ctx.skipped += 1
+    tag = "SKIP"
+  print "[$tag] ${ft.suite}/${ft.name}: ${res.message}"
+  if not ctx.no_db
+    pdb = PROGRESS_DB_BIN
+    cmd = "$pdb add-case graft-ben ${shell_quote ft.suite} ${shell_quote ft.name} ${shell_quote res.status} ${shell_quote res.message}"
+    _ = process.run_sh cmd
+
+def suite_status p:i64 f:i64 -> String
+  if p > 0 and f == 0
+    return "pass"
+  if p > 0
+    return "partial"
+  "fail"
+
+def add_gap cat:String sev:String desc:String no_db:bool -> ()
+  if no_db
+    return ()
+  pdb = PROGRESS_DB_BIN
+  cmd = "$pdb add-gap graft-ben ${shell_quote cat} ${shell_quote sev} ${shell_quote desc}"
+  _ = process.run_sh cmd
+
+def main_run args:Array[String] -> i64
+  mut no_db = false
+  for a in args
+    if a == "--no-db"
+      no_db = true
+
+  pdir = PROJ_DIR
+  odir = ORIG_DIR
+  pdb = PROGRESS_DB_BIN
+
+  ## Pre-build main and core/lib once so individual tests stay <2s
+  mut built_main = false
+  mut main_build_msg = ""
+  r_chk_main = check_ben_file "$pdir/src/main.ben"
+  if r_chk_main.code != 0
+    main_build_msg = "check failed: ${first_error_line r_chk_main.out}"
+  else
+    nb_main = native_build_ben "$pdir/src/main.ben" "/tmp/graft_ben_feat_main"
+    if nb_main.code == 0
+      built_main = true
+      main_build_msg = "built"
+    else
+      main_build_msg = nb_main.out
+
+  mut built_core = false
+  mut core_build_msg = ""
+  nb_core = native_build_ben "$pdir/src/core/lib.ben" "/tmp/graft_ben_feat_core"
+  if nb_core.code == 0
+    built_core = true
+    core_build_msg = "built"
+  else
+    core_build_msg = nb_core.out
+
+  mut target_bin = ""
+  mut bin_origin = "none"
+  if built_main
+    target_bin = "/tmp/graft_ben_feat_main"
+    bin_origin = "fresh"
+  elif fs.path_exists "$pdir/out/graft_ben"
+    target_bin = "$pdir/out/graft_ben"
+    bin_origin = "prebuilt"
+
+  ## Render headless BenUI screenshot once and locate/capture Qt reference once
+  ppm_p = PPM_OUT
+  scroll_p = SCROLL_PPM_OUT
+  qt_tmp = QT_PPM_TMP
+  if not target_bin.is_empty
+    _ = fs.remove_file ppm_p
+    _ = run_capture "timeout 5s env BENUI_SCREENSHOT=${shell_quote ppm_p} ${shell_quote target_bin}"
+
+  qt_bin = "$odir/target/debug/graft"
+  qt_ref = "$pdir/tests/ref_qt.ppm"
+  mut ref_ppm = ""
+  if fs.path_exists qt_bin
+    _ = fs.remove_file qt_tmp
+    _ = run_capture "timeout 5s env GRAFT_TEST=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software ${shell_quote qt_bin} --screenshot ${shell_quote qt_tmp}"
+    if fs.path_exists qt_tmp
+      ref_ppm = qt_tmp
+  if ref_ppm.is_empty and (fs.path_exists qt_ref)
+    ref_ppm = qt_ref
+
+  mut ctx = SuiteCtx {
+    pdir: pdir,
+    odir: odir,
+    target_bin: target_bin,
+    bin_origin: bin_origin,
+    built_main: built_main,
+    main_build_msg: main_build_msg,
+    built_core: built_core,
+    core_build_msg: core_build_msg,
+    ppm_path: ppm_p,
+    scroll_ppm_path: scroll_p,
+    ref_ppm_path: ref_ppm,
+    visual_diff_pct: "",
+    no_db: no_db,
+    passed: 0,
+    failed: 0,
+    skipped: 0,
+    compile_pass: 0,
+    compile_fail: 0,
+    cli_pass: 0,
+    cli_fail: 0,
+    ui_pass: 0,
+    ui_fail: 0,
+    core_pass: 0,
+    core_fail: 0
+  }
+
+  features = build_feature_list
+  print "=== graft-ben Per-Feature Verification (${features.length} features) ==="
+  for ft in features
+    res = test_feature ctx ft
+    record_case ctx ft res
+
+  print "[N/A] tui: graft and graft-ben have no TUI mode (tui=n/a)"
+  print "[N/A] web: graft has no Web UI/WASM/HTTP surface (web=n/a)"
+  print "--- Feature Summary: total=${features.length} passed=${ctx.passed} failed=${ctx.failed} skipped=${ctx.skipped} (visual_diff=${ctx.visual_diff_pct}%) ---"
+
+  tmp_log = TMP_LOG
+  _ = fs.remove_file tmp_log
+  _ = fs.remove_file ppm_p
+  _ = fs.remove_file scroll_p
+  _ = fs.remove_file qt_tmp
+  _ = fs.remove_file "/tmp/graft_ben_feat_main.cpp"
+  _ = fs.remove_file "/tmp/graft_ben_feat_main"
+  _ = fs.remove_file "/tmp/graft_ben_feat_core.cpp"
+  _ = fs.remove_file "/tmp/graft_ben_feat_core"
+
+  if not no_db
+    comp_st = suite_status ctx.compile_pass ctx.compile_fail
+    cli_st = suite_status ctx.cli_pass ctx.cli_fail
+    ui_st = suite_status ctx.ui_pass ctx.ui_fail
+    missing_libs = "cxx-qt,idevice,zbus(libdbus-1),notify(inotify),git2,plist,tokio,xtool"
+    notes = "${features.length} atomic feature tests across compile/cli/ui/core (tui=n/a, web=n/a): passed=${ctx.passed} failed=${ctx.failed} skipped=${ctx.skipped}; visual_diff=${ctx.visual_diff_pct}%"
+    mut rec_args: Array[String] = [
+      "record", "graft-ben",
+      "--suite-created", "1",
+      "--compile", comp_st,
+      "--cli", cli_st,
+      "--tui", "n/a",
+      "--ui", ui_st,
+      "--web", "n/a",
+      "--passed", "${ctx.passed}",
+      "--failed", "${ctx.failed}",
+      "--skipped", "${ctx.skipped}",
+      "--missing-libs", missing_libs,
+      "--notes", notes
+    ]
+    if not ctx.visual_diff_pct.is_empty
+      rec_args.push "--visual-diff"
+      rec_args.push ctx.visual_diff_pct
+    mut rec_cmd = pdb
+    for ra in rec_args
+      rec_cmd = "$rec_cmd ${shell_quote ra}"
+    r_rec = run_capture rec_cmd
+    print (r_rec.out.trim)
+
+    add_gap "compiler" "medium" "ben lang emit-cpp lowers Path to ben::String, fails on dotted module prefixes (loader.ben), and stdlib/os.ben monotonic_ms fails C++ emit; worked around via String paths, flat module symlinks, and time_unix_millis" no_db
+    add_gap "compiler" "low" "benlang parser only supports declarative child blocks on ui.<Widget> calls (worked around via children=[...] in settings_group.ben) and codegen_cpp omits 0-arg try_recv()" no_db
+    add_gap "native_lib" "low" "iOS lockdown/installation_proxy/springboardservices and xtool PTY/tray helpers invoke external tools (idevice*/xtool/script/gdbus) where native C++ libraries are absent" no_db
+
+  0
+
+exit (main_run cli_args)

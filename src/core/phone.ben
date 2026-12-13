@@ -1,0 +1,48 @@
+## Direct 1-to-1 port of graft/core/src/phone.rs
+## iPhone queries (device name, connected UDIDs, installed user apps, uninstall).
+import string
+import process
+
+def phone_name udid:String -> String
+  out = (process.run_cmd "idevicename" ["-u", udid]) ?? ""
+  t = out.trim
+  if t.is_empty
+    return udid
+  t
+
+def phone_connected_udids -> Array[String]
+  mut out: Array[String] = []
+  raw = (process.run_cmd "idevice_id" ["-l"]) ?? ""
+  for line in raw.lines
+    t = line.trim
+    if not t.is_empty
+      out.push t
+  out
+
+def phone_user_apps udid:String usb:bool -> Array[String]
+  mut args: Array[String] = ["-u", udid]
+  if not usb
+    args.push "-n"
+  args.push "list"
+  args.push "--user"
+  raw = (process.run_cmd "ideviceinstaller" args) ?? ""
+  mut ids: Array[String] = []
+  for line in raw.lines
+    t = line.trim
+    if t.is_empty or (t.starts_with "CFBundleIdentifier") or (t.starts_with "Total:")
+      continue
+    parts = t.split ","
+    if not parts.is_empty
+      bid = parts[0].trim
+      if not bid.is_empty
+        ids.push bid
+  ids
+
+def phone_uninstall udid:String usb:bool bundle_id:String -> bool
+  mut args: Array[String] = ["-u", udid]
+  if not usb
+    args.push "-n"
+  args.push "uninstall"
+  args.push bundle_id
+  r = process.run_cmd "ideviceinstaller" args
+  not r.is_err

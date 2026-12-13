@@ -1,0 +1,44 @@
+## Direct 1-to-1 port of graft/qml/Theme.qml
+import ui
+
+struct GraftTheme
+  dark: bool
+  window: Color
+  card_bg: Color
+  card_border: Color
+  fg: Color
+  fg_secondary: Color
+  fg_muted: Color
+  green: Color
+  accent: Color
+
+def dark -> GraftTheme
+  GraftTheme {
+    dark: true,
+    window: ui.rgb 30 30 32,
+    card_bg: ui.rgb 38 38 40,
+    card_border: ui.rgb 58 58 62,
+    fg: ui.rgb 245 245 247,
+    fg_secondary: ui.rgb 156 156 162,
+    fg_muted: ui.rgb 142 142 147,
+    green: ui.rgb 48 209 88,
+    accent: ui.rgb 10 132 255,
+  }
+
+def light -> GraftTheme
+  GraftTheme {
+    dark: false,
+    window: ui.rgb 242 242 247,
+    card_bg: ui.rgb 255 255 255,
+    card_border: ui.rgb 216 216 222,
+    fg: ui.rgb 28 28 30,
+    fg_secondary: ui.rgb 99 99 102,
+    fg_muted: ui.rgb 142 142 147,
+    green: ui.rgb 36 138 61,
+    accent: ui.rgb 0 122 255,
+  }
+
+def for_mode is_dark:bool -> GraftTheme
+  if is_dark
+    return dark
+  light

@@ -1,0 +1,682 @@
+## Auto-ported from Main.qml via ben-port (QML -> BenUI).
+import ui
+
+# qml_import QtQuick
+# qml_import QtQuick . Controls . Basic
+# qml_import QtQuick . Layouts
+# qml_import Qt . labs . platform as Platform
+# qml_import Graft
+# qml:Main.qml:11 (ApplicationWindow)
+ui.Window
+  id = win
+  width = 560
+  height = 760
+  minimumWidth = 480
+  minimumHeight = 560
+  title = "graft"
+  visible = false
+  color = Theme.window
+  font.family = Theme.family
+  font.pixelSize = Theme.body
+  testing: bool = graft.env("GRAFT_TEST") != = "" or graft.env("GRAFT_SCREENSHOT") != = ""
+  mut st: Any = ({ }
+  phones: Any = st.phones or[]
+  cfg: Any = st.config or { }
+  appName: String = st.app or "the app"
+  running: bool = !!st.running
+  plugged: Any = phones.filter(p => p.attached)
+  remindHours: i64 = cfg.remindHours or 36
+  apps: Any = st.apps or[]
+  installs: Any = phones.reduce((all, p) => all.concat((p.apps or[]).filter(a => a.enabled != = false).map(a => Object.assign({ phone : p }
+  activeApps: Any = apps.filter(a => a.enabled != = false)
+  signInNeeded: bool = installs.some(a => a.lastErrorKind == = "signIn")
+  warn: bool = signInNeeded or installs.some(a => a.expired or(a.hoursLeft >= 0 and a.hoursLeft < remindHours))
+  mut logText: String = ""
+  mut quitting: bool = false
+  caution: String = "#ff9f0a"
+  icons: String = graft.env("GRAFT_ICONS") ? "file://" + graft.env("GRAFT_ICONS") : ""
+  # qml:Main.qml:43 (Graft)
+  ui.Graft
+    id = graft
+    onStateJsonChanged = win.st = JSON.parse(stateJson)
+    onLogLine = line => { win.logText =(win.logText + line + "\n").slice(- 60000) }
+    onShowRequested = win.showWindow()
+  Component.onCompleted = { try { Theme.hearth = JSON.parse(graft.env("GRAFT_HEARTH") or "{}") or { } } catch(e) { } const forced = graft.env("GRAFT_THEME") if(forced) Theme.mode = forced graft.setIconTheme(Theme.dark) graft.start() win.logText =(st.log or[]).join("\n") +((st.log or[]).length ? "\n" : "") if(testing or graft.env("GRAFT_BACKGROUND") == = "") showWindow() if(graft.env("GRAFT_SCREENSHOT") != = "") shotTimer.start() }
+  # qml:Main.qml:60 (Timer)
+  ui.Timer
+    id = shotTimer
+    interval = 900
+    onTriggered = { graft.grabWindows(graft.env("GRAFT_SCREENSHOT")); Qt.quit() }
+  # qml:Main.qml:66
+  def showWindow -> Any
+    { win.show(); win.raise(); win.requestActivate() }
+  onClosing = close => { if(!quitting and !testing) { close.accepted = false; win.hide() } }
+  # qml:Main.qml:69
+  def quitApp -> Any
+    { quitting = true; Qt.quit() }
+  # qml:Main.qml:71
+  def summary -> Any
+    { if(running and st.removing) return "Removing " +(st.runningApp or "the app") + "…" +(st.queued ? " (" + st.queued + " more waiting)" : "") if(running) return "Installing " +(st.runningApp or appName) + "… " +(st.stage or "") +(st.percent ? " " + st.percent + "%" : "") +(st.queued ? " (" + st.queued + " more waiting)" : "") if(!phones.length) return "Plug your iPhone in to install " + appName if(!apps.length) return "Add an xtool project in graft's settings" if(!activeApps.length) return "Every app is switched off in Settings" const p = plugged.length ? plugged[0] : phones[0] const list =(p.apps or[]).filter(a => a.enabled != = false) if(list.some(a => a.lastErrorKind == = "signIn")) return "Sign in to Apple again to keep " + appName + " installed" const missing = list.filter(a => !a.installedAt) if(missing.length) return missing.map(a => a.app).join(", ") +(missing.length > 1 ? " aren't" : " isn't") + " on " + p.name + " yet" const expired = list.filter(a => a.expired) if(expired.length) return expired.map(a => a.app).join(", ") + " expired on " + p.name + ". Plug it in" const first = list.slice().sort((a, b) => a.expiresAt - b.expiresAt)[0] return(list.length > 1 ? "Apps on " + p.name + " work until " : first.app + " on " + p.name + " works until ") + first.expiresDate }
+  # qml:Main.qml:90
+  def saveConfig changes:Any -> Any
+    { graft.saveConfig(JSON.stringify(Object.assign({ }, cfg, changes))) }
+  # qml:Main.qml:94 (Platform.SystemTrayIcon)
+  ui.Platform.SystemTrayIcon
+    id = tray
+    visible = !win.testing
+    icon.source = win.icons ? win.icons +(win.running ? "/graft-tray-busy-symbolic.svg" : win.warn ? "/graft-tray-warning-symbolic.svg" : "/graft-tray-symbolic.svg") : ""
+    tooltip = "graft: " + win.summary()
+    onActivated = reason => { if(reason == = Platform.SystemTrayIcon.Trigger) { if(win.visible and win.active) win.hide() else win.showWindow() } }
+    menu = Platform.Menu { Platform.MenuItem { text : win.summary(); enabled : false } Platform.MenuSeparator { } Platform.MenuItem { text : win.running ? "Installing…" : "Install " + win.appName + " Now" enabled : !win.running and win.plugged.length > 0 and win.activeApps.length > 0 onTriggered : graft.installNow("") } Platform.MenuItem { text : "Open graft"; onTriggered : win.showWindow() } Platform.MenuItem { text : "Sign In to Apple…"; onTriggered : graft.signIn() } Platform.MenuSeparator { } Platform.MenuItem { text : "Quit graft"; onTriggered : win.quitApp() } }
+  Group:
+    # qml:Main.qml:122 (Rectangle)
+    ui.Rect
+      mut rows: Any = col.data
+      Layout.fillWidth = true
+      implicitHeight = col.implicitHeight
+      radius = Theme.glassRadius
+      color = Theme.dark ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.035)
+      border.width = 1
+      border.color = Theme.separator
+      # qml:Main.qml:130 (ColumnLayout)
+      ui.Column
+        id = col
+        anchors.left = parent.left
+        anchors.right = parent.right
+        spacing = 0
+  Row_:
+    # qml:Main.qml:133 (Item)
+    ui.Box
+      id = row
+      mut title: String = ""
+      mut detail: String = ""
+      mut last: bool = false
+      mut control: Any = slot.data
+      Layout.fillWidth = true
+      implicitHeight = Math.max(Math.round(44 * Theme.pt), texts.implicitHeight + 20, slot.implicitHeight + 16)
+      # qml:Main.qml:141 (ColumnLayout)
+      ui.Column
+        id = texts
+        anchors.left = parent.left
+        anchors.leftMargin = 14
+        anchors.right = slot.left
+        anchors.rightMargin = 12
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 2
+        # qml:Main.qml:149 (GLabel)
+        ui.GLabel
+          text = row.title
+          Layout.fillWidth = true
+        # qml:Main.qml:150 (GLabel)
+        ui.GLabel
+          visible = row.detail != = ""
+          text = row.detail
+          Layout.fillWidth = true
+          font.pixelSize = Theme.small
+          color = Theme.fgSecondary
+          wrapMode = Text.WordWrap
+          elide = Text.ElideNone
+      # qml:Main.qml:160 (Row)
+      ui.Row
+        id = slot
+        anchors.right = parent.right
+        anchors.rightMargin = 12
+        anchors.verticalCenter = parent.verticalCenter
+        spacing = 6
+      # qml:Main.qml:167 (Rectangle)
+      ui.Rect
+        visible = !row.last
+        anchors.left = parent.left
+        anchors.leftMargin = 14
+        anchors.right = parent.right
+        anchors.rightMargin = 14
+        anchors.bottom = parent.bottom
+        height = 1
+        color = Theme.separator
+  SectionTitle:
+    # qml:Main.qml:176 (GLabel)
+    ui.GLabel
+      Layout.topMargin = 6
+      Layout.leftMargin = 4
+      font.pixelSize = Theme.small
+      font.weight = Font.DemiBold
+      color = Theme.fgSecondary
+  Stepper:
+    # qml:Main.qml:184 (Rectangle)
+    ui.Rect
+      id = sp
+      mut value: i64 = 0
+      mut from: i64 = 1
+      mut to: i64 = 100
+      mut step: i64 = 1
+      mut unit: String = ""
+      mut tip: String = ""
+      # signal changed(int v)
+      implicitWidth = Math.round(132 * Theme.pt)
+      implicitHeight = Theme.controlHeight
+      radius = height / 2
+      color = Theme.field
+      # qml:Main.qml:197
+      def set v:Any -> Any
+        { v = Math.max(from, Math.min(to, v)); if(v != = value) changed(v) }
+      # qml:Main.qml:198 (GButton)
+      ui.GButton
+        id = minus
+        anchors.left = parent.left
+        anchors.verticalCenter = parent.verticalCenter
+        capsule = true
+        text = "−"
+        enabled = sp.value > sp.from
+        onClicked = sp.set(sp.value - sp.step)
+        tip = "Less"
+      # qml:Main.qml:199 (GLabel)
+      ui.GLabel
+        anchors.centerIn = parent
+        text = sp.value +(sp.unit ? " " + sp.unit : "")
+        font.features = { "tnum" : 1 }
+      # qml:Main.qml:200 (GButton)
+      ui.GButton
+        anchors.right = parent.right
+        anchors.verticalCenter = parent.verticalCenter
+        capsule = true
+        text = "+"
+        enabled = sp.value < sp.to
+        onClicked = sp.set(sp.value + sp.step)
+        tip = "More"
+      # qml:Main.qml:201 (HoverHandler)
+      ui.HoverHandler
+        id = spHover
+      # qml:Main.qml:202 (GTip)
+      ui.GTip
+        visible = spHover.hovered and sp.tip != = "" and !minus.hovered
+        text = sp.tip
+  Pill:
+    # qml:Main.qml:205 (Rectangle)
+    ui.Rect
+      id = pill
+      mut text: Any = pillLabel.text
+      mut tone: String = Theme.fgSecondary
+      mut tip: String = ""
+      # qml:Main.qml:210 (HoverHandler)
+      ui.HoverHandler
+        id = pillHover
+      # qml:Main.qml:211 (GTip)
+      ui.GTip
+        visible = pillHover.hovered and pill.tip != = ""
+        text = pill.tip
+      implicitWidth = pillLabel.implicitWidth + 16
+      implicitHeight = pillLabel.implicitHeight + 6
+      radius = height / 2
+      color = Qt.rgba(tone.r, tone.g, tone.b, 0.16)
+      # qml:Main.qml:216 (GLabel)
+      ui.GLabel
+        id = pillLabel
+        anchors.centerIn = parent
+        font.pixelSize = Theme.small
+        font.weight = Font.Medium
+        color = parent.tone
+  # qml:Main.qml:219 (Flickable)
+  ui.Scroll
+    id = page
+    anchors.fill = parent
+    contentWidth = width
+    contentHeight = body.implicitHeight + 40
+    boundsBehavior = Flickable.StopAtBounds
+    clip = true
+    ScrollBar.vertical:
+      # qml:Main.qml:226 (GScrollBar)
+      ui.GScrollBar
+    # qml:Main.qml:228 (ColumnLayout)
+    ui.Column
+      id = body
+      y = 0.001
+      x = 24
+      width = page.width - 48
+      spacing = 10
+      # qml:Main.qml:238 (RowLayout)
+      ui.Row
+        Layout.fillWidth = true
+        Layout.topMargin = 22
+        Layout.bottomMargin = 6
+        spacing = 14
+        # qml:Main.qml:243 (Image)
+        ui.Image
+          source = win.icons ? win.icons + "/graft.svg" : ""
+          sourceSize = Qt.size(64, 64)
+          Layout.preferredWidth = 64
+          Layout.preferredHeight = 64
+        # qml:Main.qml:249 (ColumnLayout)
+        ui.Column
+          Layout.fillWidth = true
+          spacing = 3
+          # qml:Main.qml:252 (GLabel)
+          ui.GLabel
+            text = "graft"
+            font.pixelSize = Theme.large
+            font.weight = Font.Bold
+          # qml:Main.qml:253 (GLabel)
+          ui.GLabel
+            Layout.fillWidth = true
+            text = "Keeps " + win.appName + " on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls " +(win.apps.length > 1 ? "each app" : "it") + " before the free 7-day signing runs out, and whenever " +(win.apps.length > 1 ? "its project" : "the project") + " changes."
+            color = Theme.fgSecondary
+            font.pixelSize = Theme.small
+            wrapMode = Text.WordWrap
+            elide = Text.ElideNone
+        # qml:Main.qml:262 (GButton)
+        ui.GButton
+          Layout.alignment = Qt.AlignTop
+          text = "?"
+          capsule = true
+          flat = false
+          tip = "How graft works (F1)"
+          onClicked = helpPopup.open()
+      # qml:Main.qml:271 (Shortcut)
+      ui.Shortcut
+        sequence = "F1"
+        onActivated = helpPopup.open()
+      # qml:Main.qml:274 (Group)
+      ui.Group
+        visible = !win.testing and win.st.usbmuxd == = false
+        # qml:Main.qml:276 (Row_)
+        ui.Row_
+          last = true
+          title = "Can't see USB devices"
+          detail = "graft talks to iPhones through usbmuxd (" +(win.st.socket or "") + "), which isn't answering. On NixOS turn on services.usbmuxd.enable and rebuild."
+      # qml:Main.qml:282 (Group)
+      ui.Group
+        visible = win.signInNeeded
+        # qml:Main.qml:284 (Row_)
+        ui.Row_
+          last = true
+          title = "Apple wants you to sign in again"
+          detail = "graft can't sign " + win.appName + " until you sign in with your Apple ID password and the code Apple sends. It retries by itself afterwards."
+          # qml:Main.qml:288 (PushButton)
+          ui.PushButton
+            primary = true
+            text = "Sign In…"
+            tip = "Opens a terminal running xtool's sign-in"
+            onClicked = graft.signIn()
+      # qml:Main.qml:293 (Group)
+      ui.Group
+        visible = win.phones.length == = 0
+        # qml:Main.qml:295 (Row_)
+        ui.Row_
+          last = true
+          title = "No iPhone yet"
+          detail = "Plug your iPhone into this computer with a USB cable and unlock it (the first time, tap Trust on the phone). graft then installs " + win.appName + " by itself."
+      # qml:Main.qml:301 (Repeater)
+      ui.List
+        model = win.phones
+        delegate:
+          # qml:Main.qml:303 (Group)
+          ui.Group
+            id = card
+            mut modelData: Any = None
+            p: Any = modelData
+            # qml:Main.qml:307 (ColumnLayout)
+            ui.Column
+              Layout.fillWidth = true
+              Layout.margins = 16
+              spacing = 12
+              # qml:Main.qml:311 (RowLayout)
+              ui.Row
+                Layout.fillWidth = true
+                spacing = 12
+                # qml:Main.qml:314 (GIcon)
+                ui.GIcon
+                  name = "phone|smartphone|phone-symbolic"
+                  size = 32
+                  tint = Theme.fgSecondary
+                # qml:Main.qml:315 (GLabel)
+                ui.GLabel
+                  text = p.name
+                  font.pixelSize = Theme.title
+                  font.weight = Font.DemiBold
+                  Layout.fillWidth = true
+                # qml:Main.qml:316 (Pill)
+                ui.Pill
+                  text = p.via == = "usb" ? "Plugged in" : p.via == = "wifi" ? "On Wi-Fi" : "Not connected"
+                  tone = p.attached ? Theme.good : Theme.fgSecondary
+                  tip = p.via == = "wifi" ? "Not plugged in, but on this network: graft installs over Wi-Fi" : p.attached ?
+                  Connected by USB cable = win.cfg.wifi != = false and !p.wifiEnabled ? "Plug it in once and graft can also install over Wi-Fi from then on" : "Plug it in, or bring it onto this Wi-Fi"
+              # qml:Main.qml:325 (GLabel)
+              ui.GLabel
+                visible = !(p.apps or[]).length
+                text = "No projects yet: add one in Settings."
+                color = Theme.fgSecondary
+                font.pixelSize = Theme.small
+              # qml:Main.qml:332 (Repeater)
+              ui.List
+                model = (p.apps or[]).filter(x => x.allowed != = false)
+                delegate:
+                  # qml:Main.qml:335 (ColumnLayout)
+                  ui.Column
+                    id = appRow
+                    mut modelData: Any = None
+                    a: Any = modelData
+                    soon: bool = a.hoursLeft >= 0 and a.hoursLeft < win.remindHours
+                    tone: String = a.expired ? Theme.danger : soon ? win.caution :(Theme.dark ? Theme.good : "#248a3d")
+                    info: Any = win.apps.find(x => x.project == = a.project) or { }
+                    off: bool = a.enabled == = false
+                    Layout.fillWidth = true
+                    spacing = 6
+                    # qml:Main.qml:345 (RowLayout)
+                    ui.Row
+                      Layout.fillWidth = true
+                      spacing = 8
+                      # qml:Main.qml:348 (GLabel)
+                      ui.GLabel
+                        Layout.fillWidth = true
+                        text = a.removing ? "Removing " + a.app + "…" : off ? a.app +
+                         is switched off = a.installing ? "Installing " + a.app + "…" : !a.installedAt ? a.app +
+                         isn't installed yet = a.expired ? a.app + " expired " + a.expiresText : a.app + " works until " + a.expiresDate
+                        font.weight = Font.Medium
+                        color = a.installing or a.removing ? Theme.fg : off ? Theme.fgSecondary : a.installedAt ? appRow.tone : Theme.fgSecondary
+                      # qml:Main.qml:359 (GButton)
+                      ui.GButton
+                        visible = p.attached and !off
+                        text = a.queued ? "Waiting" : "Install"
+                        capsule = true
+                        flat = false
+                        enabled = !a.installing and !a.queued
+                        tip = a.queued ? a.app + " installs after the one running now" : "Build " + a.app + " and install it on " + p.name + " now"
+                        onClicked = graft.installOn(p.udid, a.project)
+                      # qml:Main.qml:368 (GSwitch)
+                      ui.GSwitch
+                        visible = a.globallyEnabled != = false
+                        checked = a.phoneOn != = false
+                        tip = checked ? "On: kept on " + p.name + ". Turn off to remove " + a.app + " from " + p.name + " only" : "Off for " + p.name + ". Turn on to install " + a.app + " there"
+                        onToggled = graft.setPhoneApp(p.udid, a.project, checked)
+                    # qml:Main.qml:377 (Rectangle)
+                    ui.Rect
+                      Layout.fillWidth = true
+                      implicitHeight = 6
+                      radius = 3
+                      color = Theme.field
+                      visible = !off and(a.installing or a.installedAt > 0)
+                      # qml:Main.qml:383 (Rectangle)
+                      ui.Rect
+                        height = parent.height
+                        radius = 3
+                        color = a.installing ? Theme.accent : appRow.tone
+                        width = parent.width *(a.installing ?(win.st.percent or 0) / 100 : Math.max(0, Math.min(1, a.hoursLeft / 168))) Behavior on
+                        width:
+                          duration = Theme.normal
+                # qml:Main.qml:392 (GLabel)
+                ui.GLabel
+                  Layout.fillWidth = true
+                  font.pixelSize = Theme.small
+                  color = Theme.fgSecondary
+                  wrapMode = Text.WordWrap
+                  elide = Text.ElideNone
+                  text = a.removing ? "Taking it off " + p.name + " · keep the phone plugged in" : off ?(a.queued ? "Removed after the job running now." : a.installedAt ? "Removed from " + p.name + " when it's connected." : a.globallyEnabled == = false ? "Not on " + p.name + ". Switch it on in Settings to install it." : "Switched off for " + p.name + ".") : a.installing ?(win.st.stage or "Starting") +(win.st.percent ? " · " + win.st.percent + "%" : "") +
+                   · keep the phone plugged in = !a.installedAt ?(a.queued ? "Installs after the one running now." : p.attached ? "Choose Install, or wait: graft installs by itself." : "Plug it in to install.") :(a.expired ? "Plug it in to reinstall. " : a.expiresText.charAt(0).toUpperCase() + a.expiresText.slice(1) + " · ") + "installed " + a.installedText +(!a.buildId ? "" : a.upToDate ? " · up to date" : " · the project has changed since") +(a.queued ? " · install waiting" : "")
+                # qml:Main.qml:411 (GLabel)
+                ui.GLabel
+                  visible = a.lastError != = "" and a.lastErrorKind != = "signIn" and !a.installing and !a.removing and(off == =(a.lastErrorKind == = "remove"))
+                  Layout.fillWidth = true
+                  font.pixelSize = Theme.small
+                  color = Theme.danger
+                  wrapMode = Text.WordWrap
+                  elide = Text.ElideNone
+                  text = "Last try " + a.lastAttemptText + " failed: " + a.lastError
+            # qml:Main.qml:423 (ColumnLayout)
+            ui.Column
+              Layout.fillWidth = true
+              visible = win.cfg.webclips != = false and(p.webclips or[]).length > 0
+              spacing = 4
+              # qml:Main.qml:427 (GLabel)
+              ui.GLabel
+                Layout.fillWidth = true
+                text = "Web apps"
+                font.weight = Font.Medium
+              # qml:Main.qml:432 (GLabel)
+              ui.GLabel
+                Layout.fillWidth = true
+                font.pixelSize = Theme.small
+                color = Theme.fgSecondary
+                wrapMode = Text.WordWrap
+                elide = Text.ElideNone
+                text = p.webclipsInstalled ? "In the \"" +(win.cfg.webclipFolder or "Web Apps") + "\" folder on " + p.name + "'s Home Screen." : p.webclipsSent ? "Sent: on " + p.name +
+                 open Settings › Profile Downloaded › Install. = "Sent when " + p.name + " is connected."
+              # qml:Main.qml:442 (Flow)
+              ui.Flow
+                Layout.fillWidth = true
+                spacing = 14
+                # qml:Main.qml:445 (Repeater)
+                ui.List
+                  model = p.webclips or[]
+                  delegate:
+                    # qml:Main.qml:447 (RowLayout)
+                    ui.Row
+                      mut modelData: Any = None
+                      spacing = 6
+                      # qml:Main.qml:450 (GSwitch)
+                      ui.GSwitch
+                        checked = modelData.on
+                        tip = checked ? modelData.label + " is on " + p.name + "'s Home Screen. Turn off to leave it off (" + p.name + " then installs the changed profile in Settings)" : "Turn on to add " + modelData.label + " to " + p.name + "'s Home Screen"
+                        onToggled = graft.setPhoneWebclip(p.udid, modelData.label, checked)
+                      # qml:Main.qml:456 (GLabel)
+                      ui.GLabel
+                        text = modelData.label
+    # qml:Main.qml:465 (RowLayout)
+    ui.Row
+      Layout.fillWidth = true
+      Layout.topMargin = 2
+      spacing = 8
+      # qml:Main.qml:469 (PushButton)
+      ui.PushButton
+        primary = true
+        text = win.running ?(win.st.removing ? "Removing…" : "Installing…") : win.activeApps.length > 1 ? "Install All Now" : "Install Now"
+        enabled = !win.running and win.plugged.length > 0 and win.activeApps.length > 0
+        tip = win.plugged.length ? "Build " + win.appName + " and install " +(win.activeApps.length > 1 ? "them, one after another," : "it") + " on the phone now" : "Plug your iPhone in first"
+        onClicked = graft.installNow("")
+      # qml:Main.qml:476 (PushButton)
+      ui.PushButton
+        text = "Sign In to Apple…"
+        tip = "Sign in with your Apple ID again (when Apple asks for it)"
+        onClicked = graft.signIn()
+      # qml:Main.qml:481 (Item)
+      ui.Box
+        Layout.fillWidth = true
+      # qml:Main.qml:482 (PushButton)
+      ui.PushButton
+        text = "Logs"
+        tip = "Open the folder with every install's full output"
+        onClicked = graft.openLogs()
+    # qml:Main.qml:490 (SectionTitle)
+    ui.SectionTitle
+      text = "Settings"
+    # qml:Main.qml:491 (Group)
+    ui.Group
+      # qml:Main.qml:492 (Repeater)
+      ui.List
+        model = win.apps
+        delegate:
+          # qml:Main.qml:494 (Row_)
+          ui.Row_
+            mut modelData: Any = None
+            title = modelData.name
+            detail = modelData.path +(modelData.enabled == = false ? " · switched off" : "")
+            # qml:Main.qml:498 (GSwitch)
+            ui.GSwitch
+              anchors.verticalCenter = parent.verticalCenter
+              checked = modelData.enabled != = false
+              tip = checked ? "On: kept installed. Turn off to remove " + modelData.name + " from your iPhone (now if it's plugged in, else next time)" : "Off: not installed. Turn on to install " + modelData.name + " on your iPhone now"
+              onToggled = graft.setEnabled(modelData.project, checked)
+            # qml:Main.qml:505 (PushButton)
+            ui.PushButton
+              text = "Remove"
+              tip = "Stop keeping " + modelData.name + " installed (it stays on the phone until it expires)"
+              onClicked = win.saveConfig({ projects :(win.cfg.projects or[]).filter(p => p != = modelData.project) }
+      # qml:Main.qml:512 (Row_)
+      ui.Row_
+        title = win.apps.length ? "Add another app" : "Project"
+        detail = "An xtool project folder (it has an xtool.yml). Each is installed on its own, one at a time."
+        # qml:Main.qml:515 (PushButton)
+        ui.PushButton
+          text = "Add…"
+          tip = "Pick an xtool project folder to keep installed too"
+          onClicked = folderDialog.open()
+      # qml:Main.qml:517 (Row_)
+      ui.Row_
+        title = "Install when plugged in"
+        detail = "And again whenever the project changes while the phone stays plugged in."
+        # qml:Main.qml:520 (GSwitch)
+        ui.GSwitch
+          checked = win.cfg.automatic != = false
+          tip = "Off: graft only installs when you choose Install Now"
+          onToggled = win.saveConfig({ automatic : checked }
+      # qml:Main.qml:526 (Row_)
+      ui.Row_
+        title = "Install over Wi-Fi"
+        detail = win.st.netmuxd == = false and win.cfg.wifi != = false ?
+        netmuxd isn't running, so only USB works right now. = "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first."
+        # qml:Main.qml:531 (GSwitch)
+        ui.GSwitch
+          checked = win.cfg.wifi != = false
+          tip = "Off: only install over the USB cable"
+          onToggled = win.saveConfig({ wifi : checked }
+      # qml:Main.qml:537 (Row_)
+      ui.Row_
+        title = "Home Screen web apps"
+        detail = "Icons for each app's web version (listed in the project's .graft-webclips), in one Home Screen folder. graft sends them when the phone connects; install them once in the phone's Settings."
+        # qml:Main.qml:540 (GSwitch)
+        ui.GSwitch
+          checked = win.cfg.webclips != = false
+          tip = "Off: graft doesn't send the web app icons"
+          onToggled = win.saveConfig({ webclips : checked }
+      # qml:Main.qml:546 (Row_)
+      ui.Row_
+        visible = win.cfg.webclips != = false
+        title = "Web apps folder"
+        detail = "The Home Screen folder's name."
+        # qml:Main.qml:550 (GField)
+        ui.GField
+          width = Math.round(200 * Theme.pt)
+          text = win.cfg.webclipFolder or "Web Apps"
+          tip = "Name of the Home Screen folder for the web app icons"
+          onEditingFinished = if(text.trim() != = "" and text.trim() != = win.cfg.webclipFolder) win.saveConfig({ webclipFolder : text.trim() }
+      # qml:Main.qml:557 (Row_)
+      ui.Row_
+        title = "Reinstall after"
+        detail = "Signing lasts 7 days; reinstalling daily keeps a full week ahead."
+        # qml:Main.qml:560 (Stepper)
+        ui.Stepper
+          value = win.cfg.refreshAfterHours or 20
+          from = 1
+          to = 160
+          step = 1
+          unit = "hours"
+          tip = "How old the last install must be before plugging in reinstalls it"
+          onChanged = v => win.saveConfig({ refreshAfterHours : v }
+      # qml:Main.qml:567 (Row_)
+      ui.Row_
+        title = "Remind me"
+        detail = "When the app is this close to expiring and the phone isn't plugged in."
+        # qml:Main.qml:570 (Stepper)
+        ui.Stepper
+          value = win.remindHours
+          from = 1
+          to = 160
+          step = 1
+          unit = "hours"
+          tip = "Hours before the app stops opening"
+          onChanged = v => win.saveConfig({ remindHours : v }
+      # qml:Main.qml:577 (Row_)
+      ui.Row_
+        last = true
+        title = "Build"
+        detail = "Release runs faster on the phone; debug builds faster here."
+        # qml:Main.qml:581 (GCombo)
+        ui.GCombo
+          width = Math.round(110 * Theme.pt)
+          model = ["release", "debug"]
+          currentIndex = win.cfg.configuration == = "debug" ? 1 : 0
+          tip = "xtool's build configuration"
+          onActivated = win.saveConfig({ configuration : currentText }
+    # qml:Main.qml:592 (SectionTitle)
+    ui.SectionTitle
+      text = "Activity"
+    # qml:Main.qml:593 (Rectangle)
+    ui.Rect
+      Layout.fillWidth = true
+      Layout.preferredHeight = Math.round(170 * Theme.pt)
+      radius = Theme.glassRadius
+      color = Theme.dark ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(0, 0, 0, 0.035)
+      border.width = 1
+      border.color = Theme.separator
+      # qml:Main.qml:600 (Flickable)
+      ui.Scroll
+        id = logView
+        anchors.fill = parent
+        anchors.margins = 10
+        contentWidth = width
+        contentHeight = logLabel.implicitHeight
+        clip = true
+        boundsBehavior = Flickable.StopAtBounds
+        ScrollBar.vertical:
+          # qml:Main.qml:608 (GScrollBar)
+          ui.GScrollBar
+        onContentHeightChanged = contentY = Math.max(0, contentHeight - height)
+        # qml:Main.qml:610 (TextEdit)
+        ui.TextEdit
+          id = logLabel
+          width = logView.width
+          readOnly = true
+          selectByMouse = true
+          text = win.logText.length ? win.logText.trim() : "Nothing yet."
+          color = win.logText.length ? Theme.fg : Theme.fgTertiary
+          font.family = Theme.mono
+          font.pixelSize = Theme.caption
+          wrapMode = TextEdit.Wrap
+          renderType = Text.NativeRendering
+          selectionColor = Theme.accent
+# qml:Main.qml:628 (Platform.FolderDialog)
+ui.Platform.FolderDialog
+  id = folderDialog
+  title = "Add an xtool project"
+  onAccepted = { const path = decodeURIComponent(folder.toString().replace(/ ^ file : \ / \ const list =(win.cfg.projects or[]).filter(p => p != = path) win.saveConfig({ projects : list.concat([path]) }) }
+# qml:Main.qml:638 (Popup)
+ui.Dialog
+  id = helpPopup
+  anchors.centerIn = Overlay.overlay
+  width = Math.min(win.width - 48, 460)
+  modal = true
+  padding = 20
+  Overlay.modal:
+    # qml:Main.qml:644 (Rectangle)
+    ui.Rect
+      color = Qt.rgba(0, 0, 0, 0.35)
+  background:
+    # qml:Main.qml:645 (Rectangle)
+    ui.Rect
+      radius = Theme.windowRadius
+      color = Theme.glassMenu
+      border.color = Theme.glassEdge
+      border.width = 1
+  contentItem:
+    # qml:Main.qml:646 (ColumnLayout)
+    ui.Column
+      spacing = 12
+      # qml:Main.qml:648 (GLabel)
+      ui.GLabel
+        text = "How graft works"
+        font.pixelSize = Theme.title
+        font.weight = Font.DemiBold
+      # qml:Main.qml:649 (GLabel)
+      ui.GLabel
+        Layout.fillWidth = true
+        wrapMode = Text.WordWrap
+        elide = Text.ElideNone
+        textFormat = Text.StyledText
+        lineHeight = 1.15
+        text = "A free Apple ID signs apps for <b>7 days</b>; after that the app won't open until it's installed again.<br><br>" + "graft watches for your iPhone on USB and on Wi-Fi. When it's plugged in (or on this network, once it has been plugged in once), every app (" + win.appName + ") installed more than " +(win.cfg.refreshAfterHours or 20) + " hours ago is built with xtool and installed again, one at a time.<br><br>" + "While the phone is plugged in, any change to a project (a saved edit or a commit) installs that app a few seconds later.<br><br>" + "Each app has a switch in Settings. Turn it off and graft takes the app off your iPhone (right away if it's plugged in, else next time); turn it on and graft installs it right away.<br><br>" + "If the phone hasn't been plugged in and the app is about to expire, graft reminds you. When Apple asks for your password again, graft tells you and <b>Sign In to Apple…</b> opens a terminal for it.<br><br>" + "Closing the window keeps graft running in the tray."
+      # qml:Main.qml:663 (PushButton)
+      ui.PushButton
+        primary = true
+        text = "Done"
+        Layout.alignment = Qt.AlignRight
+        onClicked = helpPopup.close()
+# qml:Main.qml:666 (})
+ui.}

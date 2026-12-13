@@ -1,0 +1,120 @@
+## Auto-ported from bridge.rs via ben-port (Rust -> BenLang).
+## Preserves 100% of original logic; fill missing shims/deps iteratively.
+import ansi
+import rs_compat
+import unicode_width
+from rs_compat import stdout, stdin, Instant_now, now, var, String_from, String_new, String_as_str, PathBuf_new, unix_epoch, UNIX_EPOCH, temp_dir, null, piped, Value, char_is_whitespace, char_len_utf8, Equal, Less, Greater, into, vars, windows, assert_macro, assert_eq_macro
+
+## The Rust <-> C++/QML boundary: the `Graft` controller QML talks to.
+## 
+## Nothing here waits on usbmuxd, git, xtool or the disk: the engine works
+## on its own threads and answers through `stateJson` and `logLine`.
+# @attr [cxx_qt ::bridge ]
+# --- mod ffi (rs:bridge.rs:7) ---
+# macro include!(...)
+# type QString = String
+# macro include!(...)
+# rs:bridge.rs:15
+def graft_create_app -> i64
+  0
+
+# rs:bridge.rs:16
+def graft_run url:String import_path:String -> i64
+  0
+
+# rs:bridge.rs:17
+def graft_grab_windows path:String -> i64
+  0
+
+# rs:bridge.rs:18
+def graft_set_icon_theme dark:bool -> i64
+  0
+
+# @attr [qobject ]
+# type Graft = GraftRust
+# --- impl Graft (rs:bridge.rs:29) ---
+## A line of xtool output or of what graft did.
+# @attr [qsignal ]
+# rs:bridge.rs:35
+def log_line self:Any line:String -> i64
+  0
+
+## Show the window (a second launch asked).
+# @attr [qsignal ]
+# rs:bridge.rs:38
+def show_requested self:Any -> i64
+  0
+
+## Start watching for phones (once, from the QML).
+# @attr [qinvokable ]
+# rs:bridge.rs:42
+def start self:Any -> i64
+  0
+
+## Install now on the phone plugged in: `project`, or every project
+## when ""; false when no phone is plugged in.
+# @attr [qinvokable ]
+# rs:bridge.rs:46
+def install_now self:Any project:String -> bool
+  0
+
+## Install `project` now on the phone `udid` (only if it belongs there).
+# @attr [qinvokable ]
+# rs:bridge.rs:49
+def install_on self:Any udid:String project:String -> bool
+  0
+
+## Switch `project` on or off for the phone `udid` only.
+# @attr [qinvokable ]
+# rs:bridge.rs:52
+def set_phone_app self:Any udid:String project:String on:bool -> i64
+  0
+
+## Put the web app `label` on, or leave it off, the phone `udid`.
+# @attr [qinvokable ]
+# rs:bridge.rs:55
+def set_phone_webclip self:Any udid:String label:String on:bool -> i64
+  0
+
+## Switch `project` on (install it now) or off (take it off the phones).
+# @attr [qinvokable ]
+# rs:bridge.rs:58
+def set_enabled self:Any project:String on:bool -> i64
+  0
+
+## Save the settings (graft_core::Config as JSON).
+# @attr [qinvokable ]
+# rs:bridge.rs:61
+def save_config self:Any json:String -> i64
+  0
+
+## Open a terminal running xtool's Apple ID sign-in.
+# @attr [qinvokable ]
+# rs:bridge.rs:64
+def sign_in self:Any -> i64
+  0
+
+## Open the folder with every install's full output.
+# @attr [qinvokable ]
+# rs:bridge.rs:67
+def open_logs self:Any -> i64
+  0
+
+## Light or dark theme icons.
+# @attr [qinvokable ]
+# rs:bridge.rs:70
+def set_icon_theme self:Any dark:bool -> i64
+  0
+
+# @attr [qinvokable ]
+# rs:bridge.rs:72
+def env self:Any name:String -> String
+  0
+
+## Test hook: save the windows to `path`.
+# @attr [qinvokable ]
+# rs:bridge.rs:75
+def grab_windows self:Any path:String -> i64
+  0
+
+# use crate::controller::GraftRust

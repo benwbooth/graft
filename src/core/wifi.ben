@@ -1,0 +1,61 @@
+## Direct 1-to-1 port of graft/core/src/wifi.rs
+## Wi-Fi sync via netmuxd Unix socket discovery, background spawn, and lockdown Wi-Fi toggle.
+import env
+import ffi
+import fs
+import net
+import process
+import string
+
+def wifi_system_socket -> String
+  "/var/run/usbmuxd"
+
+def wifi_socket_path -> String
+  rt = env.get "XDG_RUNTIME_DIR" ?? "/tmp"
+  path_join rt "graft-usbmuxd"
+
+def find_netmuxd -> String
+  g = env.get "GRAFT_NETMUXD" ?? ""
+  if not g.is_empty
+    return g
+  ((process.run_sh "command -v netmuxd 2>/dev/null || true") ?? "").trim
+
+def _sleep_ms ms:i64 -> ()
+  if ms <= 0
+    return ()
+  unsafe
+    h = ffi.dlopen ""
+    fn_usleep = ffi.dlsym h "usleep"
+    if fn_usleep != 0
+      _ = ffi.call1 fn_usleep (ms * 1000)
+
+def spawn_netmuxd bin:String -> i64
+  if bin.is_empty
+    return -1
+  sock = wifi_socket_path
+  probe_fd = net.unix_connect sock 200
+  if probe_fd >= 0
+    net.unix_close probe_fd
+  else
+    _ = fs.remove_file sock
+  log_dir = path_join (env.get "XDG_STATE_HOME" ?? (path_join (env.get "HOME" ?? "/tmp") ".local/state")) "graft"
+  _ = fs.mkdir_p log_dir
+  log_file = path_join log_dir "netmuxd.log"
+  cmd = "USBMUXD_SOCKET_ADDRESS='' RUST_LOG=warn '${bin}' --upstream-usbmuxd '${wifi_system_socket}' --socket-path '${sock}' --plist-storage /var/lib/lockdown >/dev/null 2>'${log_file}' &"
+  _ = process.run_sh cmd
+  mut tries: i64 = 0
+  while tries < 50
+    fd = net.unix_connect sock 100
+    if fd >= 0
+      net.unix_close fd
+      return 1
+    _sleep_ms 100
+    tries += 1
+  0
+
+def enable_wifi_connections udid:String -> bool
+  r = process.run_cmd "ideviceinfo" ["-u", udid, "-q", "com.apple.mobile.wireless_lockdown", "-k", "EnableWifiConnections"]
+  if r.is_err
+    return false
+  val = (r ?? "").trim
+  val == "true"
