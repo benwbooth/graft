@@ -207,10 +207,16 @@ def webclips_profile_hash folder_name:String clips:Array[WebClip] -> String
     acc += "${c.label}=${c.url};"
   (encoding.sha256_hex acc)[0:16]
 
-def webclips_send udid:String profile_xml:String -> bool
+def webclips_send udid:String usb:bool profile_xml:String -> bool
+  if udid.is_empty
+    return false
   tmp = "/tmp/graft_webclips_${udid}.mobileconfig"
   _ = fs.write_text tmp profile_xml
-  r = process.run_cmd "cfg" ["install_profile", "-u", udid, tmp]
+  mut args: Array[String] = ["install_profile", "-u", udid]
+  if not usb
+    args.push "-n"
+  args.push tmp
+  r = process.run_cmd "cfg" args
   _ = fs.remove_file tmp
   not r.is_err
 
@@ -226,6 +232,18 @@ def webclips_is_installed udid:String usb:bool -> bool
     if out.contains webclips_profile_id
       return true
   false
+
+def webclips_remove udid:String usb:bool -> bool
+  if udid.is_empty
+    return false
+  if not (webclips_is_installed udid usb)
+    return true
+  mut args: Array[String] = ["remove_profile", "-u", udid]
+  if not usb
+    args.push "-n"
+  args.push webclips_profile_id
+  r = process.run_cmd "cfg" args
+  not r.is_err
 
 ## Queries the phone's Home Screen icon layout via SpringBoardServices (libimobiledevice sbservices_get_icon_state).
 ## Returns the XML plist on success, or "error:<reason>" on failure.

@@ -421,6 +421,114 @@ def _run_interactive_tests -> i64
     print "FAIL: light mode render tree too small (${t_light_btn.nodes.length})"
     failed += 1
 
+  ## 12. Auto-install eligibility (due-time, build change, 1h backoff) & deferred removal on plug-in
+  now_t = core_lib.now_secs
+  mut actl = controller.new
+  actl.is_testing = true
+  actl.config.automatic = true
+  actl.config.refresh_after_hours = 24
+  actl.config.projects = ["/tmp/up2date", "/tmp/dueapp", "/tmp/changedapp", "/tmp/backoffapp", "/tmp/switchedoff"]
+  actl.config.disabled = ["/tmp/switchedoff"]
+  a_up = AppInstall {
+    project: "/tmp/up2date", name: "Up2date", enabled: true, globally_enabled: true, phone_on: true, allowed: true,
+    installed_at: now_t - 3600, installed_build: "b1", build_id: "b1", up_to_date: true,
+    last_attempt: now_t - 3600, last_attempt_text: "", last_attempt_build: "b1", last_error: "", last_error_kind: "",
+    reminded_at: 0, expires_at: now_t + 6 * 86400, pct_remaining: 90, expired: false, hours_left: 150,
+    installing: false, removing: false, queued: false, status_line: "", sub_line: "",
+  }
+  a_due = AppInstall {
+    project: "/tmp/dueapp", name: "Dueapp", enabled: true, globally_enabled: true, phone_on: true, allowed: true,
+    installed_at: now_t - 25 * 3600, installed_build: "b1", build_id: "b1", up_to_date: true,
+    last_attempt: now_t - 25 * 3600, last_attempt_text: "", last_attempt_build: "b1", last_error: "", last_error_kind: "",
+    reminded_at: 0, expires_at: now_t + 5 * 86400, pct_remaining: 75, expired: false, hours_left: 120,
+    installing: false, removing: false, queued: false, status_line: "", sub_line: "",
+  }
+  a_chg = AppInstall {
+    project: "/tmp/changedapp", name: "Changedapp", enabled: true, globally_enabled: true, phone_on: true, allowed: true,
+    installed_at: now_t - 600, installed_build: "b1", build_id: "b2", up_to_date: false,
+    last_attempt: now_t - 600, last_attempt_text: "", last_attempt_build: "b1", last_error: "", last_error_kind: "",
+    reminded_at: 0, expires_at: now_t + 6 * 86400, pct_remaining: 95, expired: false, hours_left: 160,
+    installing: false, removing: false, queued: false, status_line: "", sub_line: "",
+  }
+  a_bak = AppInstall {
+    project: "/tmp/backoffapp", name: "Backoffapp", enabled: true, globally_enabled: true, phone_on: true, allowed: true,
+    installed_at: now_t - 30 * 3600, installed_build: "b1", build_id: "b2", up_to_date: false,
+    last_attempt: now_t - 300, last_attempt_text: "", last_attempt_build: "b2", last_error: "build failed", last_error_kind: "build",
+    reminded_at: 0, expires_at: now_t + 5 * 86400, pct_remaining: 70, expired: false, hours_left: 110,
+    installing: false, removing: false, queued: false, status_line: "", sub_line: "",
+  }
+  a_off = AppInstall {
+    project: "/tmp/switchedoff", name: "Switchedoff", enabled: false, globally_enabled: false, phone_on: true, allowed: true,
+    installed_at: now_t - 3600, installed_build: "b1", build_id: "b1", up_to_date: true,
+    last_attempt: now_t - 3600, last_attempt_text: "", last_attempt_build: "b1", last_error: "", last_error_kind: "",
+    reminded_at: 0, expires_at: now_t + 6 * 86400, pct_remaining: 90, expired: false, hours_left: 150,
+    installing: false, removing: false, queued: false, status_line: "", sub_line: "",
+  }
+  actl.phones = [Phone {
+    udid: "AUTO-UDID", name: "Auto iPhone", connected: true, via: "usb", wifi_enabled: false,
+    webclips_installed: false, webclips_sent: "", webclips_gathered: "", off: [], webclips_off: [],
+    apps: [a_up, a_due, a_chg, a_bak, a_off], webclips: [],
+  }]
+  a_work: Channel[String] = channel ()
+  auto_ok = controller.consider_auto_jobs actl "" "" "/var/run/usbmuxd" a_work
+  aj1 = a_work.try_recv ?? ""
+  ## Expected: a_due (ai=1) starts immediately; a_chg (ai=2) and a_off (ai=4, remove) are queued; a_up (ai=0) and a_bak (ai=3) skipped!
+  auto_s1 = auto_ok and (aj1.starts_with "install|0|1|") and actl.queued == 2 and (not actl.phones[0].apps[0].queued) and (not actl.phones[0].apps[3].queued) and actl.phones[0].apps[2].queued and actl.phones[0].apps[4].queued
+  _ = controller.apply_job_event_with_jobs actl "done_install|0|1|1|b1||" a_work
+  aj2 = a_work.try_recv ?? ""
+  _ = controller.apply_job_event_with_jobs actl "done_install|0|2|1|b2||" a_work
+  aj3 = a_work.try_recv ?? ""
+  if auto_s1 and (aj2.starts_with "install|0|2|") and (aj3.starts_with "remove|0|4|")
+    passed += 1
+  else
+    print "FAIL: auto-install eligibility/removal failed (s1=${auto_s1}, j1='${aj1}', j2='${aj2}', j3='${aj3}', q=${actl.queued})"
+    failed += 1
+
+  ## 13. WebClips background sync state machine (send -> check -> gather -> remove, with Wi-Fi flag & failure safety)
+  mut wctl = controller.new
+  wctl.is_testing = true
+  wctl.config.webclips = true
+  wctl.config.webclip_folder = "Web Apps"
+  wctl.phones = [Phone {
+    udid: "WC-UDID", name: "WiFi iPhone", connected: true, via: "wifi", wifi_enabled: true,
+    webclips_installed: false, webclips_sent: "", webclips_gathered: "", off: [], webclips_off: [],
+    apps: [], webclips: [],
+  }]
+  wc_list = [
+    WebClip { label: "Kog", url: "https://kog.example", icon_path: "" },
+    WebClip { label: "Duet", url: "https://duet.example", icon_path: "" }
+  ]
+  wc_hash = core_webclips.webclips_profile_hash "Web Apps" wc_list
+  wj_send = controller.plan_webclips_job wctl 0 wc_list
+  ## Must not persist webclips_sent before send completes, and must include usb=0 for Wi-Fi
+  wc_s1 = (wj_send.starts_with "webclips_send|0|WC-UDID|0|${wc_hash}|") and wctl.phones[0].webclips_sent.is_empty
+  ## Failed send leaves webclips_sent empty
+  _ = controller.apply_job_event wctl "done_webclips_send|0|0|${wc_hash}|Kog, Duet"
+  wc_s2 = wctl.phones[0].webclips_sent.is_empty and wctl.webclips_busy.is_empty
+  ## Retry send & succeed -> persists webclips_sent, next step is webclips_check
+  _ = controller.plan_webclips_job wctl 0 wc_list
+  _ = controller.apply_job_event wctl "done_webclips_send|0|1|${wc_hash}|Kog, Duet"
+  wj_chk = controller.plan_webclips_job wctl 0 wc_list
+  wc_s3 = wctl.phones[0].webclips_sent == wc_hash and (not wctl.phones[0].webclips_installed) and wj_chk == "webclips_check|0|WC-UDID|0"
+  ## Profile installed -> persists webclips_installed, next step is webclips_gather
+  _ = controller.apply_job_event wctl "done_webclips_check|0|1"
+  wj_gth = controller.plan_webclips_job wctl 0 wc_list
+  wc_s4 = wctl.phones[0].webclips_installed and (wj_gth.starts_with "webclips_gather|0|WC-UDID|0|${wc_hash}|Web Apps|")
+  ## Gather moved -> persists webclips_gathered, next step is no-op
+  _ = controller.apply_job_event wctl "done_webclips_gather|0|${wc_hash}|Web Apps|moved"
+  wj_idle = controller.plan_webclips_job wctl 0 wc_list
+  wc_s5 = wctl.phones[0].webclips_gathered == wc_hash and wj_idle.is_empty
+  ## All clips toggled off -> returns webclips_remove, completion clears all state
+  mut empty_wc: Array[WebClip] = []
+  wj_rem = controller.plan_webclips_job wctl 0 empty_wc
+  _ = controller.apply_job_event wctl "done_webclips_remove|0|1"
+  wc_s6 = wj_rem == "webclips_remove|0|WC-UDID|0" and wctl.phones[0].webclips_sent.is_empty and (not wctl.phones[0].webclips_installed) and wctl.phones[0].webclips_gathered.is_empty
+  if wc_s1 and wc_s2 and wc_s3 and wc_s4 and wc_s5 and wc_s6
+    passed += 1
+  else
+    print "FAIL: webclips sync state machine failed (s1=${wc_s1} s2=${wc_s2} s3=${wc_s3} s4=${wc_s4} s5=${wc_s5} s6=${wc_s6})"
+    failed += 1
+
   print "INTERACTIVE_TESTS: passed=${passed} failed=${failed}"
   if failed > 0
     return 1
@@ -428,19 +536,19 @@ def _run_interactive_tests -> i64
 
 def _drain_notify_event inout ctl:GraftController kind:String work_ch:Channel[String] tray_upd_ch:Channel[String] -> bool
   if kind == "poll"
-    if controller.poll_once_with_jobs ctl work_ch
+    mut changed = controller.poll_once_with_jobs ctl work_ch
+    if ctl.attached_count > 0
+      if controller.auto_sync_connected_async ctl "" "" work_ch
+        changed = true
+    if changed
       _write_live_state ctl
       _push_tray_update ctl tray_upd_ch
-      if ctl.config.automatic and ctl.attached_count > 0
-        if controller.start_install_async ctl "" "" work_ch
-          _write_live_state ctl
-          _push_tray_update ctl tray_upd_ch
       return true
     return false
   if kind.starts_with "changed:"
     proj = kind[8:]
-    if ctl.config.automatic and ctl.attached_count > 0
-      if controller.start_install_async ctl "" proj work_ch
+    if ctl.attached_count > 0
+      if controller.auto_sync_connected_async ctl "" proj work_ch
         _write_live_state ctl
         _push_tray_update ctl tray_upd_ch
         return true
@@ -471,7 +579,6 @@ def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch
   mut drag_is_log = false
   mut drag_grab_off: i64 = 0
   mut tree = ui_main_window.render ctl win_w win_h scroll_y
-  mut gui_ticks: i64 = 0
   bg_poll = (not is_test) and (not is_shot)
 
   while (not ctl.should_quit) and ctl.window_visible
@@ -528,20 +635,6 @@ def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch
       ev = ui.window_wait_event
     else
       ev = ui.window_wait_event_timeout 250
-
-    if bg_poll
-      gui_ticks += 1
-      if (gui_ticks % 12) == 0
-        if controller.poll_once_with_jobs ctl work_ch
-          _write_live_state ctl
-          _push_tray_update ctl tray_upd_ch
-          if ctl.config.automatic and ctl.attached_count > 0
-            if controller.start_install_async ctl "" "" work_ch
-              _write_live_state ctl
-              _push_tray_update ctl tray_upd_ch
-          dirty = true
-      if (gui_ticks % 2400) == 0
-        controller.check_expiry_reminders ctl
 
     if ev == -1
       ## Closing keeps graft running in the tray (Main.qml line 68)

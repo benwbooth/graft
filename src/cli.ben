@@ -162,8 +162,8 @@ def run inout ctl:GraftController args:Array[String] -> i64
       changed = controller.poll_once ctl
       if changed
         print "usbmuxd=${ctl.usbmux_ok} attached=${ctl.attached_count}"
-        if ctl.config.automatic and ctl.attached_count > 0
-          _ = controller.install_now ctl ""
+      if ctl.attached_count > 0
+        _ = controller.auto_sync_connected_sync ctl ""
       if (ticks % 60) == 0
         controller.check_expiry_reminders ctl
       _sleep_ms 1000

@@ -34,6 +34,7 @@ struct GraftController
   percent: i64
   queued: i64
   pending_jobs: Array[String]
+  webclips_busy: Array[String]
   removing: bool
   dark_theme: bool
   accent_hex: String
@@ -263,6 +264,7 @@ def new -> GraftController
     percent: 0,
     queued: 0,
     pending_jobs: [],
+    webclips_busy: [],
     removing: false,
     dark_theme: hearth.dark,
     accent_hex: hearth.accent_hex,
@@ -385,42 +387,126 @@ def start_worker work_rx:Channel[String] job_tx:Channel[String] -> Task[()]
             ok_s = "1"
           job_tx.send "done_remove|${p_idx}|${a_idx}|${ok_s}|${msg}"
           ui.wake_ui
-      elif cmd.starts_with "webclips|"
-        rest = cmd[9:]
-        sep = rest.index_of "|"
-        if sep > 0
-          udid = rest[0:sep]
-          xml = rest[(sep + 1):]
-          _ = core_webclips.webclips_send udid xml
+      elif cmd.starts_with "webclips_remove|"
+        parts = cmd.split "|"
+        if parts.length >= 4
+          p_idx = parts[1]
+          udid = parts[2]
+          usb = parts[3] == "1"
+          ok = core_webclips.webclips_remove udid usb
+          mut ok_s = "0"
+          if ok
+            ok_s = "1"
+          job_tx.send "done_webclips_remove|${p_idx}|${ok_s}"
+          ui.wake_ui
+      elif cmd.starts_with "webclips_send|"
+        parts = cmd.split "|"
+        if parts.length >= 7
+          p_idx = parts[1]
+          udid = parts[2]
+          usb = parts[3] == "1"
+          phash = parts[4]
+          labels = parts[5]
+          mut xml_parts: Array[String] = []
+          mut xi: i64 = 6
+          while xi < parts.length
+            xml_parts.push parts[xi]
+            xi += 1
+          xml = string.join xml_parts "|"
+          ok = core_webclips.webclips_send udid usb xml
+          mut ok_s = "0"
+          if ok
+            ok_s = "1"
+          job_tx.send "done_webclips_send|${p_idx}|${ok_s}|${phash}|${labels}"
+          ui.wake_ui
+      elif cmd.starts_with "webclips_check|"
+        parts = cmd.split "|"
+        if parts.length >= 4
+          p_idx = parts[1]
+          udid = parts[2]
+          usb = parts[3] == "1"
+          inst = core_webclips.webclips_is_installed udid usb
+          mut inst_s = "0"
+          if inst
+            inst_s = "1"
+          job_tx.send "done_webclips_check|${p_idx}|${inst_s}"
+          ui.wake_ui
+      elif cmd.starts_with "webclips_gather|"
+        parts = cmd.split "|"
+        if parts.length >= 7
+          p_idx = parts[1]
+          udid = parts[2]
+          usb = parts[3] == "1"
+          phash = parts[4]
+          folder = parts[5]
+          labels_raw = parts[6]
+          mut clips: Array[WebClip] = []
+          for lbl in (labels_raw.split "^")
+            if not lbl.is_empty
+              clips.push (WebClip { label: lbl, url: "", icon_path: "" })
+          gres = core_webclips.webclips_gather udid usb folder clips
+          job_tx.send "done_webclips_gather|${p_idx}|${phash}|${folder}|${gres}"
+          ui.wake_ui
+
+def plan_webclips_job inout ctl:GraftController pi:i64 active_clips:Array[WebClip] -> String
+  if pi < 0 or pi >= ctl.phones.length
+    return ""
+  ph = ctl.phones[pi]
+  if (not ph.connected) or (_has_str ctl.webclips_busy ph.udid)
+    return ""
+  mut usb_f = "0"
+  if ph.via == "usb"
+    usb_f = "1"
+  if (not ctl.config.webclips) or active_clips.is_empty
+    if (not ph.webclips_sent.is_empty) or ph.webclips_installed or (not ph.webclips_gathered.is_empty)
+      ctl.webclips_busy.push ph.udid
+      return "webclips_remove|${pi}|${ph.udid}|${usb_f}"
+    return ""
+  mut folder = ctl.config.webclip_folder.trim
+  if folder.is_empty
+    folder = "Web Apps"
+  phash = core_webclips.webclips_profile_hash folder active_clips
+  if ph.webclips_sent != phash
+    xml = core_webclips.webclips_build_profile folder active_clips
+    mut lbls: Array[String] = []
+    for c in active_clips
+      lbls.push (string.replace c.label "|" " ")
+    labels = string.join lbls ", "
+    ctl.webclips_busy.push ph.udid
+    return "webclips_send|${pi}|${ph.udid}|${usb_f}|${phash}|${labels}|${xml}"
+  if not ph.webclips_installed
+    ctl.webclips_busy.push ph.udid
+    return "webclips_check|${pi}|${ph.udid}|${usb_f}"
+  if ph.webclips_gathered != phash
+    mut lbls: Array[String] = []
+    for c in active_clips
+      l1 = string.replace c.label "|" " "
+      lbls.push (string.replace l1 "^" " ")
+    labels_sep = string.join lbls "^"
+    safe_folder = string.replace folder "|" " "
+    ctl.webclips_busy.push ph.udid
+    return "webclips_gather|${pi}|${ph.udid}|${usb_f}|${phash}|${safe_folder}|${labels_sep}"
+  ""
 
 def _sync_webclips_for_phone inout ctl:GraftController pi:i64 work_tx:Channel[String] -> ()
-  if ctl.is_testing or (not ctl.config.webclips) or pi < 0 or pi >= ctl.phones.length
+  if ctl.is_testing or pi < 0 or pi >= ctl.phones.length
     return ()
-  mut ph = ctl.phones[pi]
+  ph = ctl.phones[pi]
   if not ph.connected
     return ()
-  mut allowed_projects: Array[String] = []
-  for proj in ctl.config.projects
-    if core_lib.config_allowed_on ctl.config proj ph.udid
-      allowed_projects.push proj
-  all_clips = core_webclips.webclips_listed_all allowed_projects
   mut active_clips: Array[WebClip] = []
-  for c in all_clips
-    if not (_has_str ph.webclips_off c.label)
-      active_clips.push c
-  if active_clips.is_empty
-    return ()
-  phash = core_webclips.webclips_profile_hash ctl.config.webclip_folder active_clips
-  if ph.webclips_sent == phash
-    return ()
-  xml = core_webclips.webclips_build_profile ctl.config.webclip_folder active_clips
-  udid = ph.udid
-  pname = ph.name
-  ph.webclips_sent = phash
-  ctl.phones.set pi ph
-  save_phones ctl
-  append_log ctl "Sending ${active_clips.length} web app(s) profile to ${pname}…"
-  work_tx.send "webclips|${udid}|${xml}"
+  if ctl.config.webclips
+    mut allowed_projects: Array[String] = []
+    for proj in ctl.config.projects
+      if core_lib.config_allowed_on ctl.config proj ph.udid
+        allowed_projects.push proj
+    all_clips = core_webclips.webclips_listed_all allowed_projects
+    for c in all_clips
+      if not (_has_str ph.webclips_off c.label)
+        active_clips.push c
+  job = plan_webclips_job ctl pi active_clips
+  if not job.is_empty
+    work_tx.send job
 
 def _uninstall_app_bg inout ctl:GraftController pi:i64 ai:i64 work_tx:Channel[String] -> bool
   if ctl.is_testing or pi < 0 or pi >= ctl.phones.length
@@ -679,6 +765,74 @@ def enqueue_install_jobs inout ctl:GraftController only_udid:String only_project
     _ = dispatch_next_queued ctl job_tx
   enqueued > 0
 
+def should_auto_install app:AppInstall cfg:GraftConfig now_t:i64 cur_build:String -> bool
+  if not cfg.automatic
+    return false
+  old = (now_t - app.installed_at) >= (cfg.refresh_after_hours * 3600)
+  changed = (not cur_build.is_empty) and cur_build != app.installed_build
+  failed_recently = (not app.last_error.is_empty) and app.last_error_kind != "device" and app.last_attempt_build == cur_build and (now_t - app.last_attempt) < 3600
+  (old or changed) and (not failed_recently)
+
+def should_auto_remove app:AppInstall now_t:i64 -> bool
+  failed_recently = app.last_error_kind == "remove" and (now_t - app.last_attempt) < 3600
+  app.installed_at > 0 and (not failed_recently)
+
+def consider_auto_jobs inout ctl:GraftController only_udid:String only_project:String sock:String job_tx:Channel[String] -> bool
+  now_t = core_lib.now_secs
+  mut enqueued: i64 = 0
+  mut pi: i64 = 0
+  while pi < ctl.phones.length
+    mut ph = ctl.phones[pi]
+    if ph.connected and (only_udid.is_empty or ph.udid == only_udid) and (ph.via == "usb" or ctl.config.wifi)
+      mut usb_f = "0"
+      if ph.via == "usb"
+        usb_f = "1"
+      mut ai: i64 = 0
+      while ai < ph.apps.length
+        mut app = ph.apps[ai]
+        if (only_project.is_empty or app.project == only_project) and (not app.installing) and (not app.queued) and (not app.removing)
+          if (not app.enabled) or (not app.allowed)
+            if should_auto_remove app now_t
+              mut bid = core_xtool.xtool_bundle_id app.project
+              if bid.is_empty and ctl.is_testing
+                bid = "test.${app.name}"
+              if not bid.is_empty
+                cmd = "remove|${pi}|${ai}|${ph.udid}|${usb_f}|${bid}"
+                ctl.pending_jobs.push cmd
+                app.queued = true
+                _recompute_app_lines app ph.name ph.connected
+                ph.apps.set ai app
+                ctl.phones.set pi ph
+                enqueued += 1
+          else
+            mut cur_build = core_xtool.xtool_build_id app.project
+            if cur_build.is_empty
+              cur_build = app.build_id
+            if should_auto_install app ctl.config now_t cur_build
+              cmd = "install|${pi}|${ai}|${app.project}|${ctl.build_config}|${ph.udid}|${usb_f}|${sock}"
+              ctl.pending_jobs.push cmd
+              app.queued = true
+              _recompute_app_lines app ph.name ph.connected
+              ph.apps.set ai app
+              ctl.phones.set pi ph
+              enqueued += 1
+        ai += 1
+    pi += 1
+  ctl.queued = ctl.pending_jobs.length
+  if (not ctl.running) and (not ctl.pending_jobs.is_empty)
+    _ = dispatch_next_queued ctl job_tx
+  enqueued > 0
+
+def auto_sync_connected_async inout ctl:GraftController only_udid:String only_project:String job_tx:Channel[String] -> bool
+  devs = core_usbmux.usbmux_list_devices
+  ctl.attached_count = devs.length
+  ctl.usbmux_ok = core_usbmux.usbmux_available
+  _ = _sync_attached_into_phones ctl.phones devs ctl.config (not ctl.is_testing)
+  if devs.is_empty
+    return false
+  sock = core_usbmux.usbmux_socket_path
+  consider_auto_jobs ctl only_udid only_project sock job_tx
+
 def start_install_async inout ctl:GraftController only_udid:String only_project:String job_tx:Channel[String] -> bool
   devs = core_usbmux.usbmux_list_devices
   ctl.attached_count = devs.length
@@ -771,7 +925,10 @@ def apply_job_event inout ctl:GraftController ev:String -> bool
         mut ph = ctl.phones[pi]
         if ai >= 0 and ai < ph.apps.length
           mut app = ph.apps[ai]
+          now_t = core_lib.now_secs
           app.removing = false
+          app.last_attempt = now_t
+          app.last_attempt_text = core_lib.relative_time now_t now_t
           if ok
             app.installed_at = 0
             app.installed_build = ""
@@ -790,6 +947,88 @@ def apply_job_event inout ctl:GraftController ev:String -> bool
           ctl.phones.set pi ph
           save_phones ctl
       return true
+    return false
+  if ev.starts_with "done_webclips_remove|"
+    parts = ev.split "|"
+    if parts.length >= 3
+      pi = parts[1].to_i64 ?? -1
+      ok = parts[2] == "1"
+      if pi >= 0 and pi < ctl.phones.length
+        mut ph = ctl.phones[pi]
+        ctl.webclips_busy = _remove_str ctl.webclips_busy ph.udid
+        if ok
+          ph.webclips_sent = ""
+          ph.webclips_installed = false
+          ph.webclips_gathered = ""
+          ctl.phones.set pi ph
+          save_phones ctl
+          append_log ctl "Removed the web apps from ${ph.name}."
+        else
+          append_log ctl "Home Screen web apps: failed to remove profile from ${ph.name}."
+      return true
+    return false
+  if ev.starts_with "done_webclips_send|"
+    parts = ev.split "|"
+    if parts.length >= 5
+      pi = parts[1].to_i64 ?? -1
+      ok = parts[2] == "1"
+      phash = parts[3]
+      labels = parts[4]
+      if pi >= 0 and pi < ctl.phones.length
+        mut ph = ctl.phones[pi]
+        ctl.webclips_busy = _remove_str ctl.webclips_busy ph.udid
+        if ok
+          ph.webclips_sent = phash
+          ph.webclips_installed = false
+          ctl.phones.set pi ph
+          save_phones ctl
+          append_log ctl "Sent the web apps (${labels}) to ${ph.name}; install them in Settings"
+          core_lib.notify "Add the web apps to ${ph.name}" "On the phone open Settings: tap \"Profile Downloaded\" near the top (or General › VPN & Device Management), then Install. graft then puts the icons in a folder." false
+        else
+          append_log ctl "Home Screen web apps: failed to send profile to ${ph.name}."
+      return true
+    return false
+  if ev.starts_with "done_webclips_check|"
+    parts = ev.split "|"
+    if parts.length >= 3
+      pi = parts[1].to_i64 ?? -1
+      inst = parts[2] == "1"
+      if pi >= 0 and pi < ctl.phones.length
+        mut ph = ctl.phones[pi]
+        ctl.webclips_busy = _remove_str ctl.webclips_busy ph.udid
+        if inst and (not ph.webclips_installed)
+          ph.webclips_installed = true
+          ctl.phones.set pi ph
+          save_phones ctl
+          append_log ctl "The web apps are installed on ${ph.name}"
+          return true
+      return false
+    return false
+  if ev.starts_with "done_webclips_gather|"
+    parts = ev.split "|"
+    if parts.length >= 5
+      pi = parts[1].to_i64 ?? -1
+      phash = parts[2]
+      folder = parts[3]
+      gres = parts[4]
+      if pi >= 0 and pi < ctl.phones.length
+        mut ph = ctl.phones[pi]
+        ctl.webclips_busy = _remove_str ctl.webclips_busy ph.udid
+        if gres == "moved"
+          ph.webclips_gathered = phash
+          ctl.phones.set pi ph
+          save_phones ctl
+          append_log ctl "Put the web apps in the \"${folder}\" folder on ${ph.name}'s Home Screen"
+          return true
+        elif gres == "already_in_folder"
+          ph.webclips_gathered = phash
+          ctl.phones.set pi ph
+          save_phones ctl
+          return true
+        elif gres.starts_with "error:"
+          append_log ctl "Home Screen web apps: ${gres[6:]}"
+          return true
+      return false
     return false
   false
 
@@ -870,6 +1109,53 @@ def install_now_on inout ctl:GraftController only_udid:String only_project:Strin
 
 def install_now inout ctl:GraftController only_project:String -> bool
   install_now_on ctl "" only_project
+
+def auto_sync_connected_sync inout ctl:GraftController only_project:String -> bool
+  now_t = core_lib.now_secs
+  mut did_any = false
+  mut pi: i64 = 0
+  while pi < ctl.phones.length
+    mut ph = ctl.phones[pi]
+    if ph.connected and (ph.via == "usb" or ctl.config.wifi)
+      usb = ph.via == "usb"
+      mut ai: i64 = 0
+      while ai < ph.apps.length
+        mut app = ph.apps[ai]
+        if only_project.is_empty or app.project == only_project
+          if (not app.enabled) or (not app.allowed)
+            if should_auto_remove app now_t
+              bid = core_xtool.xtool_bundle_id app.project
+              if not bid.is_empty
+                did_any = true
+                ok = core_phone.phone_uninstall ph.udid usb bid
+                app.last_attempt = now_t
+                app.last_attempt_text = core_lib.relative_time now_t now_t
+                if ok
+                  app.installed_at = 0
+                  app.installed_build = ""
+                  app.expires_at = 0
+                  app.pct_remaining = 0
+                  app.hours_left = -1
+                  app.last_error = ""
+                  app.last_error_kind = ""
+                  append_log ctl "Removed ${app.name} from ${ph.name}."
+                else
+                  app.last_error = "ideviceinstaller uninstall failed for ${bid}"
+                  app.last_error_kind = "remove"
+                  append_log ctl "Removing ${app.name} failed: ${app.last_error}"
+                _recompute_app_lines app ph.name ph.connected
+                ph.apps.set ai app
+                ctl.phones.set pi ph
+                save_phones ctl
+          else
+            cur_build = core_xtool.xtool_build_id app.project
+            if should_auto_install app ctl.config now_t cur_build
+              if install_now_on ctl ph.udid app.project
+                did_any = true
+              ph = ctl.phones[pi]
+        ai += 1
+    pi += 1
+  did_any
 
 def check_expiry_reminders inout ctl:GraftController -> ()
   now_t = core_lib.now_secs
