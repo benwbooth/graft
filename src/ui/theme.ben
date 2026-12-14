@@ -28,6 +28,13 @@ struct GraftTheme
   combo_border: Color
   progress_track: Color
   switch_off_bg: Color
+  btn_bg: Color
+  btn_fg: Color
+  btn_disabled_bg: Color
+  btn_disabled_fg: Color
+  primary_disabled_bg: Color
+  primary_disabled_fg: Color
+  divider: Color
 
 def _hex_nibble ch:i64 -> i64
   if ch >= 48 and ch <= 57
@@ -83,6 +90,13 @@ def dark accent_hex:String="" -> GraftTheme
     combo_border: ui.rgb 72 74 80,
     progress_track: ui.rgb 54 54 58,
     switch_off_bg: ui.rgb 58 58 62,
+    btn_bg: ui.rgb 54 54 58,
+    btn_fg: ui.rgb 245 245 247,
+    btn_disabled_bg: ui.rgb 46 46 50,
+    btn_disabled_fg: ui.rgb 115 115 122,
+    primary_disabled_bg: ui.rgb 36 74 118,
+    primary_disabled_fg: ui.rgb 180 205 235,
+    divider: ui.rgb 56 56 59,
   }
 
 def light accent_hex:String="" -> GraftTheme
@@ -114,6 +128,13 @@ def light accent_hex:String="" -> GraftTheme
     combo_border: ui.rgb 206 206 212,
     progress_track: ui.rgb 224 224 228,
     switch_off_bg: ui.rgb 210 210 216,
+    btn_bg: ui.rgb 236 236 240,
+    btn_fg: ui.rgb 29 29 31,
+    btn_disabled_bg: ui.rgb 238 238 242,
+    btn_disabled_fg: ui.rgb 155 155 162,
+    primary_disabled_bg: ui.rgb 148 196 250,
+    primary_disabled_fg: ui.rgb 255 255 255,
+    divider: ui.rgb 228 228 232,
   }
 
 def for_mode is_dark:bool accent_hex:String="" -> GraftTheme
@@ -143,3 +164,24 @@ def graft_switch label:String="" checked:bool=false width:i64=36 action:String="
     pill,
     ui.Label text=label size=13 fg=th.fg height=20 action=action
   ]
+
+## Theme-aware button with proper light/dark surfaces and legible disabled primary contrast.
+def graft_button text:String width:i64=0 height:i64=28 pad:i64=-1 radius:i64=6 size:i64=0 bold:bool=true primary:bool=false enabled:bool=true action:String="" th:GraftTheme=(dark "") -> El
+  if primary
+    if enabled
+      return ui.Button text=text width=width height=height pad=pad radius=radius size=size bold=bold primary=true enabled=true has_bg=true bg=th.accent has_fg=true fg=(ui.rgb 255 255 255) action=action
+    return ui.Button text=text width=width height=height pad=pad radius=radius size=size bold=bold primary=false enabled=false has_bg=true bg=th.primary_disabled_bg has_fg=true fg=th.primary_disabled_fg action=action
+  if enabled
+    return ui.Button text=text width=width height=height pad=pad radius=radius size=size bold=bold primary=false enabled=true has_bg=true bg=th.btn_bg has_fg=true fg=th.btn_fg action=action
+  ui.Button text=text width=width height=height pad=pad radius=radius size=size bold=bold primary=false enabled=false has_bg=true bg=th.btn_disabled_bg has_fg=true fg=th.btn_disabled_fg action=action
+
+## Theme-aware grouped card with subtle light/dark hairline dividers (no harsh black lines in light mode).
+def graft_group pad:i64=14 spacing:i64=8 radius:i64=14 th:GraftTheme=(dark "") children:Array[El]=[] -> El
+  mut spaced: Array[El] = []
+  mut i: i64 = 0
+  while i < children.length
+    if i > 0
+      spaced.push (ui.Row spacing=0 pad=0 height=1 has_bg=true bg=th.divider children=[])
+    spaced.push children[i]
+    i += 1
+  ui.Card pad=pad spacing=spacing radius=radius bg=th.card_bg border=th.card_border children=spaced

@@ -61,12 +61,12 @@ def view ctl:GraftController th:GraftTheme -> El
       pdetail = "${pdetail} · switched off"
     group_rows.push (setting_row title=aname detail=pdetail th=th children=[
       ui_theme.graft_switch checked=en action="proj_toggle:${idx}" th=th,
-      ui.Button text="Remove" height=28 action="proj_remove:${idx}"
+      ui_theme.graft_button text="Remove" height=28 action="proj_remove:${idx}" th=th
     ])
     idx += 1
 
   group_rows.push (setting_row title=add_title detail="An xtool project folder (it has an xtool.yml). Each is installed on its own, one at a time." th=th children=[
-    ui.Button text="Add…" height=28 action="action:add_project"
+    ui_theme.graft_button text="Add…" height=28 action="action:add_project" th=th
   ])
   group_rows.push (setting_row title="Install when plugged in" detail="And again whenever the project changes while the phone stays plugged in." th=th children=[
     ui_theme.graft_switch checked=ctl.config.automatic action="cfg:auto" th=th
@@ -102,14 +102,14 @@ def view ctl:GraftController th:GraftTheme -> El
 
   ui.Column spacing=12
     ui.Row spacing=8 height=34
-      ui.Button text=install_label primary=true enabled=can_install action="action:install_all"
-      ui.Button text="Sign In to Apple…" action="action:sign_in"
+      ui_theme.graft_button text=install_label height=30 primary=true enabled=can_install action="action:install_all" th=th
+      ui_theme.graft_button text="Sign In to Apple…" height=30 action="action:sign_in" th=th
       ui.Spacer flex=1
-      ui.Button text="Logs" action="action:logs"
+      ui_theme.graft_button text="Logs" height=30 action="action:logs" th=th
 
     ui.Label text="Settings" size=12 bold=true fg=th.fg_secondary height=18
 
-    ui.Group pad=14 spacing=8 radius=14 bg=th.card_bg border=th.card_border children=group_rows
+    ui_theme.graft_group pad=14 spacing=8 radius=14 th=th children=group_rows
 
     ui.Label text="Activity" size=12 bold=true fg=th.fg_secondary height=18
     ui.Card pad=10 spacing=0 height=175 radius=12 bg=th.log_bg border=th.log_border children=log_children

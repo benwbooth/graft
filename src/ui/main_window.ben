@@ -66,7 +66,7 @@ def phone_card ph:Phone pi:i64 ctl:GraftController th:GraftTheme -> El
         mut ibtn_txt = "Install"
         if app.queued
           ibtn_txt = "Waiting"
-        row_controls.push (ui.Button text=ibtn_txt height=24 pad=10 radius=12 size=12 enabled=((not app.installing) and (not app.queued)) action="install_on:${pi}:${ai}")
+        row_controls.push (ui_theme.graft_button text=ibtn_txt height=24 pad=10 radius=12 size=12 enabled=((not app.installing) and (not app.queued)) action="install_on:${pi}:${ai}" th=th)
       if app.globally_enabled
         row_controls.push (ui_theme.graft_switch checked=app.phone_on action="toggle:${pi}:${ai}" th=th)
 
@@ -138,7 +138,7 @@ def render ctl:GraftController win_w:i64 win_h:i64 scroll_y:i64 -> UiTree
           ui.Label text="Apple wants you to sign in again" size=13 bold=true fg=th.fg height=19,
           ui.WrapLabel text="graft can't sign ${app_desc} until you sign in with your Apple ID password and the code Apple sends. It retries by itself afterwards." size=12 fg=th.fg_muted
         ],
-        ui.Button text="Sign In…" height=30 primary=true action="action:sign_in"
+        ui_theme.graft_button text="Sign In…" height=30 primary=true action="action:sign_in" th=th
       ]
     ])
 

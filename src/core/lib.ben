@@ -739,16 +739,28 @@ def notify summary:String body:String urgent:bool -> ()
   no_n = env.get "GRAFT_NO_NOTIFY" ?? ""
   if not no_n.is_empty
     return ()
-  mut urg = "normal"
+  mut urg_name = "normal"
+  mut urg_byte = "1"
   if urgent
-    urg = "critical"
-  ## Try D-Bus Notifications via gdbus (pure session D-Bus org.freedesktop.Notifications)
+    urg_name = "critical"
+    urg_byte = "2"
+  ## Primary: notify-send (standard freedesktop notification client)
+  r = process.run_cmd "notify-send" [
+    "-a", "graft",
+    "-i", "graft",
+    "-u", urg_name,
+    "-h", "string:desktop-entry:graft",
+    "--", summary, body
+  ]
+  if not r.is_err
+    return ()
+  ## Fallback: D-Bus Notifications via gdbus with valid numeric GVariant byte (1=normal, 2=critical)
   _ = process.run_cmd "gdbus" [
     "call", "--session",
     "--dest", "org.freedesktop.Notifications",
     "--object-path", "/org/freedesktop/Notifications",
     "--method", "org.freedesktop.Notifications.Notify",
-    "graft", "0", "graft", summary, body, "[]", "{'urgency': <byte ${urg}>}", "-1"
+    "graft", "0", "graft", summary, body, "[]", "{'desktop-entry': <'graft'>, 'urgency': <byte ${urg_byte}>}", "-1"
   ]
   ()
 

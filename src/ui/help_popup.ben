@@ -22,4 +22,4 @@ def view ctl:GraftController th:GraftTheme win_w:i64=560 -> El
       ui.WrapLabel text="Closing the window keeps graft running in the tray." size=12 fg=th.fg_secondary
       ui.Row spacing=8 height=32
         ui.Spacer flex=1
-        ui.Button text="Done" width=82 height=30 primary=true action="action:help_close"
+        ui_theme.graft_button text="Done" width=82 height=30 primary=true action="action:help_close" th=th

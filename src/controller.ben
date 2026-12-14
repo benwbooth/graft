@@ -33,6 +33,7 @@ struct GraftController
   stage: String
   percent: i64
   queued: i64
+  pending_jobs: Array[String]
   removing: bool
   dark_theme: bool
   accent_hex: String
@@ -261,6 +262,7 @@ def new -> GraftController
     stage: "",
     percent: 0,
     queued: 0,
+    pending_jobs: [],
     removing: false,
     dark_theme: hearth.dark,
     accent_hex: hearth.accent_hex,
@@ -421,15 +423,29 @@ def _sync_webclips_for_phone inout ctl:GraftController pi:i64 work_tx:Channel[St
   work_tx.send "webclips|${udid}|${xml}"
 
 def _uninstall_app_bg inout ctl:GraftController pi:i64 ai:i64 work_tx:Channel[String] -> bool
-  if ctl.is_testing or ctl.running or pi < 0 or pi >= ctl.phones.length
+  if ctl.is_testing or pi < 0 or pi >= ctl.phones.length
     return false
   mut ph = ctl.phones[pi]
   if (not ph.connected) or ai < 0 or ai >= ph.apps.length
     return false
   mut app = ph.apps[ai]
+  if app.removing or app.queued or app.installing
+    return false
   bid = core_xtool.xtool_bundle_id app.project
   if bid.is_empty
     return false
+  mut usb_f = "0"
+  if ph.via == "usb"
+    usb_f = "1"
+  cmd = "remove|${pi}|${ai}|${ph.udid}|${usb_f}|${bid}"
+  if ctl.running
+    ctl.pending_jobs.push cmd
+    ctl.queued = ctl.pending_jobs.length
+    app.queued = true
+    _recompute_app_lines app ph.name ph.connected
+    ph.apps.set ai app
+    ctl.phones.set pi ph
+    return true
   ctl.running = true
   ctl.removing = true
   ctl.running_app = app.name
@@ -440,10 +456,7 @@ def _uninstall_app_bg inout ctl:GraftController pi:i64 ai:i64 work_tx:Channel[St
   ph.apps.set ai app
   ctl.phones.set pi ph
   append_log ctl "Removing ${app.name} (${bid}) from ${ph.name}…"
-  mut usb_f = "0"
-  if ph.via == "usb"
-    usb_f = "1"
-  work_tx.send "remove|${pi}|${ai}|${ph.udid}|${usb_f}|${bid}"
+  work_tx.send cmd
   true
 
 def toggle_app inout ctl:GraftController pi:i64 ai:i64 -> ()
@@ -569,9 +582,104 @@ def add_project inout ctl:GraftController proj_path:String -> ()
     save_config ctl
     reload_phones ctl
 
+def dispatch_next_queued inout ctl:GraftController job_tx:Channel[String] -> bool
+  while (not ctl.running) and (not ctl.pending_jobs.is_empty)
+    cmd = ctl.pending_jobs[0]
+    mut rest: Array[String] = []
+    mut k: i64 = 1
+    while k < ctl.pending_jobs.length
+      rest.push ctl.pending_jobs[k]
+      k += 1
+    ctl.pending_jobs = rest
+    ctl.queued = ctl.pending_jobs.length
+    if cmd.starts_with "install|"
+      parts = cmd.split "|"
+      if parts.length >= 8
+        pi = parts[1].to_i64 ?? -1
+        ai = parts[2].to_i64 ?? -1
+        if pi >= 0 and pi < ctl.phones.length
+          mut ph = ctl.phones[pi]
+          if ai >= 0 and ai < ph.apps.length
+            mut app = ph.apps[ai]
+            app.queued = false
+            if ph.connected and app.enabled and app.allowed
+              ctl.running = true
+              ctl.removing = false
+              ctl.running_app = app.name
+              ctl.stage = "Starting"
+              ctl.percent = 0
+              app.installing = true
+              _recompute_app_lines app ph.name ph.connected
+              ph.apps.set ai app
+              ctl.phones.set pi ph
+              append_log ctl "Installing ${app.name} on ${ph.name}…"
+              job_tx.send cmd
+              return true
+            else
+              _recompute_app_lines app ph.name ph.connected
+              ph.apps.set ai app
+              ctl.phones.set pi ph
+    elif cmd.starts_with "remove|"
+      parts = cmd.split "|"
+      if parts.length >= 6
+        pi = parts[1].to_i64 ?? -1
+        ai = parts[2].to_i64 ?? -1
+        bid = parts[5]
+        if pi >= 0 and pi < ctl.phones.length
+          mut ph = ctl.phones[pi]
+          if ai >= 0 and ai < ph.apps.length
+            mut app = ph.apps[ai]
+            app.queued = false
+            if ph.connected
+              ctl.running = true
+              ctl.removing = true
+              ctl.running_app = app.name
+              ctl.stage = "Removing"
+              ctl.percent = 0
+              app.removing = true
+              _recompute_app_lines app ph.name ph.connected
+              ph.apps.set ai app
+              ctl.phones.set pi ph
+              append_log ctl "Removing ${app.name} (${bid}) from ${ph.name}…"
+              job_tx.send cmd
+              return true
+            else
+              _recompute_app_lines app ph.name ph.connected
+              ph.apps.set ai app
+              ctl.phones.set pi ph
+  ctl.queued = ctl.pending_jobs.length
+  false
+
+def enqueue_install_jobs inout ctl:GraftController only_udid:String only_project:String sock:String job_tx:Channel[String] -> bool
+  mut enqueued: i64 = 0
+  mut pi: i64 = 0
+  while pi < ctl.phones.length
+    mut ph = ctl.phones[pi]
+    if ph.connected
+      if (only_udid.is_empty or ph.udid == only_udid) and (ph.via == "usb" or ctl.config.wifi)
+        mut ai: i64 = 0
+        while ai < ph.apps.length
+          mut app = ph.apps[ai]
+          if (only_project.is_empty or app.project == only_project) and app.enabled and app.allowed
+            if (not app.installing) and (not app.queued) and (not app.removing)
+              mut usb_f = "0"
+              if ph.via == "usb"
+                usb_f = "1"
+              cmd = "install|${pi}|${ai}|${app.project}|${ctl.build_config}|${ph.udid}|${usb_f}|${sock}"
+              ctl.pending_jobs.push cmd
+              app.queued = true
+              _recompute_app_lines app ph.name ph.connected
+              ph.apps.set ai app
+              ctl.phones.set pi ph
+              enqueued += 1
+          ai += 1
+    pi += 1
+  ctl.queued = ctl.pending_jobs.length
+  if (not ctl.running) and (not ctl.pending_jobs.is_empty)
+    _ = dispatch_next_queued ctl job_tx
+  enqueued > 0
+
 def start_install_async inout ctl:GraftController only_udid:String only_project:String job_tx:Channel[String] -> bool
-  if ctl.running
-    return false
   devs = core_usbmux.usbmux_list_devices
   ctl.attached_count = devs.length
   ctl.usbmux_ok = core_usbmux.usbmux_available
@@ -580,37 +688,10 @@ def start_install_async inout ctl:GraftController only_udid:String only_project:
     append_log ctl "Checked usbmuxd (${ctl.attached_count} device(s) connected). Plug in an iPhone to install."
     return false
   sock = core_usbmux.usbmux_socket_path
-  for d in devs
-    if (not only_udid.is_empty) and d.udid != only_udid
-      continue
-    if (not d.via_usb) and (not ctl.config.wifi)
-      continue
-    mut pi: i64 = 0
-    while pi < ctl.phones.length
-      mut ph = ctl.phones[pi]
-      if ph.udid == d.udid
-        mut ai: i64 = 0
-        while ai < ph.apps.length
-          mut app = ph.apps[ai]
-          if (only_project.is_empty or app.project == only_project) and app.enabled and app.allowed
-            ctl.running = true
-            ctl.removing = false
-            ctl.running_app = app.name
-            ctl.stage = "Starting"
-            ctl.percent = 0
-            app.installing = true
-            _recompute_app_lines app ph.name ph.connected
-            ph.apps.set ai app
-            ctl.phones.set pi ph
-            append_log ctl "Installing ${app.name} on ${ph.name}…"
-            mut usb_f = "0"
-            if d.via_usb
-              usb_f = "1"
-            job_tx.send "install|${pi}|${ai}|${app.project}|${ctl.build_config}|${d.udid}|${usb_f}|${sock}"
-            return true
-          ai += 1
-      pi += 1
-  append_log ctl "Checked usbmuxd (${ctl.attached_count} device(s) connected). No eligible apps to install."
+  if enqueue_install_jobs ctl only_udid only_project sock job_tx
+    return true
+  if not ctl.running
+    append_log ctl "Checked usbmuxd (${ctl.attached_count} device(s) connected). No eligible apps to install."
   false
 
 def apply_job_event inout ctl:GraftController ev:String -> bool
@@ -711,6 +792,12 @@ def apply_job_event inout ctl:GraftController ev:String -> bool
       return true
     return false
   false
+
+def apply_job_event_with_jobs inout ctl:GraftController ev:String job_tx:Channel[String] -> bool
+  changed = apply_job_event ctl ev
+  if changed and (not ctl.running) and (not ctl.pending_jobs.is_empty)
+    _ = dispatch_next_queued ctl job_tx
+  changed
 
 def install_now_on inout ctl:GraftController only_udid:String only_project:String -> bool
   devs = core_usbmux.usbmux_list_devices

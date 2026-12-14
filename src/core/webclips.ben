@@ -144,6 +144,13 @@ def xml_escape s:String -> String
   r2 = r1.replace "<" "&lt;"
   r2.replace ">" "&gt;"
 
+def xml_unescape s:String -> String
+  r1 = s.replace "&lt;" "<"
+  r2 = r1.replace "&gt;" ">"
+  r3 = r2.replace "&quot;" "\""
+  r4 = r3.replace "&apos;" "'"
+  r4.replace "&amp;" "&"
+
 ## Generates a real Apple Configuration Profile (.mobileconfig XML) for Home Screen Web Clips.
 def webclips_build_profile folder_name:String clips:Array[WebClip] -> String
   pid = webclips_profile_id
@@ -336,6 +343,360 @@ def _set_icon_state_xml udid:String usb:bool xml_str:String -> bool
         ffi.free pl_box
   ok
 
+struct GatherXmlResult
+  status: String
+  xml: String
+
+def _find_from s:String needle:String start:i64 -> i64
+  nlen = needle.length
+  slen = s.length
+  if nlen == 0 or start < 0 or start + nlen > slen
+    return -1
+  first_b = str_byte_at needle 0
+  mut i = start
+  limit = slen - nlen
+  while i <= limit
+    if (str_byte_at s i) == first_b
+      if s[i:(i + nlen)] == needle
+        return i
+    i += 1
+  -1
+
+def _starts_at s:String pos:i64 needle:String -> bool
+  nlen = needle.length
+  if pos < 0 or pos + nlen > s.length
+    return false
+  s[pos:(pos + nlen)] == needle
+
+def _find_matching_end s:String start:i64 open_t:String close_t:String -> i64
+  mut depth: i64 = 1
+  mut i = start + open_t.length
+  slen = s.length
+  while i < slen
+    if (str_byte_at s i) == 60
+      if _starts_at s i open_t
+        depth += 1
+        i += open_t.length
+        continue
+      elif _starts_at s i close_t
+        depth -= 1
+        i += close_t.length
+        if depth == 0
+          return i
+        continue
+    i += 1
+  -1
+
+def _extract_direct_children inner:String target_tag:String -> Array[String]
+  mut out: Array[String] = []
+  open_t = "<${target_tag}>"
+  close_t = "</${target_tag}>"
+  self_t = "<${target_tag}/>"
+  mut depth: i64 = 0
+  mut block_start: i64 = -1
+  mut i: i64 = 0
+  slen = inner.length
+  while i < slen
+    if (str_byte_at inner i) == 60
+      if depth == 0 and (_starts_at inner i self_t)
+        out.push self_t
+        i += self_t.length
+        continue
+      elif depth == 0 and (_starts_at inner i open_t)
+        block_start = i
+        depth = 1
+        i += open_t.length
+        continue
+      elif _starts_at inner i "<dict>"
+        depth += 1
+        i += 6
+        continue
+      elif _starts_at inner i "<array>"
+        depth += 1
+        i += 7
+        continue
+      elif _starts_at inner i "</dict>"
+        if depth > 0
+          depth -= 1
+        i += 7
+        if depth == 0 and block_start >= 0
+          out.push inner[block_start:i]
+          block_start = -1
+        continue
+      elif _starts_at inner i "</array>"
+        if depth > 0
+          depth -= 1
+        i += 8
+        if depth == 0 and block_start >= 0
+          out.push inner[block_start:i]
+          block_start = -1
+        continue
+    i += 1
+  out
+
+def _strip_outer_tag elem:String open_t:String close_t:String -> String
+  st = _find_from elem open_t 0
+  if st < 0
+    return ""
+  en = elem.length - close_t.length
+  if en <= st + open_t.length
+    return ""
+  elem[(st + open_t.length):en]
+
+def _xml_dict_has_key dict_xml:String key:String -> bool
+  inner = _strip_outer_tag dict_xml "<dict>" "</dict>"
+  if inner.is_empty
+    return false
+  mut depth: i64 = 0
+  mut i: i64 = 0
+  slen = inner.length
+  while i < slen
+    if (str_byte_at inner i) == 60
+      if _starts_at inner i "<dict>"
+        depth += 1
+        i += 6
+        continue
+      elif _starts_at inner i "</dict>"
+        if depth > 0
+          depth -= 1
+        i += 7
+        continue
+      elif _starts_at inner i "<array>"
+        depth += 1
+        i += 7
+        continue
+      elif _starts_at inner i "</array>"
+        if depth > 0
+          depth -= 1
+        i += 8
+        continue
+      elif depth == 0 and (_starts_at inner i "<key>")
+        kend = _find_from inner "</key>" (i + 5)
+        if kend >= 0
+          k = xml_unescape inner[(i + 5):kend]
+          if k == key
+            return true
+          i = kend + 6
+          continue
+    i += 1
+  false
+
+def _xml_dict_value dict_xml:String key:String -> String
+  inner = _strip_outer_tag dict_xml "<dict>" "</dict>"
+  if inner.is_empty
+    return ""
+  mut depth: i64 = 0
+  mut i: i64 = 0
+  slen = inner.length
+  while i < slen
+    if (str_byte_at inner i) == 60
+      if _starts_at inner i "<dict>"
+        depth += 1
+        i += 6
+        continue
+      elif _starts_at inner i "</dict>"
+        if depth > 0
+          depth -= 1
+        i += 7
+        continue
+      elif _starts_at inner i "<array>"
+        depth += 1
+        i += 7
+        continue
+      elif _starts_at inner i "</array>"
+        if depth > 0
+          depth -= 1
+        i += 8
+        continue
+      elif depth == 0 and (_starts_at inner i "<key>")
+        kend = _find_from inner "</key>" (i + 5)
+        if kend >= 0
+          k = xml_unescape inner[(i + 5):kend]
+          i = kend + 6
+          if k == key
+            while i < slen and (str_byte_at inner i) != 60
+              i += 1
+            if _starts_at inner i "<string>"
+              vend = _find_from inner "</string>" (i + 8)
+              if vend >= 0
+                return xml_unescape inner[(i + 8):vend]
+            elif _starts_at inner i "<date>"
+              vend = _find_from inner "</date>" (i + 6)
+              if vend >= 0
+                return inner[(i + 6):vend].trim
+            elif _starts_at inner i "<array>"
+              vend = _find_matching_end inner i "<array>" "</array>"
+              if vend >= 0
+                return inner[i:vend]
+            elif _starts_at inner i "<array/>"
+              return "<array/>"
+            return ""
+          continue
+    i += 1
+  ""
+
+def _clip_name item_xml:String -> String
+  if (_xml_dict_has_key item_xml "bundleIdentifier") or (_xml_dict_has_key item_xml "listType")
+    return ""
+  _xml_dict_value item_xml "displayName"
+
+def _clip_date item_xml:String -> String
+  _xml_dict_value item_xml "iconModDate"
+
+def _ours_indices items:Array[String] clips:Array[WebClip] -> Array[i64]
+  mut out: Array[i64] = []
+  for c in clips
+    mut best_idx: i64 = -1
+    mut best_date = ""
+    mut n: i64 = 0
+    while n < items.length
+      if (_clip_name items[n]) == c.label
+        dt = _clip_date items[n]
+        if best_idx < 0 or dt >= best_date
+          best_idx = n
+          best_date = dt
+      n += 1
+    if best_idx >= 0
+      out.push best_idx
+  out
+
+def _array_contains_i64 arr:Array[i64] val:i64 -> bool
+  for x in arr
+    if x == val
+      return true
+  false
+
+## Pure XML-plist transformation matching main:core/src/webclips.rs:gather().
+## Removes matching loose web clips from Home Screen pages (skipping dock page 0),
+## creates a folder dictionary (displayName, listType=folder, iconLists), inserts it
+## at the first clip's position, and drops pages left empty.
+def webclips_gather_xml state_xml:String folder:String clips:Array[WebClip] -> GatherXmlResult
+  root_start = _find_from state_xml "<array>" 0
+  if root_start < 0
+    return GatherXmlResult { status: "error:odd Home Screen layout", xml: state_xml }
+  root_end = _find_matching_end state_xml root_start "<array>" "</array>"
+  if root_end < 0
+    return GatherXmlResult { status: "error:odd Home Screen layout", xml: state_xml }
+
+  xml_head = state_xml[0:root_start]
+  xml_tail = state_xml[root_end:]
+  root_inner = state_xml[(root_start + 7):(root_end - 8)]
+  raw_pages = _extract_direct_children root_inner "array"
+  if raw_pages.is_empty
+    return GatherXmlResult { status: "error:odd Home Screen layout", xml: state_xml }
+
+  mut pages: Array[Array[String]] = []
+  for rp in raw_pages
+    if rp == "<array/>"
+      mut empty_p: Array[String] = []
+      pages.push empty_p
+    else
+      p_inner = _strip_outer_tag rp "<array>" "</array>"
+      pages.push (_extract_direct_children p_inner "dict")
+
+  ## Already in a folder: leave it be.
+  for page in pages
+    for item in page
+      if (_xml_dict_value item "listType") == "folder"
+        icon_lists_xml = _xml_dict_value item "iconLists"
+        if not icon_lists_xml.is_empty and icon_lists_xml != "<array/>"
+          il_inner = _strip_outer_tag icon_lists_xml "<array>" "</array>"
+          sub_pages = _extract_direct_children il_inner "array"
+          mut inside: Array[String] = []
+          for sp in sub_pages
+            if sp != "<array/>"
+              sp_inner = _strip_outer_tag sp "<array>" "</array>"
+              for d in (_extract_direct_children sp_inner "dict")
+                inside.push d
+          if (_ours_indices inside clips).length >= 2
+            return GatherXmlResult { status: "already_in_folder", xml: state_xml }
+
+  ## Collect loose icons on Home Screen pages (page 0 is the dock).
+  mut places_pi: Array[i64] = []
+  mut places_ii: Array[i64] = []
+  mut loose: Array[String] = []
+  mut pi: i64 = 1
+  while pi < pages.length
+    page = pages[pi]
+    mut ii: i64 = 0
+    while ii < page.length
+      places_pi.push pi
+      places_ii.push ii
+      loose.push page[ii]
+      ii += 1
+    pi += 1
+
+  picked = _ours_indices loose clips
+  if picked.length < 2
+    return GatherXmlResult { status: "not_found", xml: state_xml }
+
+  ## Find first (minimum page, then index) where the folder will be placed.
+  mut first_pi = places_pi[picked[0]]
+  mut first_ii = places_ii[picked[0]]
+  mut found_items: Array[String] = []
+  for n in picked
+    p_n = places_pi[n]
+    i_n = places_ii[n]
+    if p_n < first_pi or (p_n == first_pi and i_n < first_ii)
+      first_pi = p_n
+      first_ii = i_n
+    found_items.push loose[n]
+
+  mut effective_folder = folder.trim
+  if effective_folder.is_empty
+    effective_folder = "Web Apps"
+
+  mut folder_items_xml = ""
+  for fi in found_items
+    folder_items_xml = "${folder_items_xml}\n        ${fi}"
+  folder_dict = "<dict>\n      <key>displayName</key>\n      <string>${xml_escape effective_folder}</string>\n      <key>listType</key>\n      <string>folder</string>\n      <key>iconLists</key>\n      <array>\n        <array>${folder_items_xml}\n        </array>\n      </array>\n    </dict>"
+
+  ## Rebuild pages: remove picked loose icons, insert folder at (first_pi, first_ii), drop empty non-dock pages.
+  mut new_pages_xml = ""
+  mut p_idx: i64 = 0
+  while p_idx < pages.length
+    page = pages[p_idx]
+    if p_idx == 0
+      mut dock_body = ""
+      for item in page
+        dock_body = "${dock_body}\n    ${item}"
+      new_pages_xml = "${new_pages_xml}\n  <array>${dock_body}\n  </array>"
+    else
+      mut kept: Array[String] = []
+      mut i_idx: i64 = 0
+      while i_idx < page.length
+        mut is_picked = false
+        for n in picked
+          if places_pi[n] == p_idx and places_ii[n] == i_idx
+            is_picked = true
+            break
+        if not is_picked
+          kept.push page[i_idx]
+        i_idx += 1
+      if p_idx == first_pi
+        mut with_folder: Array[String] = []
+        mut ins_at = first_ii
+        if ins_at > kept.length
+          ins_at = kept.length
+        mut k: i64 = 0
+        while k < ins_at
+          with_folder.push kept[k]
+          k += 1
+        with_folder.push folder_dict
+        while k < kept.length
+          with_folder.push kept[k]
+          k += 1
+        kept = with_folder
+      if not kept.is_empty
+        mut page_body = ""
+        for item in kept
+          page_body = "${page_body}\n    ${item}"
+        new_pages_xml = "${new_pages_xml}\n  <array>${page_body}\n  </array>"
+    p_idx += 1
+
+  new_xml = "${xml_head}<array>${new_pages_xml}\n</array>${xml_tail}"
+  GatherXmlResult { status: "moved", xml: new_xml }
+
 ## Inspects SpringBoardServices icon state and gathers matching web clip icons into `folder`.
 ## Returns "moved", "already_in_folder", "not_found", or "error:<reason>".
 def webclips_gather udid:String usb:bool folder:String clips:Array[WebClip] -> String
@@ -344,16 +705,9 @@ def webclips_gather udid:String usb:bool folder:String clips:Array[WebClip] -> S
     return state_xml
   if state_xml.is_empty
     return "error:empty icon state from SpringBoardServices"
-  ## Check if any configured webclip label/URL is present on the Home Screen
-  mut found_any = false
-  for c in clips
-    if (state_xml.contains "<string>${xml_escape c.label}</string>") or (state_xml.contains "<string>${xml_escape c.url}</string>")
-      found_any = true
-      break
-  if not found_any
-    return "not_found"
-  if (state_xml.contains "<string>${xml_escape folder}</string>") and (state_xml.contains "<key>iconLists</key>")
-    return "already_in_folder"
-  if _set_icon_state_xml udid usb state_xml
+  res = webclips_gather_xml state_xml folder clips
+  if res.status != "moved"
+    return res.status
+  if _set_icon_state_xml udid usb res.xml
     return "moved"
   "error:failed to update SpringBoardServices icon state"

@@ -9,6 +9,7 @@ import process
 import string
 import ui
 import core_lib
+import core_webclips
 import core_wifi
 import core_xtool
 import controller
@@ -101,6 +102,7 @@ def _start_background_engine ctl:GraftController notify_ch:Channel[String] stop_
         break
       ticks += 1
       notify_ch.send "poll"
+      ui.wake_ui
       if (ticks % 2) == 0
         mut idx: i64 = 0
         while idx < projects.length
@@ -108,9 +110,11 @@ def _start_background_engine ctl:GraftController notify_ch:Channel[String] stop_
           if (not cur_id.is_empty) and cur_id != last_ids[idx]
             last_ids.set idx cur_id
             notify_ch.send "changed:${projects[idx]}"
+            ui.wake_ui
           idx += 1
       if (ticks % 200) == 0
         notify_ch.send "tick"
+        ui.wake_ui
 
 def _find_main_scroll_id tree:UiTree -> i64
   mut i: i64 = 0
@@ -299,12 +303,153 @@ def _run_interactive_tests -> i64
     print "FAIL: IPC socket test failed (srv=${srv_ok}, resp='${live_resp}', got_show=${got_show})"
     failed += 1
 
+  ## 8. Tray icon SVG assets exist and are valid SVGs
+  idir = _icons_dir
+  mut icons_ok = not idir.is_empty
+  for iname in ["graft-tray-symbolic.svg", "graft-tray-busy-symbolic.svg", "graft-tray-warning-symbolic.svg"]
+    ic = (fs.read_text (path_join idir iname)) ?? ""
+    if not (ic.contains "<svg")
+      icons_ok = false
+  if icons_ok
+    passed += 1
+  else
+    print "FAIL: missing tray SVG icon assets in '${idir}'"
+    failed += 1
+
+  ## 9. webclips_gather_xml: removes loose clips, creates folder dict, drops empty page, detects already_in_folder & not_found
+  sample_xml = """
+  <?xml version="1.0" encoding="UTF-8"?>
+  <plist version="1.0">
+  <array>
+    <array>
+      <dict><key>bundleIdentifier</key><string>com.apple.mobilephone</string><key>displayName</key><string>Phone</string></dict>
+    </array>
+    <array>
+      <dict><key>bundleIdentifier</key><string>com.apple.mobilesafari</string><key>displayName</key><string>Safari</string></dict>
+      <dict><key>displayName</key><string>Kog</string><key>iconModDate</key><date>2026-01-01T00:00:00Z</date></dict>
+      <dict><key>displayName</key><string>Kog</string><key>iconModDate</key><date>2026-06-01T00:00:00Z</date></dict>
+    </array>
+    <array>
+      <dict><key>displayName</key><string>Screen Time</string><key>iconModDate</key><date>2026-06-02T00:00:00Z</date></dict>
+    </array>
+  </array>
+  </plist>
+  """
+  test_clips = [
+    WebClip { label: "Kog", url: "https://kog.example", icon_path: "" },
+    WebClip { label: "Screen Time", url: "https://st.example", icon_path: "" }
+  ]
+  g1 = core_webclips.webclips_gather_xml sample_xml "Web Apps" test_clips
+  g2 = core_webclips.webclips_gather_xml g1.xml "Web Apps" test_clips
+  g3 = core_webclips.webclips_gather_xml sample_xml "Web Apps" [WebClip { label: "Kog", url: "https://kog.example", icon_path: "" }]
+  if g1.status == "moved" and (g1.xml.contains "<string>folder</string>") and (g1.xml.contains "<string>Web Apps</string>") and (g1.xml.contains "<key>iconLists</key>") and (g1.xml.contains "2026-06-01T00:00:00Z") and g2.status == "already_in_folder" and g3.status == "not_found"
+    passed += 1
+  else
+    print "FAIL: webclips_gather_xml test failed (g1=${g1.status}, g2=${g2.status}, g3=${g3.status})"
+    failed += 1
+
+  ## 10. Multi-app queueing: enqueue_install_jobs queues remaining apps & apply_job_event_with_jobs dispatches next
+  mut qctl = controller.new
+  qctl.is_testing = true
+  qctl.config.projects = ["/tmp/acorn", "/tmp/avistream"]
+  qctl.config.disabled = []
+  mut mock_apps: Array[AppInstall] = []
+  for p in qctl.config.projects
+    mock_apps.push (AppInstall {
+      project: p,
+      name: core_lib.app_name_from_path p,
+      enabled: true,
+      globally_enabled: true,
+      phone_on: true,
+      allowed: true,
+      installed_at: 0,
+      installed_build: "",
+      build_id: "",
+      up_to_date: false,
+      last_attempt: 0,
+      last_attempt_text: "",
+      last_attempt_build: "",
+      last_error: "",
+      last_error_kind: "",
+      reminded_at: 0,
+      expires_at: 0,
+      pct_remaining: 0,
+      expired: false,
+      hours_left: -1,
+      installing: false,
+      removing: false,
+      queued: false,
+      status_line: "",
+      sub_line: "",
+    })
+  qctl.phones = [Phone {
+    udid: "TEST-UDID-1",
+    name: "Test iPhone",
+    connected: true,
+    via: "usb",
+    wifi_enabled: false,
+    webclips_installed: false,
+    webclips_sent: "",
+    webclips_gathered: "",
+    off: [],
+    webclips_off: [],
+    apps: mock_apps,
+    webclips: [],
+  }]
+  qctl.attached_count = 1
+  q_work: Channel[String] = channel ()
+  enq_ok = controller.enqueue_install_jobs qctl "" "" "/var/run/usbmuxd" q_work
+  job1 = q_work.try_recv ?? ""
+  step1_ok = enq_ok and qctl.running and qctl.running_app == "Acorn" and qctl.queued == 1 and qctl.phones[0].apps[0].installing and qctl.phones[0].apps[1].queued and (job1.starts_with "install|0|0|")
+  _ = controller.apply_job_event_with_jobs qctl "done_install|0|0|1|b1||" q_work
+  job2 = q_work.try_recv ?? ""
+  step2_ok = qctl.running and qctl.running_app == "Avistream" and qctl.queued == 0 and (not qctl.phones[0].apps[0].installing) and qctl.phones[0].apps[1].installing and (not qctl.phones[0].apps[1].queued) and (job2.starts_with "install|0|1|")
+  _ = controller.apply_job_event_with_jobs qctl "done_install|0|1|1|b2||" q_work
+  step3_ok = (not qctl.running) and qctl.queued == 0 and qctl.phones[0].apps[0].installed_at > 0 and qctl.phones[0].apps[1].installed_at > 0
+  if step1_ok and step2_ok and step3_ok
+    passed += 1
+  else
+    print "FAIL: multi-app queueing failed (s1=${step1_ok}, s2=${step2_ok}, s3=${step3_ok}, j1='${job1}', j2='${job2}')"
+    failed += 1
+
+  ## 11. Light-mode UI theme parity render (buttons + dividers)
+  ctl.dark_theme = false
+  t_light_btn = ui_main_window.render ctl 560 760 400
+  if t_light_btn.nodes.length > 10
+    passed += 1
+  else
+    print "FAIL: light mode render tree too small (${t_light_btn.nodes.length})"
+    failed += 1
+
   print "INTERACTIVE_TESTS: passed=${passed} failed=${failed}"
   if failed > 0
     return 1
   0
 
-def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch:Channel[String] job_ch:Channel[String] tray_upd_ch:Channel[String] is_test:bool is_shot:bool -> ()
+def _drain_notify_event inout ctl:GraftController kind:String work_ch:Channel[String] tray_upd_ch:Channel[String] -> bool
+  if kind == "poll"
+    if controller.poll_once_with_jobs ctl work_ch
+      _write_live_state ctl
+      _push_tray_update ctl tray_upd_ch
+      if ctl.config.automatic and ctl.attached_count > 0
+        if controller.start_install_async ctl "" "" work_ch
+          _write_live_state ctl
+          _push_tray_update ctl tray_upd_ch
+      return true
+    return false
+  if kind.starts_with "changed:"
+    proj = kind[8:]
+    if ctl.config.automatic and ctl.attached_count > 0
+      if controller.start_install_async ctl "" proj work_ch
+        _write_live_state ctl
+        _push_tray_update ctl tray_upd_ch
+        return true
+    return false
+  if kind == "tick"
+    controller.check_expiry_reminders ctl
+  false
+
+def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch:Channel[String] job_ch:Channel[String] tray_upd_ch:Channel[String] notify_ch:Channel[String] is_test:bool is_shot:bool -> ()
   mut win_w: i64 = 560
   mut win_h: i64 = 760
   mut scroll_y: i64 = (env.get "BENUI_SCROLL_Y" ?? "0").to_i64 ?? 0
@@ -350,10 +495,19 @@ def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch
       jev = job_ch.try_recv ?? ""
       if jev.is_empty
         break
-      if controller.apply_job_event ctl jev
+      if controller.apply_job_event_with_jobs ctl jev work_ch
         _write_live_state ctl
         _push_tray_update ctl tray_upd_ch
         dirty = true
+
+    ## Drain background engine notifications (usbmuxd poll, watched project changes, reminders)
+    if bg_poll
+      while true
+        kind = notify_ch.try_recv ?? ""
+        if kind.is_empty
+          break
+        if _drain_notify_event ctl kind work_ch tray_upd_ch
+          dirty = true
 
     if ctl.should_quit or (not ctl.window_visible)
       break
@@ -381,6 +535,10 @@ def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch
         if controller.poll_once_with_jobs ctl work_ch
           _write_live_state ctl
           _push_tray_update ctl tray_upd_ch
+          if ctl.config.automatic and ctl.attached_count > 0
+            if controller.start_install_async ctl "" "" work_ch
+              _write_live_state ctl
+              _push_tray_update ctl tray_upd_ch
           dirty = true
       if (gui_ticks % 2400) == 0
         controller.check_expiry_reminders ctl
@@ -619,7 +777,7 @@ def main_run -> i64
 
   if is_test or is_shot
     ctl.window_visible = true
-    _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch is_test is_shot
+    _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch notify_ch is_test is_shot
     return 0
 
   _write_live_state ctl
@@ -637,7 +795,7 @@ def main_run -> i64
 
   while not ctl.should_quit
     if ctl.window_visible
-      _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch is_test is_shot
+      _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch notify_ch is_test is_shot
     else
       ## Hidden in tray / background mode: stay alive until "show", "tray:toggle", or "action:quit"
       mut did_work = false
@@ -655,24 +813,13 @@ def main_run -> i64
       jev = job_ch.try_recv ?? ""
       if not jev.is_empty
         did_work = true
-        if controller.apply_job_event ctl jev
+        if controller.apply_job_event_with_jobs ctl jev work_ch
           _write_live_state ctl
           _push_tray_update ctl tray_upd_ch
       kind = notify_ch.try_recv ?? ""
       if not kind.is_empty
         did_work = true
-        if kind == "poll"
-          if controller.poll_once_with_jobs ctl work_ch
-            _write_live_state ctl
-            _push_tray_update ctl tray_upd_ch
-            if ctl.config.automatic and ctl.attached_count > 0
-              _ = controller.start_install_async ctl "" "" work_ch
-        elif kind.starts_with "changed:"
-          proj = kind[8:]
-          if ctl.config.automatic and ctl.attached_count > 0
-            _ = controller.start_install_async ctl "" proj work_ch
-        elif kind == "tick"
-          controller.check_expiry_reminders ctl
+        _ = _drain_notify_event ctl kind work_ch tray_upd_ch
       if not did_work
         _sleep_ms 100
 
