@@ -3,11 +3,23 @@ import ui
 import controller
 import ui_theme
 
-def view ctl:GraftController th:GraftTheme -> El
+def view ctl:GraftController th:GraftTheme win_w:i64=560 -> El
+  app_desc = controller.app_display_name ctl
+  mut popup_w = win_w - 48
+  if popup_w > 460
+    popup_w = 460
+  if popup_w < 300
+    popup_w = 300
+  hrs = ctl.config.refresh_after_hours
   ui.Sheet
-    ui.Card pad=20 spacing=12 width=460 radius=14 bg=(ui.rgb 42 44 48) border=(ui.rgb 76 80 88)
+    ui.Card pad=20 spacing=10 width=popup_w radius=16 bg=th.sheet_bg border=th.sheet_border
       ui.Label text="How graft works" size=16 bold=true fg=th.fg height=24
-      ui.WrapLabel text="A free Apple ID signs apps for 7 days; after that the app won't open until it's installed again. graft watches for your iPhone on USB and Wi-Fi via usbmuxd. Every app installed more than ${ctl.config.refresh_after_hours} hours ago is built with xtool and reinstalled automatically." size=13 fg=th.fg_secondary
+      ui.WrapLabel text="A free Apple ID signs apps for 7 days; after that the app won't open until it's installed again." size=12 fg=th.fg_secondary
+      ui.WrapLabel text="graft watches for your iPhone on USB and on Wi-Fi. When it's plugged in (or on this network, once it has been plugged in once), every app (${app_desc}) installed more than ${hrs} hours ago is built with xtool and installed again, one at a time." size=12 fg=th.fg_secondary
+      ui.WrapLabel text="While the phone is plugged in, any change to a project (a saved edit or a commit) installs that app a few seconds later." size=12 fg=th.fg_secondary
+      ui.WrapLabel text="Each app has a switch in Settings. Turn it off and graft takes the app off your iPhone (right away if it's plugged in, else next time); turn it on and graft installs it right away." size=12 fg=th.fg_secondary
+      ui.WrapLabel text="If the phone hasn't been plugged in and the app is about to expire, graft reminds you. When Apple asks for your password again, graft tells you and Sign In to Apple… opens a terminal for it." size=12 fg=th.fg_secondary
+      ui.WrapLabel text="Closing the window keeps graft running in the tray." size=12 fg=th.fg_secondary
       ui.Row spacing=8 height=32
         ui.Spacer flex=1
         ui.Button text="Done" width=82 height=30 primary=true action="action:help_close"

@@ -1,24 +1,31 @@
 ## Direct 1-to-1 port of graft/qml/Main.qml Settings Group + Action Row + Activity Log
-## 100% declarative BenUI — passes ben lang check AND emit-cpp + g++!
 import ui
 import core_lib
 import controller
 import ui_theme
 
-def stepper val:i64 unit:String minus:String plus:String th:GraftTheme -> El
-  ui.Row spacing=4 pad=4 height=30 has_bg=true bg=(ui.rgb 50 52 57) radius=15
-    ui.Button text="−" width=24 height=22 pad=0 has_bg=true bg=(ui.rgb 66 68 74) action=minus
-    ui.Label text="${val} ${unit}" width=68 height=20 size=12 fg=th.fg align=1
-    ui.Button text="+" width=24 height=22 pad=0 has_bg=true bg=(ui.rgb 66 68 74) action=plus
+def stepper val:i64 min_v:i64 max_v:i64 unit:String minus:String plus:String th:GraftTheme -> El
+  can_minus = val > min_v
+  can_plus = val < max_v
+  mut minus_fg = th.fg
+  if not can_minus
+    minus_fg = th.fg_tertiary
+  mut plus_fg = th.fg
+  if not can_plus
+    plus_fg = th.fg_tertiary
+  ui.Row spacing=4 pad=4 height=30 has_bg=true bg=th.stepper_bg radius=15
+    ui.Button text="−" width=24 height=22 pad=0 radius=11 enabled=can_minus has_bg=true bg=th.stepper_btn_bg has_fg=true fg=minus_fg action=minus
+    ui.Label text="${val} ${unit}" width=72 height=20 size=12 fg=th.fg align=1
+    ui.Button text="+" width=24 height=22 pad=0 radius=11 enabled=can_plus has_bg=true bg=th.stepper_btn_bg has_fg=true fg=plus_fg action=plus
 
 def setting_row title:String detail:String th:GraftTheme children:Array[El]=[] -> El
-  text_col = ui.Column spacing=3 flex=1
+  text_col = ui.Column spacing=2 flex=1
     ui.Label text=title size=13 bold=true fg=th.fg height=19
-    ui.Label text=detail size=11 fg=th.fg_muted height=17
+    ui.WrapLabel text=detail size=11 fg=th.fg_muted
   mut kids: Array[El] = [text_col]
   for c in children
     kids.push c
-  ui.Row spacing=14 pad=2 height=50 children=kids
+  ui.Row spacing=12 pad=2 children=kids
 
 def view ctl:GraftController th:GraftTheme -> El
   has_conn = ctl.attached_count > 0
@@ -26,6 +33,7 @@ def view ctl:GraftController th:GraftTheme -> El
   for p in ctl.config.projects
     if core_lib.config_enabled ctl.config p
       active_apps += 1
+  can_install = (not ctl.running) and has_conn and (active_apps > 0)
   mut install_label = "Install Now"
   if ctl.running
     if ctl.removing
@@ -35,9 +43,9 @@ def view ctl:GraftController th:GraftTheme -> El
   elif active_apps > 1
     install_label = "Install All Now"
 
-  mut wifi_detail = "When the phone is on the same network (plug in once first)."
-  if not ctl.config.wifi
-    wifi_detail = "Off: only install over the USB cable."
+  mut wifi_detail = "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first."
+  if (not ctl.netmuxd_ok) and ctl.config.wifi
+    wifi_detail = "netmuxd isn't running, so only USB works right now."
 
   mut add_title = "Project"
   if ctl.config.projects.length > 0
@@ -57,43 +65,51 @@ def view ctl:GraftController th:GraftTheme -> El
     ])
     idx += 1
 
-  group_rows.push (setting_row title=add_title detail="An xtool project folder (it has an xtool.yml)." th=th children=[
+  group_rows.push (setting_row title=add_title detail="An xtool project folder (it has an xtool.yml). Each is installed on its own, one at a time." th=th children=[
     ui.Button text="Add…" height=28 action="action:add_project"
   ])
-  group_rows.push (setting_row title="Install when plugged in" detail="And again whenever the project changes while plugged in." th=th children=[
+  group_rows.push (setting_row title="Install when plugged in" detail="And again whenever the project changes while the phone stays plugged in." th=th children=[
     ui.Switch checked=ctl.config.automatic action="cfg:auto"
   ])
   group_rows.push (setting_row title="Install over Wi-Fi" detail=wifi_detail th=th children=[
     ui.Switch checked=ctl.config.wifi action="cfg:wifi"
   ])
-  group_rows.push (setting_row title="Home Screen web apps" detail="Icons for each app's web version in one Home Screen folder." th=th children=[
+  group_rows.push (setting_row title="Home Screen web apps" detail="Icons for each app's web version (listed in the project's .graft-webclips), in one Home Screen folder." th=th children=[
     ui.Switch checked=ctl.config.webclips action="cfg:webclips"
   ])
   if ctl.config.webclips
-    group_rows.push (setting_row title="Web apps folder" detail="The Home Screen folder's name (click and type)." th=th children=[
-      ui.TextField text=ctl.config.webclip_folder placeholder="Web Apps" focused=ctl.focus_folder width=180 action="focus:folder"
+    group_rows.push (setting_row title="Web apps folder" detail="The Home Screen folder's name." th=th children=[
+      ui.TextField text=ctl.config.webclip_folder placeholder="Web Apps" focused=ctl.focus_folder width=190 action="focus:folder"
     ])
   group_rows.push (setting_row title="Reinstall after" detail="Signing lasts 7 days; reinstalling daily keeps a full week ahead." th=th children=[
-    stepper val=ctl.config.refresh_after_hours unit="hours" minus="cfg:refresh_minus" plus="cfg:refresh_plus" th=th
+    stepper val=ctl.config.refresh_after_hours min_v=1 max_v=160 unit="hours" minus="cfg:refresh_minus" plus="cfg:refresh_plus" th=th
   ])
-  group_rows.push (setting_row title="Remind me" detail="When the app is this close to expiring." th=th children=[
-    stepper val=ctl.config.remind_hours unit="hours" minus="cfg:remind_minus" plus="cfg:remind_plus" th=th
+  group_rows.push (setting_row title="Remind me" detail="When the app is this close to expiring and the phone isn't plugged in." th=th children=[
+    stepper val=ctl.config.remind_hours min_v=1 max_v=160 unit="hours" minus="cfg:remind_minus" plus="cfg:remind_plus" th=th
   ])
   group_rows.push (setting_row title="Build" detail="Release runs faster on the phone; debug builds faster here." th=th children=[
-    ui.Button text=ctl.build_config height=30 action="cfg:build_mode"
+    ui.Button text="${ctl.build_config} ⌄" width=116 height=28 pad=10 radius=14 size=12 bold=false has_bg=true bg=th.combo_bg has_fg=true fg=th.fg action="cfg:build_menu"
   ])
 
+  mut log_children: Array[El] = []
+  if ctl.log_lines.is_empty
+    log_children.push (ui.Label text="Nothing yet." size=11 mono=true fg=th.fg_tertiary height=18)
+  else
+    mut log_els: Array[El] = []
+    for ln in ctl.log_lines
+      log_els.push (ui.Label text=ln size=11 mono=true fg=th.fg height=16)
+    log_children.push (ui.Scroll scroll_y=ctl.log_scroll_y pad=2 spacing=2 flex=1 children=log_els)
+
   ui.Column spacing=12
-    ui.Row spacing=10 height=34
-      ui.Button text=install_label primary=true enabled=has_conn action="action:install_all"
+    ui.Row spacing=8 height=34
+      ui.Button text=install_label primary=true enabled=can_install action="action:install_all"
       ui.Button text="Sign In to Apple…" action="action:sign_in"
       ui.Spacer flex=1
       ui.Button text="Logs" action="action:logs"
 
-    ui.Label text="Settings" size=15 bold=true fg=th.fg height=22
+    ui.Label text="Settings" size=12 bold=true fg=th.fg_secondary height=18
 
-    ui.Group pad=16 spacing=10 radius=14 bg=th.card_bg border=th.card_border children=group_rows
+    ui.Group pad=14 spacing=8 radius=14 bg=th.card_bg border=th.card_border children=group_rows
 
-    ui.Label text="Activity" size=15 bold=true fg=th.fg height=22
-    ui.Group pad=14 spacing=6 radius=12 bg=(ui.rgb 32 32 35) border=(ui.rgb 52 52 56)
-      ui.Label text=ctl.log_text size=12 fg=th.fg_muted height=20
+    ui.Label text="Activity" size=12 bold=true fg=th.fg_secondary height=18
+    ui.Card pad=10 spacing=0 height=175 radius=12 bg=th.log_bg border=th.log_border children=log_children

@@ -16,10 +16,16 @@ struct GraftController
   phones: Array[Phone]
   build_config: String
   usbmux_ok: bool
+  netmuxd_ok: bool
   attached_count: i64
   show_help: bool
   focus_folder: bool
+  build_menu_open: bool
+  build_menu_x: i64
+  build_menu_y: i64
   log_text: String
+  log_lines: Array[String]
+  log_scroll_y: i64
   should_quit: bool
   running: bool
   running_app: String
@@ -28,8 +34,10 @@ struct GraftController
   queued: i64
   removing: bool
   dark_theme: bool
+  accent_hex: String
   tray_mode: bool
   window_visible: bool
+  is_testing: bool
 
 def _sync_attached_into_phones inout phones:Array[Phone] devs:Array[AttachedDevice] cfg:GraftConfig -> ()
   mut pi: i64 = 0
@@ -48,21 +56,115 @@ def _sync_attached_into_phones inout phones:Array[Phone] devs:Array[AttachedDevi
     phones.set pi ph
     pi += 1
 
+def _check_netmuxd_ok -> bool
+  sock = core_wifi.wifi_socket_path
+  if not (fs.path_exists sock)
+    return false
+  not (core_usbmux.usbmux_request_list_xml sock).is_empty
+
+def _recompute_app_lines inout app:AppInstall ph_name:String ph_connected:bool -> ()
+  now_t = core_lib.now_secs
+  if app.removing
+    app.status_line = "Removing ${app.name}…"
+    app.sub_line = "Taking it off ${ph_name} · keep the phone plugged in"
+    return ()
+  if not app.enabled
+    app.status_line = "${app.name} is switched off"
+    if app.queued
+      app.sub_line = "Removed after the job running now."
+    elif app.installed_at > 0
+      app.sub_line = "Removed from ${ph_name} when it's connected."
+    elif not app.globally_enabled
+      app.sub_line = "Not on ${ph_name}. Switch it on in Settings to install it."
+    else
+      app.sub_line = "Switched off for ${ph_name}."
+    return ()
+  if app.installing
+    app.status_line = "Installing ${app.name}…"
+    app.sub_line = "Starting · keep the phone plugged in"
+    return ()
+  if app.installed_at == 0
+    app.status_line = "${app.name} isn't installed yet"
+    if app.queued
+      app.sub_line = "Installs after the one running now."
+    elif ph_connected
+      app.sub_line = "Choose Install, or wait: graft installs by itself."
+    else
+      app.sub_line = "Plug it in to install."
+    return ()
+  mut up_suffix = ""
+  if not app.build_id.is_empty
+    if app.up_to_date
+      up_suffix = " · up to date"
+    else
+      up_suffix = " · the project has changed since"
+  mut q_suffix = ""
+  if app.queued
+    q_suffix = " · install waiting"
+  inst_rel = core_lib.relative_time app.installed_at now_t
+  if app.expired
+    app.status_line = "${app.name} expired ${core_lib.relative_time app.expires_at now_t}"
+    app.sub_line = "Plug it in to reinstall. installed ${inst_rel}${up_suffix}${q_suffix}"
+  else
+    app.status_line = "${app.name} works until ${core_lib.fmt_date app.expires_at}"
+    exp_rel = core_lib.relative_time app.expires_at now_t
+    mut exp_cap = exp_rel
+    if not exp_rel.is_empty
+      b0 = str_byte_at exp_rel 0
+      if b0 >= 97 and b0 <= 122
+        exp_cap = "${str_from_byte (b0 - 32)}${exp_rel[1:]}"
+    app.sub_line = "${exp_cap} · installed ${inst_rel}${up_suffix}${q_suffix}"
+
+def _apply_build_ids inout phones:Array[Phone] projects:Array[String] -> ()
+  mut bids: Array[String] = []
+  for proj in projects
+    bids.push (core_xtool.xtool_build_id proj)
+  mut pi: i64 = 0
+  while pi < phones.length
+    mut ph = phones[pi]
+    mut ai: i64 = 0
+    while ai < ph.apps.length
+      mut app = ph.apps[ai]
+      mut bid = ""
+      mut ji: i64 = 0
+      while ji < projects.length
+        if projects[ji] == app.project
+          bid = bids[ji]
+          break
+        ji += 1
+      app.build_id = bid
+      app.up_to_date = (not bid.is_empty) and (app.installed_build == bid)
+      _recompute_app_lines app ph.name ph.connected
+      ph.apps.set ai app
+      ai += 1
+    phones.set pi ph
+    pi += 1
+
 def new -> GraftController
   config = core_lib.load_graft_config
   mut phones = core_lib.load_graft_phones_with_cfg config
   usbmux_ok = core_usbmux.usbmux_available
+  netmuxd_ok = _check_netmuxd_ok
   devs = core_usbmux.usbmux_list_devices
   _sync_attached_into_phones phones devs config
+  _apply_build_ids phones config.projects
+  hearth = core_lib.load_hearth_appearance
+  is_testing = (not (env.get "GRAFT_TEST" ?? "").is_empty) or (not (env.get "GRAFT_SCREENSHOT" ?? "").is_empty) or (not (env.get "BENUI_SCREENSHOT" ?? "").is_empty)
   GraftController {
     config,
     phones,
     build_config: config.configuration,
     usbmux_ok,
+    netmuxd_ok,
     attached_count: devs.length,
     show_help: false,
     focus_folder: false,
+    build_menu_open: false,
+    build_menu_x: 0,
+    build_menu_y: 0,
     log_text: "Nothing yet.",
+    log_lines: [],
+    log_scroll_y: 0,
     should_quit: false,
     running: false,
     running_app: "",
@@ -70,9 +172,11 @@ def new -> GraftController
     percent: 0,
     queued: 0,
     removing: false,
-    dark_theme: true,
+    dark_theme: hearth.dark,
+    accent_hex: hearth.accent_hex,
     tray_mode: false,
     window_visible: true,
+    is_testing,
   }
 
 def append_log inout ctl:GraftController msg:String -> ()
@@ -82,13 +186,26 @@ def append_log inout ctl:GraftController msg:String -> ()
     ctl.log_text = msg
   else
     ctl.log_text = "${ctl.log_text}\n${msg}"
+  for ln in msg.split "\n"
+    if not ln.is_empty
+      ctl.log_lines.push ln
+  if ctl.log_lines.length > 400
+    mut trimmed: Array[String] = []
+    mut i = ctl.log_lines.length - 400
+    while i < ctl.log_lines.length
+      trimmed.push ctl.log_lines[i]
+      i += 1
+    ctl.log_lines = trimmed
   if ctl.log_text.length > 60000
     ctl.log_text = ctl.log_text[(ctl.log_text.length - 60000):]
+  ## Auto-scroll Activity log to bottom
+  ctl.log_scroll_y = ctl.log_lines.length * 18
 
 def reload_phones inout ctl:GraftController -> ()
   mut phones = core_lib.load_graft_phones_with_cfg ctl.config
   devs = core_usbmux.usbmux_list_devices
   _sync_attached_into_phones phones devs ctl.config
+  _apply_build_ids phones ctl.config.projects
   ctl.phones = phones
   ctl.attached_count = devs.length
 
@@ -114,20 +231,28 @@ def toggle_app inout ctl:GraftController pi:i64 ai:i64 -> ()
     mut ph = ctl.phones[pi]
     if ai >= 0 and ai < ph.apps.length
       mut app = ph.apps[ai]
-      app.enabled = not app.enabled
-      app.phone_on = app.enabled
-      if app.enabled
+      app.phone_on = not app.phone_on
+      app.enabled = app.globally_enabled and app.allowed and app.phone_on
+      if app.phone_on
         ph.off = _remove_str ph.off app.project
-        app.status_line = "${app.name} isn't installed yet"
-        app.sub_line = "Plug it in to install."
       else
         if not (_has_str ph.off app.project)
           ph.off.push app.project
-        app.status_line = "${app.name} is switched off"
-        app.sub_line = "Switched off for ${ph.name}."
+      _recompute_app_lines app ph.name ph.connected
       ph.apps.set ai app
       ctl.phones.set pi ph
       _ = core_lib.save_graft_phones ctl.phones
+
+def install_on inout ctl:GraftController pi:i64 ai:i64 -> bool
+  if pi < 0 or pi >= ctl.phones.length
+    return false
+  ph = ctl.phones[pi]
+  if ai < 0 or ai >= ph.apps.length
+    return false
+  app = ph.apps[ai]
+  if (not app.enabled) or (not app.allowed)
+    return false
+  install_now ctl app.project
 
 def toggle_webclip inout ctl:GraftController pi:i64 wi:i64 -> ()
   if pi >= 0 and pi < ctl.phones.length
@@ -266,23 +391,98 @@ def check_expiry_reminders inout ctl:GraftController -> ()
 def poll_once inout ctl:GraftController -> bool
   prev_count = ctl.attached_count
   prev_mux = ctl.usbmux_ok
+  prev_nm = ctl.netmuxd_ok
   devs = core_usbmux.usbmux_list_devices
   ctl.usbmux_ok = core_usbmux.usbmux_available
+  ctl.netmuxd_ok = _check_netmuxd_ok
   ctl.attached_count = devs.length
   _sync_attached_into_phones ctl.phones devs ctl.config
-  if ctl.attached_count != prev_count or ctl.usbmux_ok != prev_mux
+  if ctl.attached_count != prev_count or ctl.usbmux_ok != prev_mux or ctl.netmuxd_ok != prev_nm
     append_log ctl "usbmuxd=${ctl.usbmux_ok}, attached=${ctl.attached_count}"
     return true
   false
 
+def sign_in_needed ctl:GraftController -> bool
+  for ph in ctl.phones
+    for a in ph.apps
+      if a.enabled and a.allowed and a.last_error_kind == "signIn"
+        return true
+  false
+
+def active_app_names ctl:GraftController -> Array[String]
+  mut names: Array[String] = []
+  for p in ctl.config.projects
+    if core_lib.config_enabled ctl.config p
+      names.push (core_lib.app_name_from_path p)
+  names
+
+def app_display_name ctl:GraftController -> String
+  names = active_app_names ctl
+  if names.is_empty
+    return "the app"
+  core_lib.and_list names
+
 def summary ctl:GraftController -> String
+  aname = app_display_name ctl
+  if ctl.running and ctl.removing
+    mut q = ""
+    if ctl.queued > 0
+      q = " (${ctl.queued} more waiting)"
+    mut rn = ctl.running_app
+    if rn.is_empty
+      rn = "the app"
+    return "Removing ${rn}…${q}"
   if ctl.running
-    return "Installing ${ctl.running_app}…"
+    mut rn = ctl.running_app
+    if rn.is_empty
+      rn = aname
+    mut pct = ""
+    if ctl.percent > 0
+      pct = " ${ctl.percent}%"
+    mut q = ""
+    if ctl.queued > 0
+      q = " (${ctl.queued} more waiting)"
+    return "Installing ${rn}… ${ctl.stage}${pct}${q}"
   if ctl.phones.is_empty
-    return "Plug your iPhone in to install"
+    return "Plug your iPhone in to install ${aname}"
   if ctl.config.projects.is_empty
     return "Add an xtool project in graft's settings"
-  "${ctl.phones[0].name}: ${ctl.attached_count} connected"
+  if (active_app_names ctl).is_empty
+    return "Every app is switched off in Settings"
+  mut p = ctl.phones[0]
+  for ph in ctl.phones
+    if ph.connected
+      p = ph
+      break
+  if sign_in_needed ctl
+    return "Sign in to Apple again to keep ${aname} installed"
+  mut missing: Array[String] = []
+  mut expired: Array[String] = []
+  mut soonest_exp: i64 = 0
+  mut soonest_name = ""
+  mut enabled_cnt: i64 = 0
+  for a in p.apps
+    if a.enabled and a.allowed
+      enabled_cnt += 1
+      if a.installed_at == 0
+        missing.push a.name
+      elif a.expired
+        expired.push a.name
+      elif soonest_exp == 0 or a.expires_at < soonest_exp
+        soonest_exp = a.expires_at
+        soonest_name = a.name
+  if not missing.is_empty
+    mut verb = "isn't"
+    if missing.length > 1
+      verb = "aren't"
+    return "${string.join missing ", "} ${verb} on ${p.name} yet"
+  if not expired.is_empty
+    return "${string.join expired ", "} expired on ${p.name}. Plug it in"
+  if soonest_exp > 0
+    if enabled_cnt > 1
+      return "Apps on ${p.name} work until ${core_lib.fmt_date soonest_exp}"
+    return "${soonest_name} on ${p.name} works until ${core_lib.fmt_date soonest_exp}"
+  "Plug your iPhone in to install ${aname}"
 
 def snapshot_json ctl:GraftController -> String
-  "{\"usbmuxd\":${ctl.usbmux_ok},\"attached\":${ctl.attached_count},\"running\":${ctl.running},\"queued\":${ctl.queued},\"stage\":\"${ctl.stage}\",\"percent\":${ctl.percent}}"
+  "{\"usbmuxd\":${ctl.usbmux_ok},\"netmuxd\":${ctl.netmuxd_ok},\"socket\":\"${core_usbmux.usbmux_socket_path}\",\"attached\":${ctl.attached_count},\"running\":${ctl.running},\"runningApp\":\"${ctl.running_app}\",\"removing\":${ctl.removing},\"queued\":${ctl.queued},\"stage\":\"${ctl.stage}\",\"percent\":${ctl.percent},\"app\":\"${app_display_name ctl}\"}"

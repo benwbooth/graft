@@ -9,36 +9,116 @@ struct GraftTheme
   fg: Color
   fg_secondary: Color
   fg_muted: Color
+  fg_tertiary: Color
   green: Color
+  caution: Color
+  danger: Color
   accent: Color
+  pill_idle_bg: Color
+  pill_idle_fg: Color
+  pill_good_bg: Color
+  pill_good_fg: Color
+  stepper_bg: Color
+  stepper_btn_bg: Color
+  log_bg: Color
+  log_border: Color
+  sheet_bg: Color
+  sheet_border: Color
+  combo_bg: Color
+  combo_border: Color
 
-def dark -> GraftTheme
+def _hex_nibble ch:i64 -> i64
+  if ch >= 48 and ch <= 57
+    return ch - 48
+  if ch >= 65 and ch <= 70
+    return ch - 55
+  if ch >= 97 and ch <= 102
+    return ch - 87
+  -1
+
+def parse_hex_color hex:String fallback:Color -> Color
+  mut s = hex.trim
+  if s.starts_with "#"
+    s = s[1:]
+  if s.length != 6
+    return fallback
+  r0 = _hex_nibble (str_byte_at s 0)
+  r1 = _hex_nibble (str_byte_at s 1)
+  g0 = _hex_nibble (str_byte_at s 2)
+  g1 = _hex_nibble (str_byte_at s 3)
+  b0 = _hex_nibble (str_byte_at s 4)
+  b1 = _hex_nibble (str_byte_at s 5)
+  if r0 < 0 or r1 < 0 or g0 < 0 or g1 < 0 or b0 < 0 or b1 < 0
+    return fallback
+  ui.rgb (r0 * 16 + r1) (g0 * 16 + g1) (b0 * 16 + b1)
+
+def dark accent_hex:String="" -> GraftTheme
+  acc = parse_hex_color accent_hex (ui.rgb 10 132 255)
   GraftTheme {
     dark: true,
     window: ui.rgb 30 30 32,
-    card_bg: ui.rgb 38 38 40,
-    card_border: ui.rgb 58 58 62,
+    card_bg: ui.rgb 41 41 43,
+    card_border: ui.rgb 56 56 59,
     fg: ui.rgb 245 245 247,
     fg_secondary: ui.rgb 156 156 162,
     fg_muted: ui.rgb 142 142 147,
+    fg_tertiary: ui.rgb 98 98 104,
     green: ui.rgb 48 209 88,
-    accent: ui.rgb 10 132 255,
+    caution: ui.rgb 255 159 10,
+    danger: ui.rgb 255 69 58,
+    accent: acc,
+    pill_idle_bg: ui.rgb 62 62 66,
+    pill_idle_fg: ui.rgb 185 185 192,
+    pill_good_bg: ui.rgb 36 62 44,
+    pill_good_fg: ui.rgb 48 209 88,
+    stepper_bg: ui.rgb 50 52 57,
+    stepper_btn_bg: ui.rgb 66 68 74,
+    log_bg: ui.rgb 24 24 26,
+    log_border: ui.rgb 52 52 56,
+    sheet_bg: ui.rgb 43 45 49,
+    sheet_border: ui.rgb 76 80 88,
+    combo_bg: ui.rgb 50 52 57,
+    combo_border: ui.rgb 72 74 80,
   }
 
-def light -> GraftTheme
+def light accent_hex:String="" -> GraftTheme
+  acc = parse_hex_color accent_hex (ui.rgb 0 122 255)
   GraftTheme {
     dark: false,
-    window: ui.rgb 242 242 247,
-    card_bg: ui.rgb 255 255 255,
-    card_border: ui.rgb 216 216 222,
-    fg: ui.rgb 28 28 30,
-    fg_secondary: ui.rgb 99 99 102,
-    fg_muted: ui.rgb 142 142 147,
+    window: ui.rgb 255 255 255,
+    card_bg: ui.rgb 246 246 247,
+    card_border: ui.rgb 230 230 233,
+    fg: ui.rgb 29 29 31,
+    fg_secondary: ui.rgb 118 118 122,
+    fg_muted: ui.rgb 128 128 134,
+    fg_tertiary: ui.rgb 174 174 180,
     green: ui.rgb 36 138 61,
-    accent: ui.rgb 0 122 255,
+    caution: ui.rgb 210 125 0,
+    danger: ui.rgb 215 0 21,
+    accent: acc,
+    pill_idle_bg: ui.rgb 228 228 232,
+    pill_idle_fg: ui.rgb 99 99 102,
+    pill_good_bg: ui.rgb 218 242 224,
+    pill_good_fg: ui.rgb 36 138 61,
+    stepper_bg: ui.rgb 236 236 240,
+    stepper_btn_bg: ui.rgb 220 220 226,
+    log_bg: ui.rgb 246 246 247,
+    log_border: ui.rgb 230 230 233,
+    sheet_bg: ui.rgb 248 248 250,
+    sheet_border: ui.rgb 210 210 216,
+    combo_bg: ui.rgb 236 236 240,
+    combo_border: ui.rgb 206 206 212,
   }
 
-def for_mode is_dark:bool -> GraftTheme
+def for_mode is_dark:bool accent_hex:String="" -> GraftTheme
   if is_dark
-    return dark
-  light
+    return dark accent_hex
+  light accent_hex
+
+def benui_theme is_dark:bool accent_hex:String="" -> Theme
+  mut t = ui.hearth_dark
+  if not is_dark
+    t = ui.hearth_light
+  if not accent_hex.is_empty
+    t.accent = parse_hex_color accent_hex t.accent
+  t

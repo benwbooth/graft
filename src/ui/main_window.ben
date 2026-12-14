@@ -1,7 +1,8 @@
 ## Direct 1-to-1 port of graft/qml/Main.qml
-## 100% declarative QML-style BenUI (includes FolderDialog/Add project support)
+## 100% declarative QML-style BenUI (includes FolderDialog, Build ComboBox Menu, Problem Banners, Modal Help Sheet)
 import ui
 import core_lib
+import core_usbmux
 import controller
 import ui_theme
 import ui_settings_group
@@ -9,14 +10,24 @@ import ui_help_popup
 
 def phone_card ph:Phone pi:i64 ctl:GraftController th:GraftTheme -> El
   mut conn_txt = "Not connected"
+  mut conn_bg = th.pill_idle_bg
+  mut conn_fg = th.pill_idle_fg
   if ph.connected
+    conn_bg = th.pill_good_bg
+    conn_fg = th.pill_good_fg
     if ph.via == "wifi"
       conn_txt = "On Wi-Fi"
     else
       conn_txt = "Plugged in"
-  mut wsub_txt = "Sent: on ${ph.name} open Settings › Profile Downloaded › Install."
+
+  mut folder_name = ctl.config.webclip_folder.trim
+  if folder_name.is_empty
+    folder_name = "Web Apps"
+  mut wsub_txt = "Sent when ${ph.name} is connected."
   if ph.webclips_installed
-    wsub_txt = "In the \"${ctl.config.webclip_folder}\" folder on ${ph.name}'s Home Screen."
+    wsub_txt = "In the \"${folder_name}\" folder on ${ph.name}'s Home Screen."
+  elif not ph.webclips_sent.is_empty
+    wsub_txt = "Sent: on ${ph.name} open Settings › Profile Downloaded › Install."
 
   mut wc_switches: Array[El] = []
   mut wi: i64 = 0
@@ -25,10 +36,10 @@ def phone_card ph:Phone pi:i64 ctl:GraftController th:GraftTheme -> El
     wi += 1
 
   mut card_children: Array[El] = []
-  card_children.push (ui.Row spacing=10 height=26 children=[
-    ui.Icon name="phone" width=18 height=24,
+  card_children.push (ui.Row spacing=10 height=28 children=[
+    ui.Icon name="phone" width=18 height=24 fg=th.fg_secondary,
     ui.Label text=ph.name size=16 bold=true fg=th.fg height=24 flex=1,
-    ui.Button text=conn_txt height=24 size=12 enabled=false has_bg=true bg=(ui.rgb 64 64 68) has_fg=true fg=(ui.rgb 185 185 192)
+    ui.Button text=conn_txt height=24 pad=10 radius=12 size=11 bold=true enabled=false has_bg=true bg=conn_bg has_fg=true fg=conn_fg
   ])
 
   if ph.apps.is_empty
@@ -38,48 +49,92 @@ def phone_card ph:Phone pi:i64 ctl:GraftController th:GraftTheme -> El
   for app in ph.apps
     if app.allowed
       mut app_fg = th.fg_secondary
-      if app.enabled
-        app_fg = th.green
-      card_children.push (ui.Row spacing=8 height=24 children=[
-        ui.Label text=app.status_line size=14 fg=app_fg height=22 flex=1,
-        ui.Switch checked=app.enabled action="toggle:${pi}:${ai}"
-      ])
-      if app.enabled and app.pct_remaining > 0
-        card_children.push (ui.Progress value=app.pct_remaining height=6)
-      card_children.push (ui.Label text=app.sub_line size=12 fg=th.fg_muted height=18)
+      if app.installing or app.removing
+        app_fg = th.fg
+      elif app.enabled and app.installed_at > 0
+        if app.expired
+          app_fg = th.danger
+        elif app.hours_left >= 0 and app.hours_left < ctl.config.remind_hours
+          app_fg = th.caution
+        else
+          app_fg = th.green
+
+      mut row_controls: Array[El] = [
+        ui.Label text=app.status_line size=14 bold=true fg=app_fg height=22 flex=1
+      ]
+      if ph.connected and app.enabled
+        mut ibtn_txt = "Install"
+        if app.queued
+          ibtn_txt = "Waiting"
+        row_controls.push (ui.Button text=ibtn_txt height=24 pad=10 radius=12 size=12 enabled=((not app.installing) and (not app.queued)) action="install_on:${pi}:${ai}")
+      if app.globally_enabled
+        row_controls.push (ui.Switch checked=app.phone_on action="toggle:${pi}:${ai}")
+
+      card_children.push (ui.Row spacing=8 height=26 children=row_controls)
+
+      if app.enabled and (app.installing or app.installed_at > 0)
+        mut pval = app.pct_remaining
+        if app.installing
+          pval = ctl.percent
+        card_children.push (ui.Progress value=pval height=6)
+
+      card_children.push (ui.WrapLabel text=app.sub_line size=12 fg=th.fg_muted)
+
+      off = not app.enabled
+      err_matches_mode = off == (app.last_error_kind == "remove")
+      if (not app.last_error.is_empty) and app.last_error_kind != "signIn" and (not app.installing) and (not app.removing) and err_matches_mode
+        mut att_part = ""
+        if not app.last_attempt_text.is_empty
+          att_part = " ${app.last_attempt_text}"
+        card_children.push (ui.WrapLabel text="Last try${att_part} failed: ${app.last_error}" size=12 fg=th.danger)
     ai += 1
 
   if ctl.config.webclips and (not wc_switches.is_empty)
     card_children.push (ui.Label text="Web apps" size=13 bold=true fg=th.fg height=18)
-    card_children.push (ui.Label text=wsub_txt size=12 fg=th.fg_muted height=18)
-    card_children.push (ui.Flow spacing=16 children=wc_switches)
+    card_children.push (ui.WrapLabel text=wsub_txt size=12 fg=th.fg_muted)
+    card_children.push (ui.Flow spacing=14 children=wc_switches)
 
   ui.Card pad=16 spacing=10 radius=14 bg=th.card_bg border=th.card_border children=card_children
 
 def render ctl:GraftController win_w:i64 win_h:i64 scroll_y:i64 -> UiTree
-  th = ui_theme.for_mode ctl.dark_theme
-  if ctl.show_help
-    root = ui.Column flex=1 has_bg=true bg=th.window
-      ui_help_popup.view ctl th
-    return ui.build root win_w win_h
+  th = ui_theme.for_mode ctl.dark_theme ctl.accent_hex
+  bth = ui_theme.benui_theme ctl.dark_theme ctl.accent_hex
 
-  mut active_names: Array[String] = []
-  for p in ctl.config.projects
-    if core_lib.config_enabled ctl.config p
-      active_names.push (core_lib.app_name_from_path p)
-  mut app_desc = "your apps"
-  if not active_names.is_empty
-    app_desc = core_lib.and_list active_names
+  app_desc = controller.app_display_name ctl
+  mut each_pronoun = "it"
+  mut proj_pronoun = "the project"
+  if ctl.config.projects.length > 1
+    each_pronoun = "each app"
+    proj_pronoun = "its project"
 
   mut scroll_items: Array[El] = []
   scroll_items.push (ui.Row spacing=14 height=78 children=[
     ui.Icon name="graft_app" width=54 height=54,
     ui.Column spacing=4 flex=1 children=[
       ui.Label text="graft" size=22 bold=true fg=th.fg height=26,
-      ui.WrapLabel text="Keeps ${app_desc} on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls each app before the free 7-day signing runs out, and whenever its project changes." size=12 fg=th.fg_secondary
+      ui.WrapLabel text="Keeps ${app_desc} on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls ${each_pronoun} before the free 7-day signing runs out, and whenever ${proj_pronoun} changes." size=12 fg=th.fg_secondary
     ],
-    ui.Icon name="help" width=30 height=30 action="action:help"
+    ui.Icon name="help" width=30 height=30 fg=th.fg_secondary action="action:help"
   ])
+
+  ## Problem banners (Main.qml lines 273-290)
+  if (not ctl.is_testing) and (not ctl.usbmux_ok)
+    sock = core_usbmux.usbmux_socket_path
+    scroll_items.push (ui.Card pad=14 spacing=4 radius=14 bg=th.card_bg border=th.card_border children=[
+      ui.Label text="Can't see USB devices" size=13 bold=true fg=th.fg height=19,
+      ui.WrapLabel text="graft talks to iPhones through usbmuxd (${sock}), which isn't answering. On NixOS turn on services.usbmuxd.enable and rebuild." size=12 fg=th.fg_muted
+    ])
+
+  if controller.sign_in_needed ctl
+    scroll_items.push (ui.Card pad=14 spacing=6 radius=14 bg=th.card_bg border=th.card_border children=[
+      ui.Row spacing=12 children=[
+        ui.Column spacing=3 flex=1 children=[
+          ui.Label text="Apple wants you to sign in again" size=13 bold=true fg=th.fg height=19,
+          ui.WrapLabel text="graft can't sign ${app_desc} until you sign in with your Apple ID password and the code Apple sends. It retries by itself afterwards." size=12 fg=th.fg_muted
+        ],
+        ui.Button text="Sign In…" height=30 primary=true action="action:sign_in"
+      ]
+    ])
 
   if ctl.phones.is_empty
     scroll_items.push (ui.Card pad=16 spacing=6 radius=14 bg=th.card_bg border=th.card_border children=[
@@ -95,7 +150,32 @@ def render ctl:GraftController win_w:i64 win_h:i64 scroll_y:i64 -> UiTree
   ## FolderDialog action target handled inside ui_settings_group.view ("Add…" -> action:add_project)
   scroll_items.push (ui_settings_group.view ctl th)
 
-  root = ui.Column flex=1 has_bg=true bg=th.window
-    ui.Scroll scroll_y=scroll_y pad=22 spacing=14 flex=1 children=scroll_items
+  mut root_children: Array[El] = [
+    ui.Scroll scroll_y=scroll_y pad=22 spacing=12 flex=1 children=scroll_items
+  ]
 
-  ui.build root win_w win_h
+  if ctl.build_menu_open
+    mut mx = ctl.build_menu_x
+    mut my = ctl.build_menu_y
+    if mx <= 0
+      mx = win_w - 166
+    if mx + 136 > win_w - 12
+      mx = win_w - 148
+    if mx < 12
+      mx = 12
+    if my <= 0
+      my = win_h - 140
+    if my + 76 > win_h - 12
+      my = win_h - 88
+    if my < 12
+      my = 12
+    root_children.push (ui.Menu x=mx y=my width=132 dismiss_action="menu:close" children=[
+      ui.MenuItem text="release" action="cfg:build_set:release" checked=(ctl.build_config == "release"),
+      ui.MenuItem text="debug" action="cfg:build_set:debug" checked=(ctl.build_config == "debug")
+    ])
+
+  if ctl.show_help
+    root_children.push (ui_help_popup.view ctl th win_w)
+
+  root = ui.Column flex=1 has_bg=true bg=th.window children=root_children
+  ui.build_themed root bth win_w win_h

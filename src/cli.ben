@@ -83,7 +83,13 @@ def run inout ctl:GraftController args:Array[String] -> i64
           conn = "connected"
       print "  ${ph.name} (${ph.udid}): ${conn}"
       for a in ph.apps
-        print "    ${a.name}: ${a.status_line}"
+        mut extra = ""
+        if a.enabled and a.installed_at > 0 and (not a.build_id.is_empty)
+          if a.up_to_date
+            extra = " (${a.installed_build}, up to date)"
+          else
+            extra = " (${a.installed_build}, out of date)"
+        print "    ${a.name}: ${a.status_line}${extra}"
         if not a.last_error.is_empty
           print "      last attempt failed: ${a.last_error}"
     return 0

@@ -75,18 +75,19 @@ def xtool_sources project_dir:String -> Array[String]
       t = (ln.split "#")[0].trim
       if not t.is_empty
         cand = path_join project_dir t
-        real = ((process.run_cmd "realpath" [cand]) ?? "").trim
-        mut resolved = cand
-        if not real.is_empty
-          resolved = real
-        if fs_is_dir resolved
-          mut seen = false
-          for existing in out
-            if existing == resolved
-              seen = true
-              break
-          if not seen
-            out.push resolved
+        if fs_is_dir cand
+          real = ((process.run_cmd "realpath" [cand]) ?? "").trim
+          mut resolved = cand
+          if not real.is_empty
+            resolved = real
+          if fs_is_dir resolved
+            mut seen = false
+            for existing in out
+              if existing == resolved
+                seen = true
+                break
+            if not seen
+              out.push resolved
   out
 
 def xtool_build_id project_dir:String -> String

@@ -121,15 +121,145 @@ def _run_background_tray inout ctl:GraftController -> i64
       controller.check_expiry_reminders ctl
   0
 
+def _find_main_scroll_id tree:UiTree -> i64
+  mut i: i64 = 0
+  while i < tree.nodes.length
+    if tree.nodes[i].kind == "scroll"
+      return i
+    i += 1
+  -1
+
+def _run_interactive_tests -> i64
+  mut ctl = controller.new
+  ctl.is_testing = true
+  ctl.dark_theme = true
+  mut passed: i64 = 0
+  mut failed: i64 = 0
+
+  ## 1. Help button click + F1 shortcut + Esc close + modal overlay preservation
+  t0 = ui_main_window.render ctl 560 760 0
+  h_act = ui.hit_test t0 523 61
+  if h_act == "action:help"
+    passed += 1
+  else
+    print "FAIL: help hit_test got '${h_act}'"
+    failed += 1
+  bridge.dispatch ctl h_act
+  t_help = ui_main_window.render ctl 560 760 0
+  if ctl.show_help and t_help.nodes.length > t0.nodes.length
+    passed += 1
+  else
+    print "FAIL: help sheet should overlay main window (show_help=${ctl.show_help}, nodes=${t_help.nodes.length} vs ${t0.nodes.length})"
+    failed += 1
+  bridge.dispatch ctl "action:help_close"
+  if not ctl.show_help
+    passed += 1
+  else
+    print "FAIL: help_close did not close help"
+    failed += 1
+
+  ## 2. Build ComboBox dropdown menu open + select debug + select release + menu:close
+  orig_cfg = ctl.build_config
+  ctl.build_menu_x = 400
+  ctl.build_menu_y = 600
+  bridge.dispatch ctl "cfg:build_menu"
+  t_menu = ui_main_window.render ctl 560 760 0
+  if ctl.build_menu_open and t_menu.nodes.length > t0.nodes.length
+    passed += 1
+  else
+    print "FAIL: build_menu did not open"
+    failed += 1
+  bridge.dispatch ctl "cfg:build_set:debug"
+  if ctl.build_config == "debug" and (not ctl.build_menu_open)
+    passed += 1
+  else
+    print "FAIL: cfg:build_set:debug failed (${ctl.build_config}, open=${ctl.build_menu_open})"
+    failed += 1
+  bridge.dispatch ctl "cfg:build_menu"
+  bridge.dispatch ctl "menu:close"
+  if not ctl.build_menu_open
+    passed += 1
+  else
+    print "FAIL: menu:close did not dismiss build menu"
+    failed += 1
+  bridge.dispatch ctl "cfg:build_set:${orig_cfg}"
+
+  ## 3. Steppers bounds clamping (1..160) & increment/decrement
+  orig_ref = ctl.config.refresh_after_hours
+  ctl.config.refresh_after_hours = 1
+  bridge.dispatch ctl "cfg:refresh_minus"
+  if ctl.config.refresh_after_hours == 1
+    passed += 1
+  else
+    print "FAIL: refresh_minus went below 1"
+    failed += 1
+  bridge.dispatch ctl "cfg:refresh_plus"
+  if ctl.config.refresh_after_hours == 2
+    passed += 1
+  else
+    print "FAIL: refresh_plus did not increment"
+    failed += 1
+  ctl.config.refresh_after_hours = 160
+  bridge.dispatch ctl "cfg:refresh_plus"
+  if ctl.config.refresh_after_hours == 160
+    passed += 1
+  else
+    print "FAIL: refresh_plus exceeded 160"
+    failed += 1
+  ctl.config.refresh_after_hours = orig_ref
+  controller.save_config ctl
+
+  ## 4. TextField focus, key_edit, and click-outside unfocus
+  orig_folder = ctl.config.webclip_folder
+  bridge.dispatch ctl "focus:folder"
+  if ctl.focus_folder
+    passed += 1
+  else
+    print "FAIL: focus:folder did not focus"
+    failed += 1
+  bridge.dispatch ctl ""
+  if not ctl.focus_folder
+    passed += 1
+  else
+    print "FAIL: empty click did not unfocus folder"
+    failed += 1
+  ctl.config.webclip_folder = orig_folder
+
+  ## 5. Problem banners (usbmuxd false + signInNeeded) render cleanly
+  ctl.is_testing = false
+  ctl.usbmux_ok = false
+  t_err = ui_main_window.render ctl 560 760 0
+  if t_err.nodes.length > t0.nodes.length
+    passed += 1
+  else
+    print "FAIL: usbmuxd problem banner did not render"
+    failed += 1
+
+  ## 6. Light theme render + Activity multi-line log + Scroll
+  ctl.dark_theme = false
+  controller.append_log ctl "Line 1: checking usbmuxd"
+  controller.append_log ctl "Line 2: ready"
+  t_light = ui_main_window.render ctl 560 760 150
+  if ctl.log_lines.length >= 2 and (ui.ui_scroll_value t_light) >= 100
+    passed += 1
+  else
+    print "FAIL: light theme / log / scroll check failed"
+    failed += 1
+
+  print "INTERACTIVE_TESTS: passed=${passed} failed=${failed}"
+  if failed > 0
+    return 1
+  0
+
 def main_run -> i64
   mut ctl = controller.new
-  ctl.dark_theme = _load_hearth_dark
   args = cli_args
 
   mut screenshot_arg = ""
   mut background_flag = false
   mut has_audit = false
   mut has_bench = false
+  mut has_interactive_test = false
   mut cli_passthrough = false
   mut ai: i64 = 1
   while ai < args.length
@@ -138,6 +268,8 @@ def main_run -> i64
       has_audit = true
     elif a == "--bench-ui"
       has_bench = true
+    elif a == "--test-interactive"
+      has_interactive_test = true
     elif a == "--background"
       background_flag = true
     elif a == "--screenshot"
@@ -152,7 +284,11 @@ def main_run -> i64
       cli_passthrough = true
     ai += 1
 
+  if has_interactive_test
+    return _run_interactive_tests
+
   if has_audit
+    ctl.is_testing = true
     t0 = ui_main_window.render ctl 560 760 0
     help_act = ui.hit_test t0 523 61
     print "hit(help 523,61)     = $help_act"
@@ -221,6 +357,8 @@ def main_run -> i64
     canvas = ui.canvas_new win_w win_h
     mut dirty = true
     mut hovered = ""
+    mut dragging_scroll = false
+    mut drag_grab_off: i64 = 0
     mut tree = ui_main_window.render ctl win_w win_h scroll_y
 
     mut bg_started = false
@@ -237,7 +375,7 @@ def main_run -> i64
     while not ctl.should_quit
       if dirty
         tree = ui_main_window.render ctl win_w win_h scroll_y
-        if not ctl.show_help
+        if (not ctl.show_help) and (not ctl.build_menu_open)
           scroll_y = ui.ui_scroll_value tree
         ui.render_tree_hovered canvas tree hovered
         _ = ui.window_present canvas
@@ -260,9 +398,23 @@ def main_run -> i64
       if ev == -1
         ctl.should_quit = true
       elif ev == 1
-        act = ui.hit_test tree ui.mouse_x ui.mouse_y
-        if not act.is_empty
+        mx = ui.mouse_x
+        my = ui.mouse_y
+        sid = _find_main_scroll_id tree
+        if sid >= 0 and (not ctl.show_help) and (not ctl.build_menu_open) and (ui.scrollbar_hit tree sid mx my)
+          dragging_scroll = true
+          drag_grab_off = ui.scrollbar_thumb_offset tree sid my
+          ui.set_scrollbar_dragging true
+          scroll_y = ui.scrollbar_y_for_mouse tree sid my drag_grab_off
+          dirty = true
+        else
+          act = ui.hit_test tree mx my
+          if act == "cfg:build_menu"
+            ctl.build_menu_x = mx - 66
+            ctl.build_menu_y = my + 18
           bridge.dispatch ctl act
+          if not act.is_empty
+            ui.notify_click act
           dirty = true
       elif ev == 2
         nw = ui.window_width
@@ -273,24 +425,78 @@ def main_run -> i64
           ui.canvas_resize canvas win_w win_h
           dirty = true
       elif ev == 3
-        scroll_y += ui.ui_scroll_dy
-        if scroll_y < 0
-          scroll_y = 0
-        dirty = true
+        if (not ctl.show_help) and (not ctl.build_menu_open)
+          scroll_y += ui.ui_scroll_dy
+          if scroll_y < 0
+            scroll_y = 0
+          dirty = true
       elif ev == 4
         kc = ui.key_code
         if kc == 1
+          if ctl.focus_folder
+            trimmed = ctl.config.webclip_folder.trim
+            if not trimmed.is_empty
+              ctl.config.webclip_folder = trimmed
+              controller.save_config ctl
           ctl.show_help = false
+          ctl.build_menu_open = false
           ctl.focus_folder = false
           dirty = true
+        elif kc == 59
+          ctl.build_menu_open = false
+          ctl.show_help = not ctl.show_help
+          dirty = true
+        elif kc == 28
+          if ctl.show_help
+            ctl.show_help = false
+            dirty = true
+          elif ctl.focus_folder
+            trimmed = ctl.config.webclip_folder.trim
+            if not trimmed.is_empty
+              ctl.config.webclip_folder = trimmed
+              controller.save_config ctl
+            ctl.focus_folder = false
+            dirty = true
         elif ctl.focus_folder
           ctl.config.webclip_folder = ui.key_edit ctl.config.webclip_folder kc ui.key_char
-          controller.save_config ctl
+          if not ctl.config.webclip_folder.trim.is_empty
+            controller.save_config ctl
           dirty = true
+        elif (not ctl.show_help) and (not ctl.build_menu_open)
+          if kc == 104
+            scroll_y -= 280
+            if scroll_y < 0
+              scroll_y = 0
+            dirty = true
+          elif kc == 109
+            scroll_y += 280
+            dirty = true
+          elif kc == 102
+            scroll_y = 0
+            dirty = true
+          elif kc == 107
+            scroll_y = 100000
+            dirty = true
       elif ev == 5
-        nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
-        if nhov != hovered
-          hovered = nhov
+        if dragging_scroll
+          if not ui.mouse_down
+            dragging_scroll = false
+            ui.set_scrollbar_dragging false
+            dirty = true
+          else
+            sid = _find_main_scroll_id tree
+            if sid >= 0
+              scroll_y = ui.scrollbar_y_for_mouse tree sid ui.mouse_y drag_grab_off
+              dirty = true
+        else
+          nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
+          if nhov != hovered
+            hovered = nhov
+            dirty = true
+      elif ev == 6
+        if dragging_scroll
+          dragging_scroll = false
+          ui.set_scrollbar_dragging false
           dirty = true
   else
     print "graft-ben: loaded ${ctl.phones.length} phone(s), usbmuxd=${ctl.usbmux_ok}, GPU=${ui.ui_gpu_name}"

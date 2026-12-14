@@ -27,10 +27,22 @@ def _pick_folder -> String
 def dispatch inout ctl:GraftController act:String -> ()
   if act.is_empty
     ctl.focus_folder = false
+    ctl.build_menu_open = false
     return
   if act != "focus:folder"
-    ctl.focus_folder = false
-  if act == "window:close"
+    if ctl.focus_folder
+      trimmed = ctl.config.webclip_folder.trim
+      if not trimmed.is_empty
+        ctl.config.webclip_folder = trimmed
+        controller.save_config ctl
+      ctl.focus_folder = false
+  if act != "cfg:build_menu"
+    ctl.build_menu_open = false
+  if act == "menu:close" or act == "popup:close"
+    ctl.build_menu_open = false
+  elif act == "sheet:backdrop"
+    ctl.show_help = false
+  elif act == "window:close"
     if ctl.tray_mode
       ctl.window_visible = false
     else
@@ -53,6 +65,16 @@ def dispatch inout ctl:GraftController act:String -> ()
     controller.save_config ctl
   elif act == "cfg:webclips"
     ctl.config.webclips = not ctl.config.webclips
+    controller.save_config ctl
+  elif act == "cfg:build_menu"
+    ctl.build_menu_open = not ctl.build_menu_open
+  elif act == "cfg:build_set:release"
+    ctl.build_config = "release"
+    ctl.build_menu_open = false
+    controller.save_config ctl
+  elif act == "cfg:build_set:debug"
+    ctl.build_config = "debug"
+    ctl.build_menu_open = false
     controller.save_config ctl
   elif act == "cfg:build_mode"
     if ctl.build_config == "release"
@@ -99,6 +121,10 @@ def dispatch inout ctl:GraftController act:String -> ()
     parts = act.split ":"
     if parts.length == 2
       controller.remove_project ctl (parts[1].to_i64 ?? -1)
+  elif act.starts_with "install_on:"
+    parts = act.split ":"
+    if parts.length == 3
+      _ = controller.install_on ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1)
   elif act.starts_with "toggle:"
     parts = act.split ":"
     if parts.length == 3
