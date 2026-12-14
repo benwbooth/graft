@@ -32,12 +32,12 @@ def phone_card ph:Phone pi:i64 ctl:GraftController th:GraftTheme -> El
   mut wc_switches: Array[El] = []
   mut wi: i64 = 0
   for wc in ph.webclips
-    wc_switches.push (ui.Switch label=wc.label checked=wc.on width=0 action="wc:${pi}:${wi}")
+    wc_switches.push (ui_theme.graft_switch label=wc.label checked=wc.on width=0 action="wc:${pi}:${wi}" th=th)
     wi += 1
 
   mut card_children: Array[El] = []
   card_children.push (ui.Row spacing=10 height=28 children=[
-    ui.Icon name="phone" width=18 height=24 fg=th.fg_secondary,
+    ui.Icon name="phone-symbolic|smartphone-symbolic|phone" width=18 height=24 fg=th.fg_secondary,
     ui.Label text=ph.name size=16 bold=true fg=th.fg height=24 flex=1,
     ui.Button text=conn_txt height=24 pad=10 radius=12 size=11 bold=true enabled=false has_bg=true bg=conn_bg has_fg=true fg=conn_fg
   ])
@@ -68,15 +68,21 @@ def phone_card ph:Phone pi:i64 ctl:GraftController th:GraftTheme -> El
           ibtn_txt = "Waiting"
         row_controls.push (ui.Button text=ibtn_txt height=24 pad=10 radius=12 size=12 enabled=((not app.installing) and (not app.queued)) action="install_on:${pi}:${ai}")
       if app.globally_enabled
-        row_controls.push (ui.Switch checked=app.phone_on action="toggle:${pi}:${ai}")
+        row_controls.push (ui_theme.graft_switch checked=app.phone_on action="toggle:${pi}:${ai}" th=th)
 
       card_children.push (ui.Row spacing=8 height=26 children=row_controls)
 
       if app.enabled and (app.installing or app.installed_at > 0)
         mut pval = app.pct_remaining
+        mut bar_fg = th.green
         if app.installing
           pval = ctl.percent
-        card_children.push (ui.Progress value=pval height=6)
+          bar_fg = th.accent
+        elif app.expired
+          bar_fg = th.danger
+        elif app.hours_left >= 0 and app.hours_left < ctl.config.remind_hours
+          bar_fg = th.caution
+        card_children.push (ui.MeterBar spec="${pval}:${bar_fg.r},${bar_fg.g},${bar_fg.b}" height=6 bg=th.progress_track fg=bar_fg)
 
       card_children.push (ui.WrapLabel text=app.sub_line size=12 fg=th.fg_muted)
 

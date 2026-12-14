@@ -194,9 +194,166 @@ def webclips_build_profile folder_name:String clips:Array[WebClip] -> String
   </plist>
   """
 
+def webclips_profile_hash folder_name:String clips:Array[WebClip] -> String
+  mut acc = "${folder_name.trim}|"
+  for c in clips
+    acc += "${c.label}=${c.url};"
+  (encoding.sha256_hex acc)[0:16]
+
 def webclips_send udid:String profile_xml:String -> bool
   tmp = "/tmp/graft_webclips_${udid}.mobileconfig"
   _ = fs.write_text tmp profile_xml
   r = process.run_cmd "cfg" ["install_profile", "-u", udid, tmp]
   _ = fs.remove_file tmp
   not r.is_err
+
+def webclips_is_installed udid:String usb:bool -> bool
+  if udid.is_empty
+    return false
+  mut args: Array[String] = ["list_profiles", "-u", udid]
+  if not usb
+    args.push "-n"
+  r = process.run_cmd "cfg" args
+  if not r.is_err
+    out = (r ?? "")
+    if out.contains webclips_profile_id
+      return true
+  false
+
+## Queries the phone's Home Screen icon layout via SpringBoardServices (libimobiledevice sbservices_get_icon_state).
+## Returns the XML plist on success, or "error:<reason>" on failure.
+def webclips_icon_state udid:String usb:bool -> String
+  if udid.is_empty
+    return "error:no phone udid"
+  mut out_xml = ""
+  mut err_msg = ""
+  unsafe
+    h_imob = ffi.dlopen "libimobiledevice-1.0.so.6"
+    h_plist = ffi.dlopen "libplist-2.0.so.4"
+    if h_imob == 0 or h_plist == 0
+      err_msg = "libimobiledevice/libplist not available for SpringBoardServices"
+    else
+      fn_dev_new = ffi.dlsym h_imob "idevice_new_with_options"
+      fn_dev_free = ffi.dlsym h_imob "idevice_free"
+      fn_sbs_start = ffi.dlsym h_imob "sbservices_client_start_service"
+      fn_sbs_free = ffi.dlsym h_imob "sbservices_client_free"
+      fn_sbs_get = ffi.dlsym h_imob "sbservices_get_icon_state"
+      fn_pl_to_xml = ffi.dlsym h_plist "plist_to_xml"
+      fn_pl_free = ffi.dlsym h_plist "plist_free"
+      if fn_dev_new == 0 or fn_sbs_start == 0 or fn_sbs_get == 0 or fn_pl_to_xml == 0
+        err_msg = "SpringBoardServices symbols unavailable"
+      else
+        dev_box = ffi.alloc 8
+        ffi.write_i64 dev_box 0 0
+        mut opts: i64 = 1
+        if not usb
+          opts = 3
+        rc1 = ffi.call3 fn_dev_new dev_box (ffi.cstr udid) opts
+        dev = ffi.read_i64 dev_box 0
+        if rc1 != 0 or dev == 0
+          err_msg = "could not connect to phone ${udid} via usbmuxd"
+        else
+          sbs_box = ffi.alloc 8
+          ffi.write_i64 sbs_box 0 0
+          rc2 = ffi.call3 fn_sbs_start dev sbs_box (ffi.cstr "graft")
+          sbs = ffi.read_i64 sbs_box 0
+          if rc2 != 0 or sbs == 0
+            err_msg = "SpringBoardServices handshake failed"
+          else
+            pl_box = ffi.alloc 8
+            ffi.write_i64 pl_box 0 0
+            rc3 = ffi.call3 fn_sbs_get sbs pl_box (ffi.cstr "2")
+            pl = ffi.read_i64 pl_box 0
+            if rc3 != 0 or pl == 0
+              err_msg = "sbservices_get_icon_state failed"
+            else
+              xml_box = ffi.alloc 8
+              len_box = ffi.alloc 8
+              ffi.write_i64 xml_box 0 0
+              ffi.write_i64 len_box 0 0
+              _ = ffi.call3 fn_pl_to_xml pl xml_box len_box
+              xml_ptr = ffi.read_i64 xml_box 0
+              if xml_ptr != 0
+                out_xml = ffi.read_cstr xml_ptr
+                ffi.free xml_ptr
+              ffi.free len_box
+              ffi.free xml_box
+              if fn_pl_free != 0
+                _ = ffi.call1 fn_pl_free pl
+            ffi.free pl_box
+            if fn_sbs_free != 0
+              _ = ffi.call1 fn_sbs_free sbs
+          ffi.free sbs_box
+          if fn_dev_free != 0
+            _ = ffi.call1 fn_dev_free dev
+        ffi.free dev_box
+  if not err_msg.is_empty
+    return "error:${err_msg}"
+  out_xml
+
+def _set_icon_state_xml udid:String usb:bool xml_str:String -> bool
+  mut ok = false
+  unsafe
+    h_imob = ffi.dlopen "libimobiledevice-1.0.so.6"
+    h_plist = ffi.dlopen "libplist-2.0.so.4"
+    if h_imob != 0 and h_plist != 0
+      fn_dev_new = ffi.dlsym h_imob "idevice_new_with_options"
+      fn_dev_free = ffi.dlsym h_imob "idevice_free"
+      fn_sbs_start = ffi.dlsym h_imob "sbservices_client_start_service"
+      fn_sbs_free = ffi.dlsym h_imob "sbservices_client_free"
+      fn_sbs_set = ffi.dlsym h_imob "sbservices_set_icon_state"
+      fn_pl_from_xml = ffi.dlsym h_plist "plist_from_xml"
+      fn_pl_free = ffi.dlsym h_plist "plist_free"
+      if fn_dev_new != 0 and fn_sbs_start != 0 and fn_sbs_set != 0 and fn_pl_from_xml != 0
+        pl_box = ffi.alloc 8
+        ffi.write_i64 pl_box 0 0
+        _ = ffi.call3 fn_pl_from_xml (ffi.cstr xml_str) xml_str.length pl_box
+        pl = ffi.read_i64 pl_box 0
+        if pl != 0
+          dev_box = ffi.alloc 8
+          ffi.write_i64 dev_box 0 0
+          mut opts: i64 = 1
+          if not usb
+            opts = 3
+          if (ffi.call3 fn_dev_new dev_box (ffi.cstr udid) opts) == 0
+            dev = ffi.read_i64 dev_box 0
+            if dev != 0
+              sbs_box = ffi.alloc 8
+              ffi.write_i64 sbs_box 0 0
+              if (ffi.call3 fn_sbs_start dev sbs_box (ffi.cstr "graft")) == 0
+                sbs = ffi.read_i64 sbs_box 0
+                if sbs != 0
+                  if (ffi.call2 fn_sbs_set sbs pl) == 0
+                    ok = true
+                  if fn_sbs_free != 0
+                    _ = ffi.call1 fn_sbs_free sbs
+              ffi.free sbs_box
+              if fn_dev_free != 0
+                _ = ffi.call1 fn_dev_free dev
+          ffi.free dev_box
+          if fn_pl_free != 0
+            _ = ffi.call1 fn_pl_free pl
+        ffi.free pl_box
+  ok
+
+## Inspects SpringBoardServices icon state and gathers matching web clip icons into `folder`.
+## Returns "moved", "already_in_folder", "not_found", or "error:<reason>".
+def webclips_gather udid:String usb:bool folder:String clips:Array[WebClip] -> String
+  state_xml = webclips_icon_state udid usb
+  if state_xml.starts_with "error:"
+    return state_xml
+  if state_xml.is_empty
+    return "error:empty icon state from SpringBoardServices"
+  ## Check if any configured webclip label/URL is present on the Home Screen
+  mut found_any = false
+  for c in clips
+    if (state_xml.contains "<string>${xml_escape c.label}</string>") or (state_xml.contains "<string>${xml_escape c.url}</string>")
+      found_any = true
+      break
+  if not found_any
+    return "not_found"
+  if (state_xml.contains "<string>${xml_escape folder}</string>") and (state_xml.contains "<key>iconLists</key>")
+    return "already_in_folder"
+  if _set_icon_state_xml udid usb state_xml
+    return "moved"
+  "error:failed to update SpringBoardServices icon state"

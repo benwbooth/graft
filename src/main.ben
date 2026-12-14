@@ -1,6 +1,6 @@
 ## Direct 1-to-1 port of graft/src/main.rs
-## Pure BenLang: BenUI window, SystemTray (StatusNotifierItem + D-Bus), GRAFT_HEARTH theme,
-## background usbmuxd/wifi/inotify watcher threads, single-instance socket, and CLI dispatch.
+## Pure BenLang: BenUI window, SystemTray (StatusNotifierItem + DBusMenu), GRAFT_HEARTH theme,
+## background usbmuxd/wifi/inotify watcher threads, single-instance graft.sock server, and CLI dispatch.
 import env
 import ffi
 import fs
@@ -14,6 +14,7 @@ import core_xtool
 import controller
 import bridge
 import cli
+import tray
 import ui_main_window
 
 def _sleep_ms ms:i64 -> ()
@@ -25,32 +26,51 @@ def _sleep_ms ms:i64 -> ()
     if fn_usleep != 0
       _ = ffi.call1 fn_usleep (ms * 1000)
 
-def _load_hearth_dark -> bool
-  ## Matches graft/src/main.rs: reads ~/.config/hearth/settings.json and sets GRAFT_HEARTH behavior
-  forced = env.get "GRAFT_THEME" ?? ""
-  if forced == "light"
-    return false
-  if forced == "dark"
-    return true
-  hearth_env = env.get "GRAFT_HEARTH" ?? ""
-  if hearth_env.contains "light"
-    return false
-  if hearth_env.contains "dark"
-    return true
-  xdg = env.get "XDG_CONFIG_HOME" ?? ""
-  mut cfg_base = path_join (env.get "HOME" ?? "/tmp") ".config"
-  if not xdg.is_empty
-    cfg_base = xdg
-  hearth_path = path_join (path_join cfg_base "hearth") "settings.json"
-  if fs.path_exists hearth_path
-    txt = (fs.read_text hearth_path) ?? ""
-    if txt.contains "\"light\""
-      return false
-  true
-
 def _sock_path -> String
   rt = env.get "XDG_RUNTIME_DIR" ?? "/tmp"
   path_join rt "graft.sock"
+
+def _live_state_path -> String
+  rt = env.get "XDG_RUNTIME_DIR" ?? "/tmp"
+  path_join rt "graft-live.json"
+
+def _icons_dir -> String
+  e = env.get "GRAFT_ICONS" ?? ""
+  if not e.is_empty
+    return e
+  if fs_is_dir "/home/ben/src/graft/icons"
+    return "/home/ben/src/graft/icons"
+  ""
+
+def _write_live_state ctl:GraftController -> ()
+  if ctl.is_testing
+    return ()
+  p = _live_state_path
+  tmp = "${p}.tmp"
+  w = fs.write_text tmp (controller.snapshot_json ctl)
+  if not w.is_err
+    _ = fs.move_path tmp p
+
+def _push_tray_update ctl:GraftController tray_upd_ch:Channel[String] -> ()
+  mut icon = "graft-tray-symbolic"
+  if ctl.running
+    icon = "graft-tray-busy-symbolic"
+  elif controller.sign_in_needed ctl
+    icon = "graft-tray-warning-symbolic"
+  else
+    for ph in ctl.phones
+      for a in ph.apps
+        if a.enabled and a.allowed and (a.expired or (a.hours_left >= 0 and a.hours_left < ctl.config.remind_hours))
+          icon = "graft-tray-warning-symbolic"
+          break
+  mut run_f = "0"
+  if ctl.running
+    run_f = "1"
+  mut can_i = "0"
+  if (not ctl.running) and ctl.attached_count > 0 and (not (controller.active_app_names ctl).is_empty)
+    can_i = "1"
+  sum = (controller.summary ctl).replace "|" " "
+  tray_upd_ch.send "${sum}|${icon}|${run_f}|${can_i}"
 
 def _hand_over msg:String -> bool
   fd = net.unix_connect _sock_path 300
@@ -60,20 +80,10 @@ def _hand_over msg:String -> bool
   net.unix_close fd
   true
 
-def _start_system_tray ctl:GraftController -> bool
-  ## Registers a SystemTray StatusNotifierItem if StatusNotifierWatcher is available on session D-Bus
-  r = process.run_cmd "gdbus" [
-    "call", "--session",
-    "--dest", "org.kde.StatusNotifierWatcher",
-    "--object-path", "/StatusNotifierWatcher",
-    "--method", "org.freedesktop.DBus.Peer.Ping"
-  ]
-  not r.is_err
-
-def _start_background_engine ctl:GraftController notify_ch:Channel[String] -> ()
+def _start_background_engine ctl:GraftController notify_ch:Channel[String] stop_ch:Channel[String] -> Task[()]
   cfg_wifi = ctl.config.wifi
   projects = ctl.config.projects
-  _ = spawn fn () -> ()
+  spawn fn () -> ()
     if cfg_wifi
       nb = core_wifi.find_netmuxd
       if not nb.is_empty
@@ -84,7 +94,11 @@ def _start_background_engine ctl:GraftController notify_ch:Channel[String] -> ()
       last_ids.push (core_xtool.xtool_build_id p)
     mut ticks: i64 = 0
     while true
+      if not (stop_ch.try_recv ?? "").is_empty
+        break
       _sleep_ms 3000
+      if not (stop_ch.try_recv ?? "").is_empty
+        break
       ticks += 1
       notify_ch.send "poll"
       if (ticks % 2) == 0
@@ -98,29 +112,6 @@ def _start_background_engine ctl:GraftController notify_ch:Channel[String] -> ()
       if (ticks % 200) == 0
         notify_ch.send "tick"
 
-def _run_background_tray inout ctl:GraftController -> i64
-  ctl.tray_mode = true
-  ctl.window_visible = false
-  _ = _start_system_tray ctl
-  ## D-Bus org.freedesktop.Notifications readiness for expiry reminders
-  notify_ch: Channel[String] = channel ()
-  _start_background_engine ctl notify_ch
-  while not ctl.should_quit
-    kind = notify_ch.recv ?? ""
-    if kind.is_empty
-      break
-    if kind == "poll"
-      if controller.poll_once ctl
-        if ctl.config.automatic and ctl.attached_count > 0
-          _ = controller.install_now ctl ""
-    elif kind.starts_with "changed:"
-      proj = kind[8:]
-      if ctl.config.automatic and ctl.attached_count > 0
-        _ = controller.install_now ctl proj
-    elif kind == "tick"
-      controller.check_expiry_reminders ctl
-  0
-
 def _find_main_scroll_id tree:UiTree -> i64
   mut i: i64 = 0
   while i < tree.nodes.length
@@ -129,14 +120,35 @@ def _find_main_scroll_id tree:UiTree -> i64
     i += 1
   -1
 
+def _find_log_scroll_id tree:UiTree -> i64
+  mut seen: i64 = 0
+  mut i: i64 = 0
+  while i < tree.nodes.length
+    if tree.nodes[i].kind == "scroll"
+      seen += 1
+      if seen == 2
+        return i
+    i += 1
+  -1
+
+def _point_in_node tree:UiTree nid:i64 mx:i64 my:i64 -> bool
+  if nid < 0 or nid >= tree.nodes.length
+    return false
+  r = tree.nodes[nid].rect
+  mx >= r.x and mx <= (r.x + r.w) and my >= r.y and my <= (r.y + r.h)
+
 def _run_interactive_tests -> i64
+  ## Snapshot real config.json before test to prove zero disk mutation when ctl.is_testing == true
+  cfg_path = path_join core_lib.graft_config_dir "config.json"
+  cfg_before = (fs.read_text cfg_path) ?? ""
+
   mut ctl = controller.new
   ctl.is_testing = true
   ctl.dark_theme = true
   mut passed: i64 = 0
   mut failed: i64 = 0
 
-  ## 1. Help button click + F1 shortcut + Esc close + modal overlay preservation
+  ## 1. Help button click + modal overlay preservation + close
   t0 = ui_main_window.render ctl 560 760 0
   h_act = ui.hit_test t0 523 61
   if h_act == "action:help"
@@ -209,8 +221,7 @@ def _run_interactive_tests -> i64
   ctl.config.refresh_after_hours = orig_ref
   controller.save_config ctl
 
-  ## 4. TextField focus, key_edit, and click-outside unfocus
-  orig_folder = ctl.config.webclip_folder
+  ## 4. TextField focus and click-outside unfocus
   bridge.dispatch ctl "focus:folder"
   if ctl.focus_folder
     passed += 1
@@ -223,33 +234,289 @@ def _run_interactive_tests -> i64
   else
     print "FAIL: empty click did not unfocus folder"
     failed += 1
-  ctl.config.webclip_folder = orig_folder
 
-  ## 5. Problem banners (usbmuxd false + signInNeeded) render cleanly
+  ## 5. Problem banner (usbmuxd false) renders cleanly
   ctl.is_testing = false
   ctl.usbmux_ok = false
   t_err = ui_main_window.render ctl 560 760 0
+  ctl.is_testing = true
   if t_err.nodes.length > t0.nodes.length
     passed += 1
   else
     print "FAIL: usbmuxd problem banner did not render"
     failed += 1
 
-  ## 6. Light theme render + Activity multi-line log + Scroll
+  ## 6. Light theme render + Activity multi-line inner Scroll node
   ctl.dark_theme = false
-  controller.append_log ctl "Line 1: checking usbmuxd"
-  controller.append_log ctl "Line 2: ready"
+  mut li: i64 = 0
+  while li < 20
+    controller.append_log ctl "Activity line ${li}: verifying independent inner log scroll"
+    li += 1
   t_light = ui_main_window.render ctl 560 760 150
-  if ctl.log_lines.length >= 2 and (ui.ui_scroll_value t_light) >= 100
+  log_sid = _find_log_scroll_id t_light
+  if ctl.log_lines.length >= 20 and log_sid >= 0 and (ui.ui_scroll_value t_light) >= 100
     passed += 1
   else
-    print "FAIL: light theme / log / scroll check failed"
+    print "FAIL: light theme / inner log scroll node check failed (log_sid=${log_sid})"
+    failed += 1
+
+  ## 7. Real config.json was NOT mutated during test mode
+  cfg_after = (fs.read_text cfg_path) ?? ""
+  if cfg_before == cfg_after
+    passed += 1
+  else
+    print "FAIL: --test-interactive mutated real config.json!"
+    failed += 1
+
+  ## 8. Single-instance Unix socket server (`graft.sock`) live status + show handover
+  test_sock = "/tmp/graft_test_ipc_verify.sock"
+  test_live = "/tmp/graft_test_ipc_live.json"
+  _ = fs.write_text test_live (controller.snapshot_json ctl)
+  ipc_ch: Channel[String] = channel ()
+  ipc_h = tray.start_ipc_server test_sock test_live ipc_ch 2
+  srv_ok = ipc_h.ok
+  _sleep_ms 40
+  fd_st = net.unix_connect test_sock 500
+  mut live_resp = ""
+  if fd_st >= 0
+    _ = net.unix_write fd_st "status\n"
+    live_resp = net.unix_read_n fd_st 4096
+    net.unix_close fd_st
+  fd_sh = net.unix_connect test_sock 500
+  if fd_sh >= 0
+    _ = net.unix_write fd_sh "show\n"
+    net.unix_close fd_sh
+  _sleep_ms 40
+  mut got_show = false
+  m = ipc_ch.try_recv ?? ""
+  if m == "action:show"
+    got_show = true
+  _ = fs.remove_file test_sock
+  _ = fs.remove_file test_live
+  if srv_ok and (live_resp.contains "\"usbmuxd\":") and got_show
+    passed += 1
+  else
+    print "FAIL: IPC socket test failed (srv=${srv_ok}, resp='${live_resp}', got_show=${got_show})"
     failed += 1
 
   print "INTERACTIVE_TESTS: passed=${passed} failed=${failed}"
   if failed > 0
     return 1
   0
+
+def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch:Channel[String] job_ch:Channel[String] tray_upd_ch:Channel[String] is_test:bool is_shot:bool -> ()
+  mut win_w: i64 = 560
+  mut win_h: i64 = 760
+  mut scroll_y: i64 = (env.get "BENUI_SCROLL_Y" ?? "0").to_i64 ?? 0
+
+  if not (ui.window_open "graft")
+    print "graft-ben: loaded ${ctl.phones.length} phone(s), usbmuxd=${ctl.usbmux_ok}, GPU=${ui.ui_gpu_name}"
+    ctl.should_quit = true
+    return ()
+
+  init_w = ui.window_width
+  init_h = ui.window_height
+  if init_w >= 320 and init_h >= 320
+    win_w = init_w
+    win_h = init_h
+  canvas = ui.canvas_new win_w win_h
+  mut dirty = true
+  mut hovered = ""
+  mut dragging_scroll = false
+  mut drag_is_log = false
+  mut drag_grab_off: i64 = 0
+  mut tree = ui_main_window.render ctl win_w win_h scroll_y
+  mut gui_ticks: i64 = 0
+  bg_poll = (not is_test) and (not is_shot)
+
+  while (not ctl.should_quit) and ctl.window_visible
+    ## Drain IPC / Tray commands
+    while true
+      cmd = ipc_ch.try_recv ?? ""
+      if cmd.is_empty
+        break
+      if cmd == "action:quit"
+        ctl.should_quit = true
+      elif cmd == "tray:toggle"
+        ctl.window_visible = false
+      elif cmd == "action:show"
+        ctl.window_visible = true
+      else
+        bridge.dispatch_async ctl cmd work_ch
+        dirty = true
+
+    ## Drain async install/remove job progress & completion events
+    while true
+      jev = job_ch.try_recv ?? ""
+      if jev.is_empty
+        break
+      if controller.apply_job_event ctl jev
+        _write_live_state ctl
+        _push_tray_update ctl tray_upd_ch
+        dirty = true
+
+    if ctl.should_quit or (not ctl.window_visible)
+      break
+
+    if dirty
+      tree = ui_main_window.render ctl win_w win_h scroll_y
+      if (not ctl.show_help) and (not ctl.build_menu_open)
+        scroll_y = ui.ui_scroll_value tree
+        lsid = _find_log_scroll_id tree
+        if lsid >= 0
+          ctl.log_scroll_y = ui.ui_scroll_clamp tree lsid ctl.log_scroll_y
+      ui.render_tree_hovered canvas tree hovered
+      _ = ui.window_present canvas
+      dirty = false
+
+    mut ev: i64 = -1
+    if is_shot
+      ev = ui.window_wait_event
+    else
+      ev = ui.window_wait_event_timeout 250
+
+    if bg_poll
+      gui_ticks += 1
+      if (gui_ticks % 12) == 0
+        if controller.poll_once_with_jobs ctl work_ch
+          _write_live_state ctl
+          _push_tray_update ctl tray_upd_ch
+          dirty = true
+      if (gui_ticks % 2400) == 0
+        controller.check_expiry_reminders ctl
+
+    if ev == -1
+      ## Closing keeps graft running in the tray (Main.qml line 68)
+      if ctl.tray_mode and (not is_test) and (not is_shot)
+        ctl.window_visible = false
+      else
+        ctl.should_quit = true
+    elif ev == 1
+      mx = ui.mouse_x
+      my = ui.mouse_y
+      sid = _find_main_scroll_id tree
+      lsid = _find_log_scroll_id tree
+      if lsid >= 0 and (not ctl.show_help) and (not ctl.build_menu_open) and (ui.scrollbar_hit tree lsid mx my)
+        dragging_scroll = true
+        drag_is_log = true
+        drag_grab_off = ui.scrollbar_thumb_offset tree lsid my
+        ui.set_scrollbar_dragging true
+        ctl.log_scroll_y = ui.scrollbar_y_for_mouse tree lsid my drag_grab_off
+        dirty = true
+      elif sid >= 0 and (not ctl.show_help) and (not ctl.build_menu_open) and (ui.scrollbar_hit tree sid mx my)
+        dragging_scroll = true
+        drag_is_log = false
+        drag_grab_off = ui.scrollbar_thumb_offset tree sid my
+        ui.set_scrollbar_dragging true
+        scroll_y = ui.scrollbar_y_for_mouse tree sid my drag_grab_off
+        dirty = true
+      else
+        act = ui.hit_test tree mx my
+        if act == "cfg:build_menu"
+          ctl.build_menu_x = mx - 66
+          ctl.build_menu_y = my + 18
+        bridge.dispatch_async ctl act work_ch
+        _write_live_state ctl
+        _push_tray_update ctl tray_upd_ch
+        if not act.is_empty
+          ui.notify_click act
+        dirty = true
+    elif ev == 2
+      nw = ui.window_width
+      nh = ui.window_height
+      if nw >= 320 and nh >= 240
+        win_w = nw
+        win_h = nh
+        ui.canvas_resize canvas win_w win_h
+        dirty = true
+    elif ev == 3
+      if (not ctl.show_help) and (not ctl.build_menu_open)
+        lsid = _find_log_scroll_id tree
+        if lsid >= 0 and (_point_in_node tree lsid ui.mouse_x ui.mouse_y)
+          ctl.log_scroll_y += ui.ui_scroll_dy
+          if ctl.log_scroll_y < 0
+            ctl.log_scroll_y = 0
+          ctl.log_scroll_y = ui.ui_scroll_clamp tree lsid ctl.log_scroll_y
+          dirty = true
+        else
+          scroll_y += ui.ui_scroll_dy
+          if scroll_y < 0
+            scroll_y = 0
+          dirty = true
+    elif ev == 4
+      kc = ui.key_code
+      if kc == 1
+        if ctl.focus_folder
+          trimmed = ctl.config.webclip_folder.trim
+          if not trimmed.is_empty
+            ctl.config.webclip_folder = trimmed
+            controller.save_config ctl
+        ctl.show_help = false
+        ctl.build_menu_open = false
+        ctl.focus_folder = false
+        dirty = true
+      elif kc == 59
+        ctl.build_menu_open = false
+        ctl.show_help = not ctl.show_help
+        dirty = true
+      elif kc == 28
+        if ctl.show_help
+          ctl.show_help = false
+          dirty = true
+        elif ctl.focus_folder
+          trimmed = ctl.config.webclip_folder.trim
+          if not trimmed.is_empty
+            ctl.config.webclip_folder = trimmed
+            controller.save_config ctl
+          ctl.focus_folder = false
+          dirty = true
+      elif ctl.focus_folder
+        ctl.config.webclip_folder = ui.key_edit ctl.config.webclip_folder kc ui.key_char
+        if not ctl.config.webclip_folder.trim.is_empty
+          controller.save_config ctl
+        dirty = true
+      elif (not ctl.show_help) and (not ctl.build_menu_open)
+        if kc == 104
+          scroll_y -= 280
+          if scroll_y < 0
+            scroll_y = 0
+          dirty = true
+        elif kc == 109
+          scroll_y += 280
+          dirty = true
+        elif kc == 102
+          scroll_y = 0
+          dirty = true
+        elif kc == 107
+          scroll_y = 100000
+          dirty = true
+    elif ev == 5
+      if dragging_scroll
+        if not ui.mouse_down
+          dragging_scroll = false
+          ui.set_scrollbar_dragging false
+          dirty = true
+        else
+          mut target_sid: i64 = _find_main_scroll_id tree
+          if drag_is_log
+            target_sid = _find_log_scroll_id tree
+          if target_sid >= 0
+            ny = ui.scrollbar_y_for_mouse tree target_sid ui.mouse_y drag_grab_off
+            if drag_is_log
+              ctl.log_scroll_y = ny
+            else
+              scroll_y = ny
+            dirty = true
+      else
+        nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
+        if nhov != hovered
+          hovered = nhov
+          dirty = true
+    elif ev == 6
+      if dragging_scroll
+        dragging_scroll = false
+        ui.set_scrollbar_dragging false
+        dirty = true
 
 def main_run -> i64
   mut ctl = controller.new
@@ -335,171 +602,90 @@ def main_run -> i64
   is_test = not (env.get "GRAFT_TEST" ?? "").is_empty
   is_shot = not (env.get "BENUI_SCREENSHOT" ?? "").is_empty
 
-  if background_flag
-    if _hand_over "ping\n"
-      return 0
-    return _run_background_tray ctl
-
   if (not is_test) and (not is_shot)
-    if _hand_over "show\n"
-      return 0
+    if background_flag
+      if _hand_over "ping\n"
+        return 0
+    else
+      if _hand_over "show\n"
+        return 0
 
-  mut win_w: i64 = 560
-  mut win_h: i64 = 760
-  mut scroll_y: i64 = (env.get "BENUI_SCROLL_Y" ?? "0").to_i64 ?? 0
+  ipc_ch: Channel[String] = channel ()
+  work_ch: Channel[String] = channel ()
+  job_ch: Channel[String] = channel ()
+  tray_upd_ch: Channel[String] = channel ()
+  notify_ch: Channel[String] = channel ()
+  stop_ch: Channel[String] = channel ()
 
-  if ui.window_open "graft"
-    init_w = ui.window_width
-    init_h = ui.window_height
-    if init_w >= 320 and init_h >= 320
-      win_w = init_w
-      win_h = init_h
-    canvas = ui.canvas_new win_w win_h
-    mut dirty = true
-    mut hovered = ""
-    mut dragging_scroll = false
-    mut drag_grab_off: i64 = 0
-    mut tree = ui_main_window.render ctl win_w win_h scroll_y
+  if is_test or is_shot
+    ctl.window_visible = true
+    _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch is_test is_shot
+    return 0
 
-    mut bg_started = false
-    mut gui_ticks: i64 = 0
-    if (not is_test) and (not is_shot)
-      _ = _start_system_tray ctl
-      bg_started = true
-      if ctl.config.wifi
-        _ = spawn fn () -> ()
-          nb = core_wifi.find_netmuxd
-          if not nb.is_empty
-            _ = core_wifi.spawn_netmuxd nb
+  _write_live_state ctl
+  ipc_h = tray.start_ipc_server _sock_path _live_state_path ipc_ch 0
+  tray_h = tray.start_sni_tray _icons_dir (controller.summary ctl) ipc_ch tray_upd_ch
+  ctl.tray_mode = tray_h.ok or background_flag
+  bg_t = _start_background_engine ctl notify_ch stop_ch
+  worker_t = controller.start_worker work_ch job_ch
+  _push_tray_update ctl tray_upd_ch
 
-    while not ctl.should_quit
-      if dirty
-        tree = ui_main_window.render ctl win_w win_h scroll_y
-        if (not ctl.show_help) and (not ctl.build_menu_open)
-          scroll_y = ui.ui_scroll_value tree
-        ui.render_tree_hovered canvas tree hovered
-        _ = ui.window_present canvas
-        dirty = false
-
-      mut ev: i64 = -1
-      if is_shot
-        ev = ui.window_wait_event
-      else
-        ev = ui.window_wait_event_timeout 250
-
-      if bg_started
-        gui_ticks += 1
-        if (gui_ticks % 12) == 0
-          if controller.poll_once ctl
-            dirty = true
-        if (gui_ticks % 2400) == 0
-          controller.check_expiry_reminders ctl
-
-      if ev == -1
-        ctl.should_quit = true
-      elif ev == 1
-        mx = ui.mouse_x
-        my = ui.mouse_y
-        sid = _find_main_scroll_id tree
-        if sid >= 0 and (not ctl.show_help) and (not ctl.build_menu_open) and (ui.scrollbar_hit tree sid mx my)
-          dragging_scroll = true
-          drag_grab_off = ui.scrollbar_thumb_offset tree sid my
-          ui.set_scrollbar_dragging true
-          scroll_y = ui.scrollbar_y_for_mouse tree sid my drag_grab_off
-          dirty = true
-        else
-          act = ui.hit_test tree mx my
-          if act == "cfg:build_menu"
-            ctl.build_menu_x = mx - 66
-            ctl.build_menu_y = my + 18
-          bridge.dispatch ctl act
-          if not act.is_empty
-            ui.notify_click act
-          dirty = true
-      elif ev == 2
-        nw = ui.window_width
-        nh = ui.window_height
-        if nw >= 320 and nh >= 240
-          win_w = nw
-          win_h = nh
-          ui.canvas_resize canvas win_w win_h
-          dirty = true
-      elif ev == 3
-        if (not ctl.show_help) and (not ctl.build_menu_open)
-          scroll_y += ui.ui_scroll_dy
-          if scroll_y < 0
-            scroll_y = 0
-          dirty = true
-      elif ev == 4
-        kc = ui.key_code
-        if kc == 1
-          if ctl.focus_folder
-            trimmed = ctl.config.webclip_folder.trim
-            if not trimmed.is_empty
-              ctl.config.webclip_folder = trimmed
-              controller.save_config ctl
-          ctl.show_help = false
-          ctl.build_menu_open = false
-          ctl.focus_folder = false
-          dirty = true
-        elif kc == 59
-          ctl.build_menu_open = false
-          ctl.show_help = not ctl.show_help
-          dirty = true
-        elif kc == 28
-          if ctl.show_help
-            ctl.show_help = false
-            dirty = true
-          elif ctl.focus_folder
-            trimmed = ctl.config.webclip_folder.trim
-            if not trimmed.is_empty
-              ctl.config.webclip_folder = trimmed
-              controller.save_config ctl
-            ctl.focus_folder = false
-            dirty = true
-        elif ctl.focus_folder
-          ctl.config.webclip_folder = ui.key_edit ctl.config.webclip_folder kc ui.key_char
-          if not ctl.config.webclip_folder.trim.is_empty
-            controller.save_config ctl
-          dirty = true
-        elif (not ctl.show_help) and (not ctl.build_menu_open)
-          if kc == 104
-            scroll_y -= 280
-            if scroll_y < 0
-              scroll_y = 0
-            dirty = true
-          elif kc == 109
-            scroll_y += 280
-            dirty = true
-          elif kc == 102
-            scroll_y = 0
-            dirty = true
-          elif kc == 107
-            scroll_y = 100000
-            dirty = true
-      elif ev == 5
-        if dragging_scroll
-          if not ui.mouse_down
-            dragging_scroll = false
-            ui.set_scrollbar_dragging false
-            dirty = true
-          else
-            sid = _find_main_scroll_id tree
-            if sid >= 0
-              scroll_y = ui.scrollbar_y_for_mouse tree sid ui.mouse_y drag_grab_off
-              dirty = true
-        else
-          nhov = ui.hit_test tree ui.mouse_x ui.mouse_y
-          if nhov != hovered
-            hovered = nhov
-            dirty = true
-      elif ev == 6
-        if dragging_scroll
-          dragging_scroll = false
-          ui.set_scrollbar_dragging false
-          dirty = true
+  if background_flag
+    ctl.window_visible = false
   else
-    print "graft-ben: loaded ${ctl.phones.length} phone(s), usbmuxd=${ctl.usbmux_ok}, GPU=${ui.ui_gpu_name}"
+    ctl.window_visible = true
+
+  while not ctl.should_quit
+    if ctl.window_visible
+      _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch is_test is_shot
+    else
+      ## Hidden in tray / background mode: stay alive until "show", "tray:toggle", or "action:quit"
+      mut did_work = false
+      cmd = ipc_ch.try_recv ?? ""
+      if not cmd.is_empty
+        did_work = true
+        if cmd == "action:quit"
+          ctl.should_quit = true
+        elif cmd == "action:show" or cmd == "tray:toggle"
+          ctl.window_visible = true
+        else
+          bridge.dispatch_async ctl cmd work_ch
+          _write_live_state ctl
+          _push_tray_update ctl tray_upd_ch
+      jev = job_ch.try_recv ?? ""
+      if not jev.is_empty
+        did_work = true
+        if controller.apply_job_event ctl jev
+          _write_live_state ctl
+          _push_tray_update ctl tray_upd_ch
+      kind = notify_ch.try_recv ?? ""
+      if not kind.is_empty
+        did_work = true
+        if kind == "poll"
+          if controller.poll_once_with_jobs ctl work_ch
+            _write_live_state ctl
+            _push_tray_update ctl tray_upd_ch
+            if ctl.config.automatic and ctl.attached_count > 0
+              _ = controller.start_install_async ctl "" "" work_ch
+        elif kind.starts_with "changed:"
+          proj = kind[8:]
+          if ctl.config.automatic and ctl.attached_count > 0
+            _ = controller.start_install_async ctl "" proj work_ch
+        elif kind == "tick"
+          controller.check_expiry_reminders ctl
+      if not did_work
+        _sleep_ms 100
+
+  work_ch.send "__QUIT__"
+  tray_upd_ch.send "__QUIT__"
+  stop_ch.send "stop"
+  _ = _hand_over "stop\n"
+  _ = fs.remove_file _sock_path
+  _ = fs.remove_file _live_state_path
+  _ = ipc_h.ok
+  _ = tray_h.ok
+  _ = bg_t
+  _ = worker_t
   0
 
 exit main_run

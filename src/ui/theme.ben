@@ -26,6 +26,8 @@ struct GraftTheme
   sheet_border: Color
   combo_bg: Color
   combo_border: Color
+  progress_track: Color
+  switch_off_bg: Color
 
 def _hex_nibble ch:i64 -> i64
   if ch >= 48 and ch <= 57
@@ -79,6 +81,8 @@ def dark accent_hex:String="" -> GraftTheme
     sheet_border: ui.rgb 76 80 88,
     combo_bg: ui.rgb 50 52 57,
     combo_border: ui.rgb 72 74 80,
+    progress_track: ui.rgb 54 54 58,
+    switch_off_bg: ui.rgb 58 58 62,
   }
 
 def light accent_hex:String="" -> GraftTheme
@@ -108,6 +112,8 @@ def light accent_hex:String="" -> GraftTheme
     sheet_border: ui.rgb 210 210 216,
     combo_bg: ui.rgb 236 236 240,
     combo_border: ui.rgb 206 206 212,
+    progress_track: ui.rgb 224 224 228,
+    switch_off_bg: ui.rgb 210 210 216,
   }
 
 def for_mode is_dark:bool accent_hex:String="" -> GraftTheme
@@ -122,3 +128,18 @@ def benui_theme is_dark:bool accent_hex:String="" -> Theme
   if not accent_hex.is_empty
     t.accent = parse_hex_color accent_hex t.accent
   t
+
+## Theme-aware Hearth switch: uses native ui.Switch when checked or in dark mode,
+## and renders a crisp light-gray capsule + white knob when unchecked in light mode.
+def graft_switch label:String="" checked:bool=false width:i64=36 action:String="" th:GraftTheme=(dark "") -> El
+  if th.dark or checked
+    return ui.Switch label=label checked=checked width=width action=action
+  pill = ui.Row spacing=0 pad=2 width=36 height=20 radius=10 has_bg=true bg=th.switch_off_bg action=action children=[
+    ui.Button text="" width=16 height=16 pad=0 radius=8 has_bg=true bg=(ui.rgb 255 255 255) action=action
+  ]
+  if label.is_empty
+    return pill
+  ui.Row spacing=8 height=22 action=action children=[
+    pill,
+    ui.Label text=label size=13 fg=th.fg height=20 action=action
+  ]

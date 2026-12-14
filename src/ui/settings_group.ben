@@ -60,7 +60,7 @@ def view ctl:GraftController th:GraftTheme -> El
     if not en
       pdetail = "${pdetail} · switched off"
     group_rows.push (setting_row title=aname detail=pdetail th=th children=[
-      ui.Switch checked=en action="proj_toggle:${idx}",
+      ui_theme.graft_switch checked=en action="proj_toggle:${idx}" th=th,
       ui.Button text="Remove" height=28 action="proj_remove:${idx}"
     ])
     idx += 1
@@ -69,13 +69,13 @@ def view ctl:GraftController th:GraftTheme -> El
     ui.Button text="Add…" height=28 action="action:add_project"
   ])
   group_rows.push (setting_row title="Install when plugged in" detail="And again whenever the project changes while the phone stays plugged in." th=th children=[
-    ui.Switch checked=ctl.config.automatic action="cfg:auto"
+    ui_theme.graft_switch checked=ctl.config.automatic action="cfg:auto" th=th
   ])
   group_rows.push (setting_row title="Install over Wi-Fi" detail=wifi_detail th=th children=[
-    ui.Switch checked=ctl.config.wifi action="cfg:wifi"
+    ui_theme.graft_switch checked=ctl.config.wifi action="cfg:wifi" th=th
   ])
   group_rows.push (setting_row title="Home Screen web apps" detail="Icons for each app's web version (listed in the project's .graft-webclips), in one Home Screen folder." th=th children=[
-    ui.Switch checked=ctl.config.webclips action="cfg:webclips"
+    ui_theme.graft_switch checked=ctl.config.webclips action="cfg:webclips" th=th
   ])
   if ctl.config.webclips
     group_rows.push (setting_row title="Web apps folder" detail="The Home Screen folder's name." th=th children=[

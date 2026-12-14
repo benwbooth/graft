@@ -123,15 +123,33 @@ def run inout ctl:GraftController args:Array[String] -> i64
     mut udid = ""
     if not ctl.phones.is_empty
       udid = ctl.phones[0].udid
-    print "webclips-folder: folder=\"${folder}\" clips=${clips.length} udid=${udid}"
+    installed = core_webclips.webclips_is_installed udid true
+    print "profile installed: ${installed}"
     mut dump_mode = false
     for a in args
       if a == "--dump"
         dump_mode = true
     if dump_mode
-      print "webclips-folder --dump: ${clips.length} configured clip(s)"
-      for c in clips
-        print "  ${c.label} -> ${c.url}"
+      st_xml = core_webclips.webclips_icon_state udid true
+      if st_xml.starts_with "error:"
+        print "icon state: ${st_xml[6:]}"
+      else
+        for ln in st_xml.split "\n"
+          t = ln.trim
+          if (t.contains "displayName") or (t.contains "webClipURL") or (t.contains "iconLists")
+            print "  ${t}"
+      return 0
+    gres = core_webclips.webclips_gather udid true folder clips
+    if gres == "moved"
+      print "made the \"${folder}\" folder"
+    elif gres == "already_in_folder"
+      print "already in a folder"
+    elif gres == "not_found"
+      print "the web app icons aren't on the Home Screen (yet)"
+    elif gres.starts_with "error:"
+      print gres[6:]
+    else
+      print gres
     return 0
   elif cmd == "watch"
     if ctl.config.wifi

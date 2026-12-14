@@ -1,0 +1,539 @@
+## Pure-BenLang single-instance Unix socket server (`graft.sock`) +
+## StatusNotifierItem (`org.kde.StatusNotifierItem`) & `com.canonical.dbusmenu` system tray service.
+import ffi
+import fs
+import string
+import ui
+
+def _libc sym:String -> i64
+  unsafe
+    h = ffi.dlopen ""
+    ffi.dlsym h sym
+
+def _i32_sext v:i64 -> i64
+  m = v & 4294967295
+  if m >= 2147483648
+    return m - 4294967296
+  m
+
+## ---- Single-Instance Unix Socket Server (graft.sock) ----
+
+struct IpcHandle
+  ok: bool
+  task: Task[()]
+
+def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[String] max_requests:i64=0 -> IpcHandle
+  mut listen_fd: i64 = -1
+  unsafe
+    fn_socket = _libc "socket"
+    fn_unlink = _libc "unlink"
+    fn_bind = _libc "bind"
+    fn_listen = _libc "listen"
+    fn_close = _libc "close"
+    ## AF_UNIX=1, SOCK_STREAM|SOCK_CLOEXEC = 1 | 0x80000 = 524289
+    fd = _i32_sext (ffi.call3 fn_socket 1 524289 0)
+    if fd >= 0
+      _ = ffi.call1 fn_unlink (ffi.cstr sock_path)
+      addr = ffi.alloc 110
+      ffi.memset addr 0 110
+      ffi.write_u8 addr 0 1
+      ffi.write_u8 addr 1 0
+      mut plen = sock_path.length
+      if plen > 107
+        plen = 107
+      mut i: i64 = 0
+      while i < plen
+        ffi.write_u8 addr (2 + i) (str_byte_at sock_path i)
+        i += 1
+      br = _i32_sext (ffi.call3 fn_bind fd addr 110)
+      ffi.free addr
+      if br == 0
+        lr = _i32_sext (ffi.call2 fn_listen fd 16)
+        if lr == 0
+          listen_fd = fd
+        else
+          _ = ffi.call1 fn_close fd
+      else
+        _ = ffi.call1 fn_close fd
+  if listen_fd < 0
+    noop_t = spawn fn () -> ()
+      ()
+    return IpcHandle { ok: false, task: noop_t }
+
+  t = spawn fn () -> ()
+    unsafe
+      fn_accept = _libc "accept"
+      fn_setsockopt = _libc "setsockopt"
+      fn_read = _libc "read"
+      fn_write = _libc "write"
+      fn_close = _libc "close"
+      mut handled: i64 = 0
+      while max_requests <= 0 or handled < max_requests
+        cfd = _i32_sext (ffi.call3 fn_accept listen_fd 0 0)
+        if cfd < 0
+          break
+        handled += 1
+        tv = ffi.alloc 16
+        ffi.write_i64 tv 0 1
+        ffi.write_i64 tv 8 0
+        _ = ffi.call5 fn_setsockopt cfd 1 20 tv 16
+        _ = ffi.call5 fn_setsockopt cfd 1 21 tv 16
+        ffi.free tv
+        buf = ffi.alloc 128
+        ffi.memset buf 0 128
+        n = ffi.call3 fn_read cfd buf 120
+        mut req = ""
+        if n > 0
+          req = (ffi.read_cstr buf).trim
+        ffi.free buf
+        if req == "status"
+          payload = (fs.read_text live_state_path) ?? "{}"
+          plen = payload.length
+          if plen > 0
+            pbuf = ffi.alloc (plen + 1)
+            mut j: i64 = 0
+            while j < plen
+              ffi.write_u8 pbuf j (str_byte_at payload j)
+              j += 1
+            _ = ffi.call3 fn_write cfd pbuf plen
+            ffi.free pbuf
+        elif req == "stop"
+          _ = ffi.call1 fn_close cfd
+          break
+        elif req == "ping"
+          mut _noop = 0
+        else
+          cmd_tx.send "action:show"
+          ui.wake_ui
+        _ = ffi.call1 fn_close cfd
+      _ = ffi.call1 fn_close listen_fd
+  IpcHandle { ok: true, task: t }
+
+## ---- StatusNotifierItem + DBusMenu System Tray via libdbus-1.so.3 ----
+
+struct TrayMenuItem
+  id: i64
+  is_sep: bool
+  enabled: bool
+  action: String
+  label: String
+
+struct DBusSyms
+  lib: i64
+  bus_get: i64
+  bus_get_unique_name: i64
+  conn_read_write: i64
+  conn_pop_message: i64
+  conn_send: i64
+  conn_flush: i64
+  msg_get_type: i64
+  msg_get_path: i64
+  msg_get_interface: i64
+  msg_get_member: i64
+  msg_new_return: i64
+  msg_new_signal: i64
+  msg_new_call: i64
+  msg_unref: i64
+  iter_init: i64
+  iter_get_arg_type: i64
+  iter_get_basic: i64
+  iter_next: i64
+  iter_init_append: i64
+  iter_append_basic: i64
+  iter_open_container: i64
+  iter_close_container: i64
+
+def _load_dbus_syms -> DBusSyms
+  h = unsafe
+    ffi.dlopen "libdbus-1.so.3"
+  if h == 0
+    return DBusSyms {
+      lib: 0, bus_get: 0, bus_get_unique_name: 0, conn_read_write: 0,
+      conn_pop_message: 0, conn_send: 0, conn_flush: 0, msg_get_type: 0,
+      msg_get_path: 0, msg_get_interface: 0, msg_get_member: 0, msg_new_return: 0,
+      msg_new_signal: 0, msg_new_call: 0, msg_unref: 0, iter_init: 0,
+      iter_get_arg_type: 0, iter_get_basic: 0, iter_next: 0, iter_init_append: 0,
+      iter_append_basic: 0, iter_open_container: 0, iter_close_container: 0,
+    }
+  unsafe
+    DBusSyms {
+      lib: h,
+      bus_get: ffi.dlsym h "dbus_bus_get",
+      bus_get_unique_name: ffi.dlsym h "dbus_bus_get_unique_name",
+      conn_read_write: ffi.dlsym h "dbus_connection_read_write",
+      conn_pop_message: ffi.dlsym h "dbus_connection_pop_message",
+      conn_send: ffi.dlsym h "dbus_connection_send",
+      conn_flush: ffi.dlsym h "dbus_connection_flush",
+      msg_get_type: ffi.dlsym h "dbus_message_get_type",
+      msg_get_path: ffi.dlsym h "dbus_message_get_path",
+      msg_get_interface: ffi.dlsym h "dbus_message_get_interface",
+      msg_get_member: ffi.dlsym h "dbus_message_get_member",
+      msg_new_return: ffi.dlsym h "dbus_message_new_method_return",
+      msg_new_signal: ffi.dlsym h "dbus_message_new_signal",
+      msg_new_call: ffi.dlsym h "dbus_message_new_method_call",
+      msg_unref: ffi.dlsym h "dbus_message_unref",
+      iter_init: ffi.dlsym h "dbus_message_iter_init",
+      iter_get_arg_type: ffi.dlsym h "dbus_message_iter_get_arg_type",
+      iter_get_basic: ffi.dlsym h "dbus_message_iter_get_basic",
+      iter_next: ffi.dlsym h "dbus_message_iter_next",
+      iter_init_append: ffi.dlsym h "dbus_message_iter_init_append",
+      iter_append_basic: ffi.dlsym h "dbus_message_iter_append_basic",
+      iter_open_container: ffi.dlsym h "dbus_message_iter_open_container",
+      iter_close_container: ffi.dlsym h "dbus_message_iter_close_container",
+    }
+
+def _append_variant_str syms:DBusSyms it:i64 val:String -> ()
+  unsafe
+    vit = ffi.alloc 128
+    sbox = ffi.alloc 8
+    _ = ffi.call4 syms.iter_open_container it 118 (ffi.cstr "s") vit
+    ffi.write_i64 sbox 0 (ffi.cstr val)
+    _ = ffi.call3 syms.iter_append_basic vit 115 sbox
+    _ = ffi.call2 syms.iter_close_container it vit
+    ffi.free sbox
+    ffi.free vit
+
+def _append_variant_objpath syms:DBusSyms it:i64 val:String -> ()
+  unsafe
+    vit = ffi.alloc 128
+    sbox = ffi.alloc 8
+    _ = ffi.call4 syms.iter_open_container it 118 (ffi.cstr "o") vit
+    ffi.write_i64 sbox 0 (ffi.cstr val)
+    _ = ffi.call3 syms.iter_append_basic vit 111 sbox
+    _ = ffi.call2 syms.iter_close_container it vit
+    ffi.free sbox
+    ffi.free vit
+
+def _append_variant_bool syms:DBusSyms it:i64 val:bool -> ()
+  unsafe
+    vit = ffi.alloc 128
+    bbox = ffi.alloc 8
+    mut iv: i64 = 0
+    if val
+      iv = 1
+    _ = ffi.call4 syms.iter_open_container it 118 (ffi.cstr "b") vit
+    ffi.write_i32 bbox 0 iv
+    _ = ffi.call3 syms.iter_append_basic vit 98 bbox
+    _ = ffi.call2 syms.iter_close_container it vit
+    ffi.free bbox
+    ffi.free vit
+
+def _append_prop_str syms:DBusSyms dict_it:i64 key:String val:String -> ()
+  unsafe
+    eit = ffi.alloc 128
+    kbox = ffi.alloc 8
+    _ = ffi.call4 syms.iter_open_container dict_it 101 0 eit
+    ffi.write_i64 kbox 0 (ffi.cstr key)
+    _ = ffi.call3 syms.iter_append_basic eit 115 kbox
+    _append_variant_str syms eit val
+    _ = ffi.call2 syms.iter_close_container dict_it eit
+    ffi.free kbox
+    ffi.free eit
+
+def _append_prop_bool syms:DBusSyms dict_it:i64 key:String val:bool -> ()
+  unsafe
+    eit = ffi.alloc 128
+    kbox = ffi.alloc 8
+    _ = ffi.call4 syms.iter_open_container dict_it 101 0 eit
+    ffi.write_i64 kbox 0 (ffi.cstr key)
+    _ = ffi.call3 syms.iter_append_basic eit 115 kbox
+    _append_variant_bool syms eit val
+    _ = ffi.call2 syms.iter_close_container dict_it eit
+    ffi.free kbox
+    ffi.free eit
+
+def _append_prop_objpath syms:DBusSyms dict_it:i64 key:String val:String -> ()
+  unsafe
+    eit = ffi.alloc 128
+    kbox = ffi.alloc 8
+    _ = ffi.call4 syms.iter_open_container dict_it 101 0 eit
+    ffi.write_i64 kbox 0 (ffi.cstr key)
+    _ = ffi.call3 syms.iter_append_basic eit 115 kbox
+    _append_variant_objpath syms eit val
+    _ = ffi.call2 syms.iter_close_container dict_it eit
+    ffi.free kbox
+    ffi.free eit
+
+def _build_tray_items summary:String running:bool can_install:bool -> Array[TrayMenuItem]
+  mut inst_lbl = "Install Now"
+  if running
+    inst_lbl = "Installing…"
+  [
+    TrayMenuItem { id: 2, is_sep: false, enabled: false, action: "", label: summary },
+    TrayMenuItem { id: 3, is_sep: true, enabled: true, action: "", label: "" },
+    TrayMenuItem { id: 4, is_sep: false, enabled: can_install, action: "action:install_all", label: inst_lbl },
+    TrayMenuItem { id: 5, is_sep: false, enabled: true, action: "action:show", label: "Open graft" },
+    TrayMenuItem { id: 6, is_sep: false, enabled: true, action: "action:sign_in", label: "Sign In to Apple…" },
+    TrayMenuItem { id: 7, is_sep: true, enabled: true, action: "", label: "" },
+    TrayMenuItem { id: 8, is_sep: false, enabled: true, action: "action:quit", label: "Quit graft" },
+  ]
+
+def _append_menu_layout syms:DBusSyms parent_it:i64 items:Array[TrayMenuItem] -> ()
+  unsafe
+    st_it = ffi.alloc 128
+    pr_it = ffi.alloc 128
+    ch_it = ffi.alloc 128
+    ibox = ffi.alloc 8
+    ## Root menu struct (ia{sv}av)
+    _ = ffi.call4 syms.iter_open_container parent_it 114 0 st_it
+    ffi.write_i32 ibox 0 0
+    _ = ffi.call3 syms.iter_append_basic st_it 105 ibox
+    _ = ffi.call4 syms.iter_open_container st_it 97 (ffi.cstr "{sv}") pr_it
+    _append_prop_str syms pr_it "children-display" "submenu"
+    _ = ffi.call2 syms.iter_close_container st_it pr_it
+    _ = ffi.call4 syms.iter_open_container st_it 97 (ffi.cstr "v") ch_it
+    for it in items
+      vit = ffi.alloc 128
+      cst = ffi.alloc 128
+      cpr = ffi.alloc 128
+      cch = ffi.alloc 128
+      _ = ffi.call4 syms.iter_open_container ch_it 118 (ffi.cstr "(ia{sv}av)") vit
+      _ = ffi.call4 syms.iter_open_container vit 114 0 cst
+      ffi.write_i32 ibox 0 it.id
+      _ = ffi.call3 syms.iter_append_basic cst 105 ibox
+      _ = ffi.call4 syms.iter_open_container cst 97 (ffi.cstr "{sv}") cpr
+      if it.is_sep
+        _append_prop_str syms cpr "type" "separator"
+      else
+        _append_prop_str syms cpr "label" it.label
+        _append_prop_bool syms cpr "enabled" it.enabled
+        _append_prop_bool syms cpr "visible" true
+      _ = ffi.call2 syms.iter_close_container cst cpr
+      _ = ffi.call4 syms.iter_open_container cst 97 (ffi.cstr "v") cch
+      _ = ffi.call2 syms.iter_close_container cst cch
+      _ = ffi.call2 syms.iter_close_container vit cst
+      _ = ffi.call2 syms.iter_close_container ch_it vit
+      ffi.free cch
+      ffi.free cpr
+      ffi.free cst
+      ffi.free vit
+    _ = ffi.call2 syms.iter_close_container st_it ch_it
+    _ = ffi.call2 syms.iter_close_container parent_it st_it
+    ffi.free ibox
+    ffi.free ch_it
+    ffi.free pr_it
+    ffi.free st_it
+
+struct TrayHandle
+  ok: bool
+  task: Task[()]
+
+def start_sni_tray icons_dir:String summary_init:String cmd_tx:Channel[String] update_rx:Channel[String] -> TrayHandle
+  ready_ch: Channel[bool] = channel ()
+  t = spawn fn () -> ()
+    syms = _load_dbus_syms
+    if syms.lib == 0 or syms.bus_get == 0
+      ready_ch.send false
+    else
+      mut conn: i64 = 0
+      mut bname = ""
+      unsafe
+        err_buf = ffi.alloc 64
+        conn = ffi.call2 syms.bus_get 0 err_buf
+        ffi.free err_buf
+        if conn != 0 and syms.bus_get_unique_name != 0
+          bn_ptr = ffi.call1 syms.bus_get_unique_name conn
+          bname = ffi.read_cstr bn_ptr
+      if conn == 0 or bname.is_empty
+        ready_ch.send false
+      else
+        unsafe
+          if syms.msg_new_call != 0
+            reg = ffi.call4 syms.msg_new_call (ffi.cstr "org.kde.StatusNotifierWatcher") (ffi.cstr "/StatusNotifierWatcher") (ffi.cstr "org.kde.StatusNotifierWatcher") (ffi.cstr "RegisterStatusNotifierItem")
+            if reg != 0
+              oit = ffi.alloc 128
+              sbox = ffi.alloc 8
+              _ = ffi.call2 syms.iter_init_append reg oit
+              ffi.write_i64 sbox 0 (ffi.cstr "/StatusNotifierItem")
+              _ = ffi.call3 syms.iter_append_basic oit 115 sbox
+              _ = ffi.call3 syms.conn_send conn reg 0
+              _ = ffi.call1 syms.conn_flush conn
+              _ = ffi.call1 syms.msg_unref reg
+              ffi.free sbox
+              ffi.free oit
+        ready_ch.send true
+
+        mut cur_summary = summary_init
+        mut cur_icon = "graft-tray-symbolic"
+        mut cur_running = false
+        mut cur_can_install = false
+        mut items = _build_tray_items cur_summary cur_running cur_can_install
+        mut rev: i64 = 1
+        mut running_loop = true
+
+        while running_loop
+          while true
+            upd = update_rx.try_recv ?? ""
+            if upd.is_empty
+              break
+            if upd == "__QUIT__"
+              running_loop = false
+              break
+            parts = upd.split "|"
+            if parts.length >= 4
+              cur_summary = parts[0]
+              cur_icon = parts[1]
+              cur_running = parts[2] == "1"
+              cur_can_install = parts[3] == "1"
+              items = _build_tray_items cur_summary cur_running cur_can_install
+              rev += 1
+              unsafe
+                sig1 = ffi.call3 syms.msg_new_signal (ffi.cstr "/StatusNotifierItem") (ffi.cstr "org.kde.StatusNotifierItem") (ffi.cstr "NewIcon")
+                if sig1 != 0
+                  _ = ffi.call3 syms.conn_send conn sig1 0
+                  _ = ffi.call1 syms.msg_unref sig1
+                sig2 = ffi.call3 syms.msg_new_signal (ffi.cstr "/MenuBar") (ffi.cstr "com.canonical.dbusmenu") (ffi.cstr "LayoutUpdated")
+                if sig2 != 0
+                  oit = ffi.alloc 128
+                  ubox = ffi.alloc 8
+                  ibox = ffi.alloc 8
+                  _ = ffi.call2 syms.iter_init_append sig2 oit
+                  ffi.write_i32 ubox 0 rev
+                  ffi.write_i32 ibox 0 0
+                  _ = ffi.call3 syms.iter_append_basic oit 117 ubox
+                  _ = ffi.call3 syms.iter_append_basic oit 105 ibox
+                  _ = ffi.call3 syms.conn_send conn sig2 0
+                  _ = ffi.call1 syms.msg_unref sig2
+                  ffi.free ibox
+                  ffi.free ubox
+                  ffi.free oit
+                _ = ffi.call1 syms.conn_flush conn
+          if not running_loop
+            break
+
+          unsafe
+            _ = ffi.call2 syms.conn_read_write conn 40
+            mut msg = ffi.call1 syms.conn_pop_message conn
+            while msg != 0
+              mtype = ffi.call1 syms.msg_get_type msg
+              if mtype == 1
+                path = ffi.read_cstr (ffi.call1 syms.msg_get_path msg)
+                iface = ffi.read_cstr (ffi.call1 syms.msg_get_interface msg)
+                memb = ffi.read_cstr (ffi.call1 syms.msg_get_member msg)
+                if path == "/StatusNotifierItem"
+                  if iface == "org.kde.StatusNotifierItem" and (memb == "Activate" or memb == "SecondaryActivate")
+                    cmd_tx.send "tray:toggle"
+                    ui.wake_ui
+                    rep = ffi.call1 syms.msg_new_return msg
+                    if rep != 0
+                      _ = ffi.call3 syms.conn_send conn rep 0
+                      _ = ffi.call1 syms.conn_flush conn
+                      _ = ffi.call1 syms.msg_unref rep
+                  elif iface == "org.freedesktop.DBus.Properties" and memb == "GetAll"
+                    rep = ffi.call1 syms.msg_new_return msg
+                    if rep != 0
+                      oit = ffi.alloc 128
+                      dit = ffi.alloc 128
+                      _ = ffi.call2 syms.iter_init_append rep oit
+                      _ = ffi.call4 syms.iter_open_container oit 97 (ffi.cstr "{sv}") dit
+                      _append_prop_str syms dit "Category" "ApplicationStatus"
+                      _append_prop_str syms dit "Id" "graft"
+                      _append_prop_str syms dit "Title" "graft"
+                      _append_prop_str syms dit "Status" "Active"
+                      _append_prop_str syms dit "IconName" cur_icon
+                      _append_prop_str syms dit "IconThemePath" icons_dir
+                      _append_prop_bool syms dit "ItemIsMenu" false
+                      _append_prop_objpath syms dit "Menu" "/MenuBar"
+                      _ = ffi.call2 syms.iter_close_container oit dit
+                      _ = ffi.call3 syms.conn_send conn rep 0
+                      _ = ffi.call1 syms.conn_flush conn
+                      _ = ffi.call1 syms.msg_unref rep
+                      ffi.free dit
+                      ffi.free oit
+                  elif iface == "org.freedesktop.DBus.Properties" and memb == "Get"
+                    iit = ffi.alloc 128
+                    mut prop_name = ""
+                    if (ffi.call2 syms.iter_init msg iit) != 0
+                      _ = ffi.call1 syms.iter_next iit
+                      if (ffi.call1 syms.iter_get_arg_type iit) == 115
+                        pbox = ffi.alloc 8
+                        _ = ffi.call2 syms.iter_get_basic iit pbox
+                        prop_name = ffi.read_cstr (ffi.read_i64 pbox 0)
+                        ffi.free pbox
+                    ffi.free iit
+                    rep = ffi.call1 syms.msg_new_return msg
+                    if rep != 0
+                      oit = ffi.alloc 128
+                      _ = ffi.call2 syms.iter_init_append rep oit
+                      if prop_name == "Category"
+                        _append_variant_str syms oit "ApplicationStatus"
+                      elif prop_name == "Id"
+                        _append_variant_str syms oit "graft"
+                      elif prop_name == "Title"
+                        _append_variant_str syms oit "graft"
+                      elif prop_name == "Status"
+                        _append_variant_str syms oit "Active"
+                      elif prop_name == "IconName"
+                        _append_variant_str syms oit cur_icon
+                      elif prop_name == "IconThemePath"
+                        _append_variant_str syms oit icons_dir
+                      elif prop_name == "ItemIsMenu"
+                        _append_variant_bool syms oit false
+                      elif prop_name == "Menu"
+                        _append_variant_objpath syms oit "/MenuBar"
+                      else
+                        _append_variant_str syms oit ""
+                      _ = ffi.call3 syms.conn_send conn rep 0
+                      _ = ffi.call1 syms.conn_flush conn
+                      _ = ffi.call1 syms.msg_unref rep
+                      ffi.free oit
+                elif path == "/MenuBar" and iface == "com.canonical.dbusmenu"
+                  if memb == "GetLayout"
+                    rep = ffi.call1 syms.msg_new_return msg
+                    if rep != 0
+                      oit = ffi.alloc 128
+                      ubox = ffi.alloc 8
+                      _ = ffi.call2 syms.iter_init_append rep oit
+                      ffi.write_i32 ubox 0 rev
+                      _ = ffi.call3 syms.iter_append_basic oit 117 ubox
+                      _append_menu_layout syms oit items
+                      _ = ffi.call3 syms.conn_send conn rep 0
+                      _ = ffi.call1 syms.conn_flush conn
+                      _ = ffi.call1 syms.msg_unref rep
+                      ffi.free ubox
+                      ffi.free oit
+                  elif memb == "AboutToShow"
+                    rep = ffi.call1 syms.msg_new_return msg
+                    if rep != 0
+                      oit = ffi.alloc 128
+                      bbox = ffi.alloc 8
+                      _ = ffi.call2 syms.iter_init_append rep oit
+                      ffi.write_i32 bbox 0 0
+                      _ = ffi.call3 syms.iter_append_basic oit 98 bbox
+                      _ = ffi.call3 syms.conn_send conn rep 0
+                      _ = ffi.call1 syms.conn_flush conn
+                      _ = ffi.call1 syms.msg_unref rep
+                      ffi.free bbox
+                      ffi.free oit
+                  elif memb == "Event"
+                    iit = ffi.alloc 128
+                    mut item_id: i64 = 0
+                    mut ev_type = ""
+                    if (ffi.call2 syms.iter_init msg iit) != 0
+                      if (ffi.call1 syms.iter_get_arg_type iit) == 105
+                        ibox = ffi.alloc 8
+                        _ = ffi.call2 syms.iter_get_basic iit ibox
+                        item_id = ffi.read_i32 ibox 0
+                        ffi.free ibox
+                      _ = ffi.call1 syms.iter_next iit
+                      if (ffi.call1 syms.iter_get_arg_type iit) == 115
+                        sbox = ffi.alloc 8
+                        _ = ffi.call2 syms.iter_get_basic iit sbox
+                        ev_type = ffi.read_cstr (ffi.read_i64 sbox 0)
+                        ffi.free sbox
+                    ffi.free iit
+                    if ev_type == "clicked"
+                      for it in items
+                        if it.id == item_id and (not it.action.is_empty)
+                          cmd_tx.send it.action
+                          ui.wake_ui
+                          break
+                    rep = ffi.call1 syms.msg_new_return msg
+                    if rep != 0
+                      _ = ffi.call3 syms.conn_send conn rep 0
+                      _ = ffi.call1 syms.conn_flush conn
+                      _ = ffi.call1 syms.msg_unref rep
+              _ = ffi.call1 syms.msg_unref msg
+              msg = ffi.call1 syms.conn_pop_message conn
+  ok = ready_ch.recv ?? false
+  TrayHandle { ok, task: t }

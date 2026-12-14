@@ -2,6 +2,7 @@
 ## Pure BenLang xtool runner (PTY via script), .graft-watch source discovery,
 ## git tree build_id fingerprinting, progress parsing, and failure classification.
 import encoding
+import ffi
 import fs
 import process
 import string
@@ -166,6 +167,60 @@ def xtool_classify_failure output:Array[String] asked:String -> XtoolResult
   elif (lower.contains "device is locked") or (lower.contains "passcode") or (lower.contains "no device") or (lower.contains "device not found") or (lower.contains "muxerror") or (lower.contains "disconnected")
     kind = "device"
   XtoolResult { ok: false, when_closed: false, failure_kind: kind, message: last_err }
+
+def xtool_install_with_progress project_dir:String configuration:String udid:String usb:bool sock_path:String progress_tx:Channel[String] -> XtoolResult
+  mut conn_flag = "--network"
+  if usb
+    conn_flag = "--usb"
+  xcmd = xtool_command project_dir
+  inner = "cd ${shell_quote project_dir} && PWD=${shell_quote project_dir} TERM=dumb USBMUXD_SOCKET_ADDRESS=UNIX:${shell_quote sock_path} ${xcmd} dev run --configuration ${shell_quote configuration} ${conn_flag} --udid ${shell_quote udid}"
+  sh_cmd = "printf 'no\\n' | timeout 300s script -q -e -c ${shell_quote inner} /dev/null 2>&1"
+  mut lines: Array[String] = []
+  mut installed = false
+  mut install_pct: i64 = 0
+  mut asked = ""
+  mut exit_status: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_popen = ffi.dlsym h "popen"
+    fn_fgets = ffi.dlsym h "fgets"
+    fn_pclose = ffi.dlsym h "pclose"
+    fp = ffi.call2 fn_popen (ffi.cstr sh_cmd) (ffi.cstr "r")
+    if fp == 0
+      return XtoolResult { ok: false, when_closed: false, failure_kind: "other", message: "failed to spawn xtool" }
+    buf = ffi.alloc 4096
+    while true
+      got = ffi.call3 fn_fgets buf 4095 fp
+      if got == 0
+        break
+      ln = ffi.read_cstr buf
+      if ln.contains "is dirty"
+        continue
+      parsed = xtool_parse_line ln
+      if parsed.text.is_empty
+        continue
+      if parsed.is_progress
+        if parsed.stage == "Installing" and parsed.percent > install_pct
+          install_pct = parsed.percent
+        if parsed.percent == 100 and (parsed.stage == "Installing" or parsed.stage == "Verifying")
+          installed = true
+        progress_tx.send "progress:${parsed.stage}:${parsed.percent}"
+      else
+        if (parsed.text.contains "(yes/no)") or (parsed.text.ends_with "?")
+          asked = parsed.text
+        lines.push parsed.text
+        progress_tx.send "log:${parsed.text}"
+    ffi.free buf
+    exit_status = ffi.call1 fn_pclose fp
+  if exit_status != 0
+    if install_pct >= 90
+      return XtoolResult { ok: true, when_closed: true, failure_kind: "", message: "" }
+    return xtool_classify_failure lines asked
+  if asked.is_empty and installed
+    return XtoolResult { ok: true, when_closed: false, failure_kind: "", message: "" }
+  if asked.is_empty
+    return XtoolResult { ok: false, when_closed: false, failure_kind: "other", message: "xtool finished without the phone confirming the install" }
+  xtool_classify_failure lines asked
 
 def xtool_install project_dir:String configuration:String udid:String usb:bool sock_path:String -> XtoolResult
   mut conn_flag = "--network"

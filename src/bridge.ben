@@ -47,6 +47,8 @@ def dispatch inout ctl:GraftController act:String -> ()
       ctl.window_visible = false
     else
       ctl.should_quit = true
+  elif act == "tray:toggle"
+    ctl.window_visible = not ctl.window_visible
   elif act == "action:quit"
     ctl.should_quit = true
   elif act == "action:show"
@@ -133,3 +135,29 @@ def dispatch inout ctl:GraftController act:String -> ()
     parts = act.split ":"
     if parts.length == 3
       controller.toggle_webclip ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1)
+
+def dispatch_async inout ctl:GraftController act:String work_tx:Channel[String] -> ()
+  if act == "action:install_all"
+    _ = controller.start_install_async ctl "" "" work_tx
+    return ()
+  if act.starts_with "install_on:"
+    parts = act.split ":"
+    if parts.length == 3
+      _ = controller.install_on_async ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1) work_tx
+    return ()
+  if act.starts_with "toggle:"
+    parts = act.split ":"
+    if parts.length == 3
+      controller.toggle_app_with_jobs ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1) work_tx
+    return ()
+  if act.starts_with "proj_toggle:"
+    parts = act.split ":"
+    if parts.length == 2
+      controller.toggle_project_enabled_with_jobs ctl (parts[1].to_i64 ?? -1) work_tx
+    return ()
+  if act.starts_with "wc:"
+    parts = act.split ":"
+    if parts.length == 3
+      controller.toggle_webclip_with_jobs ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1) work_tx
+    return ()
+  dispatch ctl act
