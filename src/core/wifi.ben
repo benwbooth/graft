@@ -64,8 +64,11 @@ def _enable_wifi_via_libimobiledevice udid:String -> bool
       fn_dev_free = ffi.dlsym h_imob "idevice_free"
       fn_ld_new = ffi.dlsym h_imob "lockdownd_client_new_with_handshake"
       fn_ld_free = ffi.dlsym h_imob "lockdownd_client_free"
+      fn_ld_get = ffi.dlsym h_imob "lockdownd_get_value"
       fn_ld_set = ffi.dlsym h_imob "lockdownd_set_value"
       fn_pl_bool = ffi.dlsym h_plist "plist_new_bool"
+      fn_pl_get_bool = ffi.dlsym h_plist "plist_get_bool_val"
+      fn_pl_free = ffi.dlsym h_plist "plist_free"
       if fn_dev_new != 0 and fn_ld_new != 0 and fn_ld_set != 0 and fn_pl_bool != 0
         dev_box = ffi.alloc 8
         ffi.write_i64 dev_box 0 0
@@ -78,11 +81,30 @@ def _enable_wifi_via_libimobiledevice udid:String -> bool
           rc2 = ffi.call3 fn_ld_new dev ld_box (ffi.cstr "graft")
           ld = ffi.read_i64 ld_box 0
           if rc2 == 0 and ld != 0
-            pl_true = ffi.call1 fn_pl_bool 1
-            if pl_true != 0
-              rc3 = ffi.call4 fn_ld_set ld (ffi.cstr "com.apple.mobile.wireless_lockdown") (ffi.cstr "EnableWifiConnections") pl_true
-              if rc3 == 0
-                ok = true
+            mut already_on = false
+            if fn_ld_get != 0 and fn_pl_get_bool != 0
+              val_box = ffi.alloc 8
+              ffi.write_i64 val_box 0 0
+              rc_g = ffi.call4 fn_ld_get ld (ffi.cstr "com.apple.mobile.wireless_lockdown") (ffi.cstr "EnableWifiConnections") val_box
+              val_pl = ffi.read_i64 val_box 0
+              if rc_g == 0 and val_pl != 0
+                b_box = ffi.alloc 8
+                ffi.write_i64 b_box 0 0
+                _ = ffi.call2 fn_pl_get_bool val_pl b_box
+                if (ffi.read_u8 b_box 0) != 0
+                  already_on = true
+                ffi.free b_box
+                if fn_pl_free != 0
+                  _ = ffi.call1 fn_pl_free val_pl
+              ffi.free val_box
+            if already_on
+              ok = true
+            else
+              pl_true = ffi.call1 fn_pl_bool 1
+              if pl_true != 0
+                rc3 = ffi.call4 fn_ld_set ld (ffi.cstr "com.apple.mobile.wireless_lockdown") (ffi.cstr "EnableWifiConnections") pl_true
+                if rc3 == 0
+                  ok = true
             if fn_ld_free != 0
               _ = ffi.call1 fn_ld_free ld
           ffi.free ld_box
@@ -92,18 +114,8 @@ def _enable_wifi_via_libimobiledevice udid:String -> bool
   ok
 
 ## Turns on the phone's Wi-Fi connections (EnableWifiConnections=true in com.apple.mobile.wireless_lockdown).
-## Returns true when enabled (or already enabled).
+## Returns true when enabled (or already enabled). In-process via libimobiledevice FFI only.
 def enable_wifi_connections udid:String -> bool
   if udid.is_empty
     return false
-  r_get = process.run_cmd "ideviceinfo" ["-u", udid, "-q", "com.apple.mobile.wireless_lockdown", "-k", "EnableWifiConnections"]
-  if not r_get.is_err
-    if ((r_get ?? "").trim) == "true"
-      return true
-  if _enable_wifi_via_libimobiledevice udid
-    return true
-  ## Fallback CLI setter when idevice_set / ideviceset is available
-  r_set = process.run_cmd "ideviceset" ["-u", udid, "-q", "com.apple.mobile.wireless_lockdown", "-k", "EnableWifiConnections", "true"]
-  if not r_set.is_err
-    return true
-  false
+  _enable_wifi_via_libimobiledevice udid

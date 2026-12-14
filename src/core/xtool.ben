@@ -67,6 +67,18 @@ def xtool_bundle_id project_dir:String -> String
 def xtool_available -> bool
   not (process.which "xtool").is_empty
 
+def _realpath_c p:String -> String
+  mut out = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_rp = ffi.dlsym h "realpath"
+    if fn_rp != 0
+      res = ffi.call2 fn_rp (ffi.cstr p) 0
+      if res != 0
+        out = ffi.read_cstr res
+        ffi.free res
+  out
+
 def xtool_sources project_dir:String -> Array[String]
   mut out: Array[String] = [project_dir]
   gw = path_join project_dir ".graft-watch"
@@ -77,7 +89,7 @@ def xtool_sources project_dir:String -> Array[String]
       if not t.is_empty
         cand = path_join project_dir t
         if fs_is_dir cand
-          real = ((process.run_cmd "realpath" [cand]) ?? "").trim
+          real = _realpath_c cand
           mut resolved = cand
           if not real.is_empty
             resolved = real

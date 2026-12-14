@@ -16,13 +16,7 @@ def _launch_sign_in ctl:GraftController -> ()
   _ = process.run_sh sh
 
 def _pick_folder -> String
-  for cmd in ["zenity --file-selection --directory --title='Add an xtool project'", "kdialog --getexistingdirectory ~ 'Add an xtool project'"]
-    r = process.run_sh cmd
-    if not r.is_err
-      picked = (r ?? "").trim
-      if not picked.is_empty
-        return picked
-  ""
+  core_lib.pick_folder "Add an xtool project"
 
 def dispatch inout ctl:GraftController act:String -> ()
   if act.is_empty
@@ -62,6 +56,8 @@ def dispatch inout ctl:GraftController act:String -> ()
   elif act == "cfg:auto"
     ctl.config.automatic = not ctl.config.automatic
     controller.save_config ctl
+    if ctl.config.automatic and (not ctl.is_testing)
+      _ = controller.auto_sync_connected_sync ctl ""
   elif act == "cfg:wifi"
     ctl.config.wifi = not ctl.config.wifi
     controller.save_config ctl
@@ -137,6 +133,17 @@ def dispatch inout ctl:GraftController act:String -> ()
       controller.toggle_webclip ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1)
 
 def dispatch_async inout ctl:GraftController act:String work_tx:Channel[String] -> ()
+  if act == "cfg:auto"
+    ctl.config.automatic = not ctl.config.automatic
+    controller.save_config ctl
+    if ctl.config.automatic
+      _ = controller.sync_auto_connected_existing ctl work_tx
+    return ()
+  if act == "cfg:webclips"
+    ctl.config.webclips = not ctl.config.webclips
+    controller.save_config ctl
+    controller.sync_all_webclips_with_jobs ctl work_tx
+    return ()
   if act == "action:install_all"
     _ = controller.start_install_async ctl "" "" work_tx
     return ()

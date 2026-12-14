@@ -509,7 +509,7 @@ def plan_webclips_job inout ctl:GraftController pi:i64 active_clips:Array[WebCli
   ""
 
 def _sync_webclips_for_phone inout ctl:GraftController pi:i64 work_tx:Channel[String] -> ()
-  if ctl.is_testing or pi < 0 or pi >= ctl.phones.length
+  if pi < 0 or pi >= ctl.phones.length
     return ()
   ph = ctl.phones[pi]
   if not ph.connected
@@ -527,6 +527,13 @@ def _sync_webclips_for_phone inout ctl:GraftController pi:i64 work_tx:Channel[St
   job = plan_webclips_job ctl pi active_clips
   if not job.is_empty
     work_tx.send job
+
+def sync_all_webclips_with_jobs inout ctl:GraftController work_tx:Channel[String] -> ()
+  mut pi: i64 = 0
+  while pi < ctl.phones.length
+    if ctl.phones[pi].connected
+      _sync_webclips_for_phone ctl pi work_tx
+    pi += 1
 
 def _uninstall_app_bg inout ctl:GraftController pi:i64 ai:i64 work_tx:Channel[String] -> bool
   if ctl.is_testing or pi < 0 or pi >= ctl.phones.length
@@ -842,6 +849,10 @@ def consider_auto_jobs inout ctl:GraftController only_udid:String only_project:S
   if (not ctl.running) and (not ctl.pending_jobs.is_empty)
     _ = dispatch_next_queued ctl job_tx
   enqueued > 0
+
+def sync_auto_connected_existing inout ctl:GraftController job_tx:Channel[String] -> bool
+  sock = core_usbmux.usbmux_socket_path
+  consider_auto_jobs ctl "" "" sock job_tx
 
 def auto_sync_connected_async inout ctl:GraftController only_udid:String only_project:String job_tx:Channel[String] -> bool
   devs = core_usbmux.usbmux_list_devices

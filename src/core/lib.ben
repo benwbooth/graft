@@ -733,43 +733,422 @@ def save_graft_phones phones:Array[Phone] -> bool
   m = fs.move_path tmp target
   not m.is_err
 
-## ---- Desktop Notifications & Open Folder ----
+## ---- Desktop Notifications, Open Folder & Portal FileChooser (libdbus-1.so.3 FFI) ----
+
+def _hex_nibble b:i64 -> i64
+  if b >= 48 and b <= 57
+    return b - 48
+  if b >= 65 and b <= 70
+    return b - 55
+  if b >= 97 and b <= 102
+    return b - 87
+  -1
+
+def uri_to_path uri:String -> String
+  mut s = uri.trim
+  if s.starts_with "file://"
+    s = s[7:]
+  mut out = ""
+  mut i: i64 = 0
+  n = s.length
+  while i < n
+    b = str_byte_at s i
+    if b == 37 and i + 2 < n
+      hi = _hex_nibble (str_byte_at s (i + 1))
+      lo = _hex_nibble (str_byte_at s (i + 2))
+      if hi >= 0 and lo >= 0
+        out += str_from_byte ((hi << 4) | lo)
+        i += 3
+        continue
+    out += str_from_byte b
+    i += 1
+  out
+
+def _dbus_append_dict_str fn_open:i64 fn_basic:i64 fn_close:i64 dict_it:i64 key:String val:String -> ()
+  unsafe
+    eit = ffi.alloc 128
+    vit = ffi.alloc 128
+    sbox = ffi.alloc 8
+    _ = ffi.call4 fn_open dict_it 101 0 eit
+    ffi.write_i64 sbox 0 (ffi.cstr key)
+    _ = ffi.call3 fn_basic eit 115 sbox
+    _ = ffi.call4 fn_open eit 118 (ffi.cstr "s") vit
+    ffi.write_i64 sbox 0 (ffi.cstr val)
+    _ = ffi.call3 fn_basic vit 115 sbox
+    _ = ffi.call2 fn_close eit vit
+    _ = ffi.call2 fn_close dict_it eit
+    ffi.free sbox
+    ffi.free vit
+    ffi.free eit
+
+def _dbus_append_dict_byte fn_open:i64 fn_basic:i64 fn_close:i64 dict_it:i64 key:String val:i64 -> ()
+  unsafe
+    eit = ffi.alloc 128
+    vit = ffi.alloc 128
+    sbox = ffi.alloc 8
+    bbox = ffi.alloc 8
+    _ = ffi.call4 fn_open dict_it 101 0 eit
+    ffi.write_i64 sbox 0 (ffi.cstr key)
+    _ = ffi.call3 fn_basic eit 115 sbox
+    _ = ffi.call4 fn_open eit 118 (ffi.cstr "y") vit
+    ffi.write_u8 bbox 0 (val & 255)
+    _ = ffi.call3 fn_basic vit 121 bbox
+    _ = ffi.call2 fn_close eit vit
+    _ = ffi.call2 fn_close dict_it eit
+    ffi.free bbox
+    ffi.free sbox
+    ffi.free vit
+    ffi.free eit
+
+def _dbus_append_dict_bool fn_open:i64 fn_basic:i64 fn_close:i64 dict_it:i64 key:String val:bool -> ()
+  unsafe
+    eit = ffi.alloc 128
+    vit = ffi.alloc 128
+    sbox = ffi.alloc 8
+    bbox = ffi.alloc 8
+    mut iv: i64 = 0
+    if val
+      iv = 1
+    _ = ffi.call4 fn_open dict_it 101 0 eit
+    ffi.write_i64 sbox 0 (ffi.cstr key)
+    _ = ffi.call3 fn_basic eit 115 sbox
+    _ = ffi.call4 fn_open eit 118 (ffi.cstr "b") vit
+    ffi.write_i32 bbox 0 iv
+    _ = ffi.call3 fn_basic vit 98 bbox
+    _ = ffi.call2 fn_close eit vit
+    _ = ffi.call2 fn_close dict_it eit
+    ffi.free bbox
+    ffi.free sbox
+    ffi.free vit
+    ffi.free eit
 
 def notify summary:String body:String urgent:bool -> ()
   no_n = env.get "GRAFT_NO_NOTIFY" ?? ""
   if not no_n.is_empty
     return ()
-  mut urg_name = "normal"
-  mut urg_byte = "1"
-  if urgent
-    urg_name = "critical"
-    urg_byte = "2"
-  ## Primary: notify-send (standard freedesktop notification client)
-  r = process.run_cmd "notify-send" [
-    "-a", "graft",
-    "-i", "graft",
-    "-u", urg_name,
-    "-h", "string:desktop-entry:graft",
-    "--", summary, body
-  ]
-  if not r.is_err
-    return ()
-  ## Fallback: D-Bus Notifications via gdbus with valid numeric GVariant byte (1=normal, 2=critical)
-  _ = process.run_cmd "gdbus" [
-    "call", "--session",
-    "--dest", "org.freedesktop.Notifications",
-    "--object-path", "/org/freedesktop/Notifications",
-    "--method", "org.freedesktop.Notifications.Notify",
-    "graft", "0", "graft", summary, body, "[]", "{'desktop-entry': <'graft'>, 'urgency': <byte ${urg_byte}>}", "-1"
-  ]
+  s_copy = summary
+  b_copy = body
+  u_copy = urgent
+  _ = spawn fn () -> ()
+    unsafe
+      h = ffi.dlopen "libdbus-1.so.3"
+      if h != 0
+        fn_err_init = ffi.dlsym h "dbus_error_init"
+        fn_err_free = ffi.dlsym h "dbus_error_free"
+        fn_bus_priv = ffi.dlsym h "dbus_bus_get_private"
+        fn_conn_close = ffi.dlsym h "dbus_connection_close"
+        fn_conn_unref = ffi.dlsym h "dbus_connection_unref"
+        fn_send_blk = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+        fn_msg_call = ffi.dlsym h "dbus_message_new_method_call"
+        fn_msg_unref = ffi.dlsym h "dbus_message_unref"
+        fn_it_init = ffi.dlsym h "dbus_message_iter_init_append"
+        fn_it_basic = ffi.dlsym h "dbus_message_iter_append_basic"
+        fn_it_open = ffi.dlsym h "dbus_message_iter_open_container"
+        fn_it_close = ffi.dlsym h "dbus_message_iter_close_container"
+        if fn_bus_priv != 0 and fn_send_blk != 0 and fn_msg_call != 0 and fn_it_init != 0 and fn_it_basic != 0 and fn_it_open != 0 and fn_it_close != 0
+          err = ffi.alloc 64
+          ffi.memset err 0 64
+          if fn_err_init != 0
+            _ = ffi.call1 fn_err_init err
+          conn = ffi.call2 fn_bus_priv 0 err
+          if conn != 0
+            msg = ffi.call4 fn_msg_call (ffi.cstr "org.freedesktop.Notifications") (ffi.cstr "/org/freedesktop/Notifications") (ffi.cstr "org.freedesktop.Notifications") (ffi.cstr "Notify")
+            if msg != 0
+              it = ffi.alloc 128
+              sub = ffi.alloc 128
+              vbuf = ffi.alloc 8
+              _ = ffi.call2 fn_it_init msg it
+              ## app_name (s)
+              ffi.write_i64 vbuf 0 (ffi.cstr "graft")
+              _ = ffi.call3 fn_it_basic it 115 vbuf
+              ## replaces_id (u)
+              ffi.write_i32 vbuf 0 0
+              _ = ffi.call3 fn_it_basic it 117 vbuf
+              ## app_icon (s)
+              ffi.write_i64 vbuf 0 (ffi.cstr "graft")
+              _ = ffi.call3 fn_it_basic it 115 vbuf
+              ## summary (s)
+              ffi.write_i64 vbuf 0 (ffi.cstr s_copy)
+              _ = ffi.call3 fn_it_basic it 115 vbuf
+              ## body (s)
+              ffi.write_i64 vbuf 0 (ffi.cstr b_copy)
+              _ = ffi.call3 fn_it_basic it 115 vbuf
+              ## actions (as) - empty
+              _ = ffi.call4 fn_it_open it 97 (ffi.cstr "s") sub
+              _ = ffi.call2 fn_it_close it sub
+              ## hints (a{sv})
+              _ = ffi.call4 fn_it_open it 97 (ffi.cstr "{sv}") sub
+              _dbus_append_dict_str fn_it_open fn_it_basic fn_it_close sub "desktop-entry" "graft"
+              mut urg_b: i64 = 1
+              if u_copy
+                urg_b = 2
+              _dbus_append_dict_byte fn_it_open fn_it_basic fn_it_close sub "urgency" urg_b
+              _ = ffi.call2 fn_it_close it sub
+              ## expire_timeout (i) = -1
+              ffi.write_i32 vbuf 0 -1
+              _ = ffi.call3 fn_it_basic it 105 vbuf
+              reply = ffi.call4 fn_send_blk conn msg 10000 err
+              if reply != 0 and fn_msg_unref != 0
+                _ = ffi.call1 fn_msg_unref reply
+              ffi.free vbuf
+              ffi.free sub
+              ffi.free it
+              if fn_msg_unref != 0
+                _ = ffi.call1 fn_msg_unref msg
+            if fn_conn_close != 0
+              _ = ffi.call1 fn_conn_close conn
+            if fn_conn_unref != 0
+              _ = ffi.call1 fn_conn_unref conn
+          if fn_err_free != 0
+            _ = ffi.call1 fn_err_free err
+          ffi.free err
   ()
 
 def open_folder dir:String -> ()
   _ = fs.mkdir_p dir
-  r = process.run_cmd "gio" ["open", dir]
-  if r.is_err
-    _ = process.run_cmd "xdg-open" [dir]
+  if not (env.get "GRAFT_NO_OPEN" ?? "").is_empty
+    return ()
+  unsafe
+    h_c = ffi.dlopen ""
+    fn_open = ffi.dlsym h_c "open"
+    fn_close = ffi.dlsym h_c "close"
+    h = ffi.dlopen "libdbus-1.so.3"
+    if h != 0 and fn_open != 0 and fn_close != 0
+      ## O_RDONLY (0) | O_DIRECTORY (0x10000) | O_CLOEXEC (0x80000) = 589824
+      raw_fd = ffi.call3 fn_open (ffi.cstr dir) 589824 0
+      m_fd = raw_fd & 4294967295
+      mut dir_fd: i64 = m_fd
+      if m_fd >= 2147483648
+        dir_fd = m_fd - 4294967296
+      if dir_fd >= 0
+        fn_err_init = ffi.dlsym h "dbus_error_init"
+        fn_err_free = ffi.dlsym h "dbus_error_free"
+        fn_bus_priv = ffi.dlsym h "dbus_bus_get_private"
+        fn_conn_close = ffi.dlsym h "dbus_connection_close"
+        fn_conn_unref = ffi.dlsym h "dbus_connection_unref"
+        fn_send_blk = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+        fn_msg_call = ffi.dlsym h "dbus_message_new_method_call"
+        fn_msg_unref = ffi.dlsym h "dbus_message_unref"
+        fn_it_init = ffi.dlsym h "dbus_message_iter_init_append"
+        fn_it_basic = ffi.dlsym h "dbus_message_iter_append_basic"
+        fn_it_open = ffi.dlsym h "dbus_message_iter_open_container"
+        fn_it_close = ffi.dlsym h "dbus_message_iter_close_container"
+        if fn_bus_priv != 0 and fn_send_blk != 0 and fn_msg_call != 0 and fn_it_init != 0 and fn_it_basic != 0 and fn_it_open != 0 and fn_it_close != 0
+          err = ffi.alloc 64
+          ffi.memset err 0 64
+          if fn_err_init != 0
+            _ = ffi.call1 fn_err_init err
+          conn = ffi.call2 fn_bus_priv 0 err
+          if conn != 0
+            msg = ffi.call4 fn_msg_call (ffi.cstr "org.freedesktop.portal.Desktop") (ffi.cstr "/org/freedesktop/portal/desktop") (ffi.cstr "org.freedesktop.portal.OpenURI") (ffi.cstr "OpenFile")
+            if msg != 0
+              it = ffi.alloc 128
+              sub = ffi.alloc 128
+              vbuf = ffi.alloc 8
+              _ = ffi.call2 fn_it_init msg it
+              ## parent_window (s)
+              ffi.write_i64 vbuf 0 (ffi.cstr "")
+              _ = ffi.call3 fn_it_basic it 115 vbuf
+              ## fd (h = 104)
+              ffi.write_i32 vbuf 0 dir_fd
+              _ = ffi.call3 fn_it_basic it 104 vbuf
+              ## options (a{sv}) - empty
+              _ = ffi.call4 fn_it_open it 97 (ffi.cstr "{sv}") sub
+              _ = ffi.call2 fn_it_close it sub
+              reply = ffi.call4 fn_send_blk conn msg 5000 err
+              if reply != 0 and fn_msg_unref != 0
+                _ = ffi.call1 fn_msg_unref reply
+              ffi.free vbuf
+              ffi.free sub
+              ffi.free it
+              if fn_msg_unref != 0
+                _ = ffi.call1 fn_msg_unref msg
+            if fn_conn_close != 0
+              _ = ffi.call1 fn_conn_close conn
+            if fn_conn_unref != 0
+              _ = ffi.call1 fn_conn_unref conn
+          if fn_err_free != 0
+            _ = ffi.call1 fn_err_free err
+          ffi.free err
+        _ = ffi.call1 fn_close dir_fd
   ()
+
+def pick_folder title:String -> String
+  mut picked = ""
+  unsafe
+    h = ffi.dlopen "libdbus-1.so.3"
+    if h != 0
+      fn_err_init = ffi.dlsym h "dbus_error_init"
+      fn_err_free = ffi.dlsym h "dbus_error_free"
+      fn_bus_priv = ffi.dlsym h "dbus_bus_get_private"
+      fn_bus_uname = ffi.dlsym h "dbus_bus_get_unique_name"
+      fn_add_match = ffi.dlsym h "dbus_bus_add_match"
+      fn_conn_rw = ffi.dlsym h "dbus_connection_read_write"
+      fn_conn_pop = ffi.dlsym h "dbus_connection_pop_message"
+      fn_conn_flush = ffi.dlsym h "dbus_connection_flush"
+      fn_conn_close = ffi.dlsym h "dbus_connection_close"
+      fn_conn_unref = ffi.dlsym h "dbus_connection_unref"
+      fn_send_blk = ffi.dlsym h "dbus_connection_send_with_reply_and_block"
+      fn_msg_call = ffi.dlsym h "dbus_message_new_method_call"
+      fn_msg_type = ffi.dlsym h "dbus_message_get_type"
+      fn_msg_path = ffi.dlsym h "dbus_message_get_path"
+      fn_msg_iface = ffi.dlsym h "dbus_message_get_interface"
+      fn_msg_member = ffi.dlsym h "dbus_message_get_member"
+      fn_msg_unref = ffi.dlsym h "dbus_message_unref"
+      fn_it_init_a = ffi.dlsym h "dbus_message_iter_init_append"
+      fn_it_basic = ffi.dlsym h "dbus_message_iter_append_basic"
+      fn_it_open = ffi.dlsym h "dbus_message_iter_open_container"
+      fn_it_close = ffi.dlsym h "dbus_message_iter_close_container"
+      fn_it_init = ffi.dlsym h "dbus_message_iter_init"
+      fn_it_type = ffi.dlsym h "dbus_message_iter_get_arg_type"
+      fn_it_get = ffi.dlsym h "dbus_message_iter_get_basic"
+      fn_it_next = ffi.dlsym h "dbus_message_iter_next"
+      fn_it_rec = ffi.dlsym h "dbus_message_iter_recurse"
+      if fn_bus_priv != 0 and fn_bus_uname != 0 and fn_add_match != 0 and fn_send_blk != 0 and fn_msg_call != 0 and fn_it_init_a != 0 and fn_it_basic != 0 and fn_it_open != 0 and fn_it_close != 0 and fn_it_init != 0 and fn_it_type != 0 and fn_it_get != 0 and fn_it_next != 0 and fn_it_rec != 0
+        err = ffi.alloc 64
+        ffi.memset err 0 64
+        if fn_err_init != 0
+          _ = ffi.call1 fn_err_init err
+        conn = ffi.call2 fn_bus_priv 0 err
+        if conn != 0
+          un_ptr = ffi.call1 fn_bus_uname conn
+          mut sender = ""
+          if un_ptr != 0
+            raw_u = ffi.read_cstr un_ptr
+            mut s_trim = raw_u
+            if s_trim.starts_with ":"
+              s_trim = s_trim[1:]
+            sender = s_trim.replace "." "_"
+          token = "graft_pick_${now_secs}"
+          mut req_path = "/org/freedesktop/portal/desktop/request/${sender}/${token}"
+          rule = "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='${req_path}'"
+          _ = ffi.call3 fn_add_match conn (ffi.cstr rule) err
+          if fn_conn_flush != 0
+            _ = ffi.call1 fn_conn_flush conn
+          msg = ffi.call4 fn_msg_call (ffi.cstr "org.freedesktop.portal.Desktop") (ffi.cstr "/org/freedesktop/portal/desktop") (ffi.cstr "org.freedesktop.portal.FileChooser") (ffi.cstr "OpenFile")
+          if msg != 0
+            it = ffi.alloc 128
+            sub = ffi.alloc 128
+            vbuf = ffi.alloc 8
+            _ = ffi.call2 fn_it_init_a msg it
+            ## parent_window (s)
+            ffi.write_i64 vbuf 0 (ffi.cstr "")
+            _ = ffi.call3 fn_it_basic it 115 vbuf
+            ## title (s)
+            ffi.write_i64 vbuf 0 (ffi.cstr title)
+            _ = ffi.call3 fn_it_basic it 115 vbuf
+            ## options (a{sv})
+            _ = ffi.call4 fn_it_open it 97 (ffi.cstr "{sv}") sub
+            _dbus_append_dict_str fn_it_open fn_it_basic fn_it_close sub "handle_token" token
+            _dbus_append_dict_bool fn_it_open fn_it_basic fn_it_close sub "directory" true
+            _dbus_append_dict_bool fn_it_open fn_it_basic fn_it_close sub "modal" true
+            _ = ffi.call2 fn_it_close it sub
+            reply = ffi.call4 fn_send_blk conn msg 10000 err
+            mut call_ok = false
+            if reply != 0
+              call_ok = true
+              rit = ffi.alloc 128
+              if (ffi.call2 fn_it_init reply rit) != 0
+                if (ffi.call1 fn_it_type rit) == 111
+                  ffi.write_i64 vbuf 0 0
+                  _ = ffi.call2 fn_it_get rit vbuf
+                  rp_ptr = ffi.read_i64 vbuf 0
+                  if rp_ptr != 0
+                    actual_rp = ffi.read_cstr rp_ptr
+                    if (not actual_rp.is_empty) and actual_rp != req_path
+                      req_path = actual_rp
+                      rule2 = "type='signal',interface='org.freedesktop.portal.Request',member='Response',path='${req_path}'"
+                      _ = ffi.call3 fn_add_match conn (ffi.cstr rule2) err
+                      if fn_conn_flush != 0
+                        _ = ffi.call1 fn_conn_flush conn
+              ffi.free rit
+              if fn_msg_unref != 0
+                _ = ffi.call1 fn_msg_unref reply
+            ffi.free vbuf
+            ffi.free sub
+            ffi.free it
+            if fn_msg_unref != 0
+              _ = ffi.call1 fn_msg_unref msg
+            if call_ok
+              mut wait_ms: i64 = 0
+              mut done = false
+              while (not done) and wait_ms < 120000
+                _ = ffi.call2 fn_conn_rw conn 250
+                wait_ms += 250
+                while true
+                  smsg = ffi.call1 fn_conn_pop conn
+                  if smsg == 0
+                    break
+                  mtype = ffi.call1 fn_msg_type smsg
+                  if mtype == 4
+                    ip = ffi.call1 fn_msg_iface smsg
+                    mp = ffi.call1 fn_msg_member smsg
+                    pp = ffi.call1 fn_msg_path smsg
+                    mut iface_s = ""
+                    mut mem_s = ""
+                    mut path_s = ""
+                    if ip != 0
+                      iface_s = ffi.read_cstr ip
+                    if mp != 0
+                      mem_s = ffi.read_cstr mp
+                    if pp != 0
+                      path_s = ffi.read_cstr pp
+                    if iface_s == "org.freedesktop.portal.Request" and mem_s == "Response" and path_s == req_path
+                      done = true
+                      sit = ffi.alloc 128
+                      if (ffi.call2 fn_it_init smsg sit) != 0
+                        cbox = ffi.alloc 8
+                        ffi.write_i64 cbox 0 0
+                        _ = ffi.call2 fn_it_get sit cbox
+                        resp_code = (ffi.read_i64 cbox 0) & 4294967295
+                        if resp_code == 0 and (ffi.call1 fn_it_next sit) != 0
+                          if (ffi.call1 fn_it_type sit) == 97
+                            dit = ffi.alloc 128
+                            _ = ffi.call2 fn_it_rec sit dit
+                            while (ffi.call1 fn_it_type dit) == 101
+                              eit = ffi.alloc 128
+                              _ = ffi.call2 fn_it_rec dit eit
+                              if (ffi.call1 fn_it_type eit) == 115
+                                ffi.write_i64 cbox 0 0
+                                _ = ffi.call2 fn_it_get eit cbox
+                                kp = ffi.read_i64 cbox 0
+                                mut kstr = ""
+                                if kp != 0
+                                  kstr = ffi.read_cstr kp
+                                if kstr == "uris" and (ffi.call1 fn_it_next eit) != 0
+                                  if (ffi.call1 fn_it_type eit) == 118
+                                    vit = ffi.alloc 128
+                                    _ = ffi.call2 fn_it_rec eit vit
+                                    if (ffi.call1 fn_it_type vit) == 97
+                                      ait = ffi.alloc 128
+                                      _ = ffi.call2 fn_it_rec vit ait
+                                      if (ffi.call1 fn_it_type ait) == 115
+                                        ffi.write_i64 cbox 0 0
+                                        _ = ffi.call2 fn_it_get ait cbox
+                                        up = ffi.read_i64 cbox 0
+                                        if up != 0
+                                          picked = uri_to_path (ffi.read_cstr up)
+                                      ffi.free ait
+                                    ffi.free vit
+                              ffi.free eit
+                              if not picked.is_empty
+                                break
+                              _ = ffi.call1 fn_it_next dit
+                            ffi.free dit
+                        ffi.free cbox
+                      ffi.free sit
+                  if fn_msg_unref != 0
+                    _ = ffi.call1 fn_msg_unref smsg
+                  if done
+                    break
+          if fn_conn_close != 0
+            _ = ffi.call1 fn_conn_close conn
+          if fn_conn_unref != 0
+            _ = ffi.call1 fn_conn_unref conn
+        if fn_err_free != 0
+          _ = ffi.call1 fn_err_free err
+        ffi.free err
+  picked
 
 def local_hour -> i64
   mut hr: i64 = 12

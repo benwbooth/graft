@@ -3,7 +3,6 @@
 import encoding
 import ffi
 import fs
-import process
 import string
 
 struct WebClip
@@ -207,43 +206,241 @@ def webclips_profile_hash folder_name:String clips:Array[WebClip] -> String
     acc += "${c.label}=${c.url};"
   (encoding.sha256_hex acc)[0:16]
 
-def webclips_send udid:String usb:bool profile_xml:String -> bool
+def _b64_encode_str s:String -> String
+  mut out = ""
+  n_len = s.length
+  mut i: i64 = 0
+  while i < n_len
+    b0 = str_byte_at s i
+    mut b1: i64 = 0
+    mut b2: i64 = 0
+    mut has1 = false
+    mut has2 = false
+    if i + 1 < n_len
+      b1 = str_byte_at s (i + 1)
+      has1 = true
+    if i + 2 < n_len
+      b2 = str_byte_at s (i + 2)
+      has2 = true
+    v = (b0 << 16) | (b1 << 8) | b2
+    out += _b64_char ((v >> 18) & 63)
+    out += _b64_char ((v >> 12) & 63)
+    if has1
+      out += _b64_char ((v >> 6) & 63)
+    else
+      out += "="
+    if has2
+      out += _b64_char (v & 63)
+    else
+      out += "="
+    i += 3
+  out
+
+def _mcinstall_has_error xml:String -> bool
+  if xml.is_empty or (xml.starts_with "error:")
+    return true
+  if xml.contains "<key>Status</key>"
+    parts = xml.split "<key>Status</key>"
+    if parts.length >= 2
+      s1 = parts[1].split "<string>"
+      if s1.length >= 2
+        s2 = s1[1].split "</string>"
+        if s2.length >= 1 and s2[0].trim == "Error"
+          return true
+  false
+
+## Talks directly to com.apple.mobile.MCInstall over lockdown via libimobiledevice-1.0.so.6 FFI
+## (4-byte big-endian length-prefixed XML/binary plist exchange; zero external CLI dependencies).
+def _mcinstall_call udid:String usb:bool req_xml:String -> String
   if udid.is_empty
+    return "error:no phone udid"
+  mut resp_xml = ""
+  mut err_msg = ""
+  unsafe
+    h_imob = ffi.dlopen "libimobiledevice-1.0.so.6"
+    h_plist = ffi.dlopen "libplist-2.0.so.4"
+    if h_imob == 0 or h_plist == 0
+      err_msg = "libimobiledevice/libplist unavailable"
+    else
+      fn_dev_new = ffi.dlsym h_imob "idevice_new_with_options"
+      fn_dev_free = ffi.dlsym h_imob "idevice_free"
+      fn_ld_new = ffi.dlsym h_imob "lockdownd_client_new_with_handshake"
+      fn_ld_free = ffi.dlsym h_imob "lockdownd_client_free"
+      fn_ld_start = ffi.dlsym h_imob "lockdownd_start_service"
+      fn_ld_sfree = ffi.dlsym h_imob "lockdownd_service_descriptor_free"
+      fn_svc_new = ffi.dlsym h_imob "service_client_new"
+      fn_svc_free = ffi.dlsym h_imob "service_client_free"
+      fn_svc_send = ffi.dlsym h_imob "service_send"
+      fn_svc_recv = ffi.dlsym h_imob "service_receive_with_timeout"
+      fn_pl_from = ffi.dlsym h_plist "plist_from_memory"
+      fn_pl_xml = ffi.dlsym h_plist "plist_to_xml"
+      fn_pl_free = ffi.dlsym h_plist "plist_free"
+      if fn_dev_new == 0 or fn_ld_new == 0 or fn_ld_start == 0 or fn_svc_new == 0 or fn_svc_send == 0 or fn_svc_recv == 0
+        err_msg = "MCInstall service symbols unavailable"
+      else
+        dev_box = ffi.alloc 8
+        ffi.write_i64 dev_box 0 0
+        mut opts: i64 = 2
+        if usb
+          opts = 1
+        rc1 = ffi.call3 fn_dev_new dev_box (ffi.cstr udid) opts
+        dev = ffi.read_i64 dev_box 0
+        if rc1 != 0 or dev == 0
+          err_msg = "could not connect to phone"
+        else
+          ld_box = ffi.alloc 8
+          ffi.write_i64 ld_box 0 0
+          rc2 = ffi.call3 fn_ld_new dev ld_box (ffi.cstr "graft")
+          ld = ffi.read_i64 ld_box 0
+          if rc2 != 0 or ld == 0
+            err_msg = "lockdown handshake failed"
+          else
+            sdesc_box = ffi.alloc 8
+            ffi.write_i64 sdesc_box 0 0
+            rc3 = ffi.call3 fn_ld_start ld (ffi.cstr "com.apple.mobile.MCInstall") sdesc_box
+            sdesc = ffi.read_i64 sdesc_box 0
+            if fn_ld_free != 0
+              _ = ffi.call1 fn_ld_free ld
+            if rc3 != 0 or sdesc == 0
+              err_msg = "failed to start MCInstall service"
+            else
+              svc_box = ffi.alloc 8
+              ffi.write_i64 svc_box 0 0
+              rc4 = ffi.call3 fn_svc_new dev sdesc svc_box
+              svc = ffi.read_i64 svc_box 0
+              if fn_ld_sfree != 0
+                _ = ffi.call1 fn_ld_sfree sdesc
+              if rc4 != 0 or svc == 0
+                err_msg = "service_client_new failed"
+              else
+                ## Send 4-byte big-endian length + XML plist
+                rlen = req_xml.length
+                total = 4 + rlen
+                sbuf = ffi.alloc total
+                ffi.write_u8 sbuf 0 ((rlen >> 24) & 255)
+                ffi.write_u8 sbuf 1 ((rlen >> 16) & 255)
+                ffi.write_u8 sbuf 2 ((rlen >> 8) & 255)
+                ffi.write_u8 sbuf 3 (rlen & 255)
+                mut wi: i64 = 0
+                while wi < rlen
+                  ffi.write_u8 sbuf (4 + wi) (str_byte_at req_xml wi)
+                  wi += 1
+                sent_box = ffi.alloc 8
+                mut soff: i64 = 0
+                mut send_ok = true
+                while soff < total
+                  ffi.write_i64 sent_box 0 0
+                  sr = ffi.call4 fn_svc_send svc (sbuf + soff) (total - soff) sent_box
+                  ns = (ffi.read_i64 sent_box 0) & 4294967295
+                  if sr != 0 or ns <= 0
+                    send_ok = false
+                    break
+                  soff += ns
+                ffi.free sbuf
+                if not send_ok
+                  err_msg = "MCInstall send failed"
+                else
+                  ## Receive 4-byte big-endian response length
+                  hdr = ffi.alloc 4
+                  mut hoff: i64 = 0
+                  mut hdr_ok = true
+                  while hoff < 4
+                    ffi.write_i64 sent_box 0 0
+                    rr = ffi.call5 fn_svc_recv svc (hdr + hoff) (4 - hoff) sent_box 30000
+                    nr = (ffi.read_i64 sent_box 0) & 4294967295
+                    if rr != 0 or nr <= 0
+                      hdr_ok = false
+                      break
+                    hoff += nr
+                  if not hdr_ok
+                    err_msg = "MCInstall header receive failed"
+                  else
+                    resp_len = ((ffi.read_u8 hdr 0) << 24) | ((ffi.read_u8 hdr 1) << 16) | ((ffi.read_u8 hdr 2) << 8) | (ffi.read_u8 hdr 3)
+                    if resp_len <= 0 or resp_len > 67108864
+                      err_msg = "MCInstall invalid response length"
+                    else
+                      rbuf = ffi.alloc (resp_len + 1)
+                      ffi.write_u8 rbuf resp_len 0
+                      mut roff: i64 = 0
+                      mut body_ok = true
+                      while roff < resp_len
+                        ffi.write_i64 sent_box 0 0
+                        rr2 = ffi.call5 fn_svc_recv svc (rbuf + roff) (resp_len - roff) sent_box 30000
+                        nr2 = (ffi.read_i64 sent_box 0) & 4294967295
+                        if rr2 != 0 or nr2 <= 0
+                          body_ok = false
+                          break
+                        roff += nr2
+                      if not body_ok
+                        err_msg = "MCInstall body receive failed"
+                      else
+                        mut converted = false
+                        if fn_pl_from != 0 and fn_pl_xml != 0
+                          pl_box = ffi.alloc 8
+                          ffi.write_i64 pl_box 0 0
+                          _ = ffi.call3 fn_pl_from rbuf resp_len pl_box
+                          pl = ffi.read_i64 pl_box 0
+                          if pl != 0
+                            xml_box = ffi.alloc 8
+                            xlen_box = ffi.alloc 8
+                            ffi.write_i64 xml_box 0 0
+                            ffi.write_i64 xlen_box 0 0
+                            _ = ffi.call3 fn_pl_xml pl xml_box xlen_box
+                            xml_ptr = ffi.read_i64 xml_box 0
+                            if xml_ptr != 0
+                              resp_xml = ffi.read_cstr xml_ptr
+                              ffi.free xml_ptr
+                              converted = true
+                            ffi.free xlen_box
+                            ffi.free xml_box
+                            if fn_pl_free != 0
+                              _ = ffi.call1 fn_pl_free pl
+                          ffi.free pl_box
+                        if not converted
+                          resp_xml = ffi.read_cstr rbuf
+                      ffi.free rbuf
+                  ffi.free hdr
+                ffi.free sent_box
+                if fn_svc_free != 0
+                  _ = ffi.call1 fn_svc_free svc
+              ffi.free svc_box
+            ffi.free sdesc_box
+          ffi.free ld_box
+          if fn_dev_free != 0
+            _ = ffi.call1 fn_dev_free dev
+        ffi.free dev_box
+  if not err_msg.is_empty
+    return "error:${err_msg}"
+  resp_xml
+
+def webclips_send udid:String usb:bool profile_xml:String -> bool
+  if udid.is_empty or profile_xml.is_empty
     return false
-  tmp = "/tmp/graft_webclips_${udid}.mobileconfig"
-  _ = fs.write_text tmp profile_xml
-  mut args: Array[String] = ["install_profile", "-u", udid]
-  if not usb
-    args.push "-n"
-  args.push tmp
-  r = process.run_cmd "cfg" args
-  _ = fs.remove_file tmp
-  not r.is_err
+  b64 = _b64_encode_str profile_xml
+  req = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>RequestType</key><string>InstallProfile</string><key>Payload</key><data>${b64}</data></dict></plist>"
+  resp = _mcinstall_call udid usb req
+  not (_mcinstall_has_error resp)
 
 def webclips_is_installed udid:String usb:bool -> bool
   if udid.is_empty
     return false
-  mut args: Array[String] = ["list_profiles", "-u", udid]
-  if not usb
-    args.push "-n"
-  r = process.run_cmd "cfg" args
-  if not r.is_err
-    out = (r ?? "")
-    if out.contains webclips_profile_id
-      return true
-  false
+  req = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>RequestType</key><string>GetProfileList</string></dict></plist>"
+  resp = _mcinstall_call udid usb req
+  if _mcinstall_has_error resp
+    return false
+  resp.contains webclips_profile_id
 
 def webclips_remove udid:String usb:bool -> bool
   if udid.is_empty
     return false
   if not (webclips_is_installed udid usb)
     return true
-  mut args: Array[String] = ["remove_profile", "-u", udid]
-  if not usb
-    args.push "-n"
-  args.push webclips_profile_id
-  r = process.run_cmd "cfg" args
-  not r.is_err
+  pid = webclips_profile_id
+  id_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>PayloadType</key><string>Configuration</string><key>PayloadIdentifier</key><string>${pid}</string><key>PayloadUUID</key><string>${webclips_stable_uuid pid}</string><key>PayloadVersion</key><integer>1</integer></dict></plist>"
+  b64 = _b64_encode_str id_xml
+  req = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>RequestType</key><string>RemoveProfile</string><key>ProfileIdentifier</key><data>${b64}</data></dict></plist>"
+  resp = _mcinstall_call udid usb req
+  not (_mcinstall_has_error resp)
 
 ## Queries the phone's Home Screen icon layout via SpringBoardServices (libimobiledevice sbservices_get_icon_state).
 ## Returns the XML plist on success, or "error:<reason>" on failure.

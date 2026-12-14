@@ -702,6 +702,70 @@ def _run_interactive_tests -> i64
     print "FAIL: _engine_cfg_sig did not change on wifi/project mutation"
     failed += 1
 
+  ## 19. uri_to_path percent-decoding for XDG Portal FileChooser URIs
+  u_dec = core_lib.uri_to_path "file:///home/ben/My%20Projects/acorn%2B1"
+  if u_dec == "/home/ben/My Projects/acorn+1"
+    passed += 1
+  else
+    print "FAIL: uri_to_path got '${u_dec}'"
+    failed += 1
+
+  ## 20. xtool_sources resolves .graft-watch entries via libc realpath(3) FFI
+  rp_base = "/tmp/graft_test_rp"
+  _ = fs.mkdir_p "${rp_base}/sub/inner"
+  _ = fs.write_text "${rp_base}/sub/.graft-watch" "../sub/inner\n"
+  srcs = core_xtool.xtool_sources "${rp_base}/sub"
+  _ = process.run_sh "rm -rf '${rp_base}'"
+  if srcs.length == 2 and srcs[1] == "${rp_base}/sub/inner"
+    passed += 1
+  else
+    print "FAIL: xtool_sources realpath FFI failed (len=${srcs.length})"
+    failed += 1
+
+  ## 21. dispatch_async('cfg:auto') triggers consider_auto_jobs on already-connected phones
+  mut actl2 = controller.new
+  actl2.is_testing = true
+  actl2.config.automatic = false
+  actl2.config.refresh_after_hours = 120
+  a_due2 = AppInstall {
+    project: "/tmp/autoapp2", name: "AutoApp2", enabled: true, globally_enabled: true, phone_on: true, allowed: true,
+    installed_at: 0, installed_build: "", build_id: "b1", up_to_date: false,
+    last_attempt: 0, last_attempt_text: "", last_attempt_build: "", last_error: "", last_error_kind: "",
+    reminded_at: 0, expires_at: 0, pct_remaining: 0, expired: false, hours_left: -1,
+    installing: false, removing: false, queued: false, status_line: "", sub_line: "",
+  }
+  actl2.phones = [Phone {
+    udid: "AUTO2-UDID", name: "Auto2 iPhone", connected: true, via: "usb", wifi_enabled: false,
+    webclips_installed: false, webclips_sent: "", webclips_gathered: "", off: [], webclips_off: [],
+    apps: [a_due2], webclips: [],
+  }]
+  aw2: Channel[String] = channel ()
+  bridge.dispatch_async actl2 "cfg:auto" aw2
+  aj_auto = aw2.try_recv ?? ""
+  if actl2.config.automatic and (aj_auto.starts_with "install|0|0|")
+    passed += 1
+  else
+    print "FAIL: cfg:auto toggle did not trigger consider_auto_jobs (auto=${actl2.config.automatic}, job='${aj_auto}')"
+    failed += 1
+
+  ## 22. dispatch_async('cfg:webclips') off triggers webclips_remove on already-connected phones
+  mut wctl2 = controller.new
+  wctl2.is_testing = true
+  wctl2.config.webclips = true
+  wctl2.phones = [Phone {
+    udid: "WC2-UDID", name: "WC2 iPhone", connected: true, via: "usb", wifi_enabled: false,
+    webclips_installed: true, webclips_sent: "deadbeef", webclips_gathered: "deadbeef", off: [], webclips_off: [],
+    apps: [], webclips: [],
+  }]
+  ww2: Channel[String] = channel ()
+  bridge.dispatch_async wctl2 "cfg:webclips" ww2
+  wj_off = ww2.try_recv ?? ""
+  if (not wctl2.config.webclips) and wj_off == "webclips_remove|0|WC2-UDID|1"
+    passed += 1
+  else
+    print "FAIL: cfg:webclips toggle did not emit webclips_remove (wc=${wctl2.config.webclips}, job='${wj_off}')"
+    failed += 1
+
   print "INTERACTIVE_TESTS: passed=${passed} failed=${failed}"
   if failed > 0
     return 1
