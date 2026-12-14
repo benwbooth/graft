@@ -84,7 +84,10 @@ def phone_card ph:Phone pi:i64 ctl:GraftController th:GraftTheme -> El
           bar_fg = th.caution
         card_children.push (ui.MeterBar spec="${pval}:${bar_fg.r},${bar_fg.g},${bar_fg.b}" height=6 bg=th.progress_track fg=bar_fg)
 
-      card_children.push (ui.WrapLabel text=app.sub_line size=12 fg=th.fg_muted)
+      mut sub_txt = app.sub_line
+      if app.installing
+        sub_txt = controller.format_installing_sub ctl.stage ctl.percent
+      card_children.push (ui.WrapLabel text=sub_txt size=12 fg=th.fg_muted)
 
       off = not app.enabled
       err_matches_mode = off == (app.last_error_kind == "remove")

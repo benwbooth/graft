@@ -156,18 +156,46 @@ def run inout ctl:GraftController args:Array[String] -> i64
       nb = core_wifi.find_netmuxd
       if not nb.is_empty
         _ = core_wifi.spawn_netmuxd nb
+    work_ch: Channel[String] = channel ()
+    job_ch: Channel[String] = channel ()
+    worker_t = controller.start_worker work_ch job_ch
+    mut last_ids: Array[String] = []
+    for p in ctl.config.projects
+      last_ids.push (core_xtool.xtool_build_id p)
     print "graft-ben watch: usbmuxd=${ctl.usbmux_ok}, watching ${ctl.config.projects.length} project(s)..."
+    mut printed_logs: i64 = ctl.log_lines.length
     mut ticks: i64 = 0
     while true
-      changed = controller.poll_once ctl
+      while true
+        jev = job_ch.try_recv ?? ""
+        if jev.is_empty
+          break
+        _ = controller.apply_job_event_with_jobs ctl jev work_ch
+      changed = controller.poll_once_with_jobs ctl work_ch
       if changed
         print "usbmuxd=${ctl.usbmux_ok} attached=${ctl.attached_count}"
       if ctl.attached_count > 0
-        _ = controller.auto_sync_connected_sync ctl ""
+        _ = controller.auto_sync_connected_async ctl "" "" work_ch
+      if (ticks % 2) == 0
+        mut idx: i64 = 0
+        while idx < ctl.config.projects.length and idx < last_ids.length
+          proj = ctl.config.projects[idx]
+          cur_id = core_xtool.xtool_build_id proj
+          if (not cur_id.is_empty) and cur_id != last_ids[idx]
+            last_ids.set idx cur_id
+            controller.append_log ctl "Project changed: ${core_lib.app_name_from_path proj} (${cur_id})"
+            if ctl.attached_count > 0
+              _ = controller.auto_sync_connected_async ctl "" proj work_ch
+          idx += 1
       if (ticks % 60) == 0
         controller.check_expiry_reminders ctl
+      while printed_logs < ctl.log_lines.length
+        print ctl.log_lines[printed_logs]
+        printed_logs += 1
       _sleep_ms 1000
       ticks += 1
+    work_ch.send "__QUIT__"
+    _ = worker_t
     return 0
   elif cmd == "install"
     mut only = ""

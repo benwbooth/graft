@@ -109,6 +109,7 @@ def _sync_attached_into_phones inout phones:Array[Phone] devs:Array[AttachedDevi
   mut pi: i64 = 0
   while pi < phones.length
     mut ph = phones[pi]
+    prev_conn = ph.connected
     ph.connected = false
     ph.via = ""
     for d in devs
@@ -123,6 +124,13 @@ def _sync_attached_into_phones inout phones:Array[Phone] devs:Array[AttachedDevi
         elif cfg.wifi and (not ph.connected)
           ph.connected = true
           ph.via = "wifi"
+    if ph.connected != prev_conn
+      mut ai: i64 = 0
+      while ai < ph.apps.length
+        mut app = ph.apps[ai]
+        _recompute_app_lines app ph.name ph.connected
+        ph.apps.set ai app
+        ai += 1
     phones.set pi ph
     pi += 1
   if allow_discovery
@@ -151,6 +159,15 @@ def _check_netmuxd_ok -> bool
   if not (fs.path_exists sock)
     return false
   not (core_usbmux.usbmux_request_list_xml sock).is_empty
+
+def format_installing_sub stage:String percent:i64 -> String
+  mut st = stage
+  if st.is_empty
+    st = "Starting"
+  mut pct_part = ""
+  if percent > 0
+    pct_part = " · ${percent}%"
+  "${st}${pct_part} · keep the phone plugged in"
 
 def _recompute_app_lines inout app:AppInstall ph_name:String ph_connected:bool -> ()
   now_t = core_lib.now_secs
@@ -346,6 +363,9 @@ def start_worker work_rx:Channel[String] job_tx:Channel[String] -> Task[()]
           usb = parts[6] == "1"
           sock = parts[7]
           bid = core_xtool.xtool_build_id proj
+          app_name = core_lib.app_name_from_path proj
+          logs_dir = path_join core_lib.graft_state_dir "logs"
+          log_path = core_xtool.xtool_install_log_path logs_dir app_name core_lib.now_secs
           prog_ch: Channel[String] = channel ()
           t_fwd = spawn fn () -> ()
             while true
@@ -354,7 +374,7 @@ def start_worker work_rx:Channel[String] job_tx:Channel[String] -> Task[()]
                 break
               job_tx.send m
               ui.wake_ui
-          res = core_xtool.xtool_install_with_progress proj bcfg udid usb sock prog_ch
+          res = core_xtool.xtool_install_with_progress proj bcfg udid usb sock prog_ch log_path
           prog_ch.send "__DONE__"
           _ = t_fwd
           mut ok_s = "0"
@@ -855,6 +875,22 @@ def apply_job_event inout ctl:GraftController ev:String -> bool
     if parts.length >= 2
       ctl.stage = parts[0]
       ctl.percent = parts[1].to_i64 ?? ctl.percent
+      sub = format_installing_sub ctl.stage ctl.percent
+      mut pi: i64 = 0
+      while pi < ctl.phones.length
+        mut ph = ctl.phones[pi]
+        mut ph_dirty = false
+        mut ai: i64 = 0
+        while ai < ph.apps.length
+          mut app = ph.apps[ai]
+          if app.installing
+            app.sub_line = sub
+            ph.apps.set ai app
+            ph_dirty = true
+          ai += 1
+        if ph_dirty
+          ctl.phones.set pi ph
+        pi += 1
       return true
     return false
   if ev.starts_with "log:"
@@ -1068,7 +1104,11 @@ def install_now_on inout ctl:GraftController only_udid:String only_project:Strin
             app.installing = true
             append_log ctl "Installing ${app.name} on ${ph.name}..."
             bid = core_xtool.xtool_build_id app.project
-            res = core_xtool.xtool_install app.project ctl.build_config d.udid d.via_usb sock
+            mut log_path = ""
+            if not ctl.is_testing
+              logs_dir = path_join core_lib.graft_state_dir "logs"
+              log_path = core_xtool.xtool_install_log_path logs_dir app.name core_lib.now_secs
+            res = core_xtool.xtool_install app.project ctl.build_config d.udid d.via_usb sock log_path
             now_t = core_lib.now_secs
             app.installing = false
             app.last_attempt = now_t
@@ -1184,23 +1224,36 @@ def check_expiry_reminders inout ctl:GraftController -> ()
   if changed
     save_phones ctl
 
-def poll_once inout ctl:GraftController -> bool
+def _phones_conn_sig phones:Array[Phone] -> String
+  mut s = ""
+  for ph in phones
+    s = "${s}${ph.udid}:${ph.connected}:${ph.via}|"
+  s
+
+def poll_with_devs inout ctl:GraftController devs:Array[AttachedDevice] mux_ok:bool nm_ok:bool -> bool
   prev_count = ctl.attached_count
   prev_mux = ctl.usbmux_ok
   prev_nm = ctl.netmuxd_ok
-  devs = core_usbmux.usbmux_list_devices
-  ctl.usbmux_ok = core_usbmux.usbmux_available
-  ctl.netmuxd_ok = _check_netmuxd_ok
+  prev_sig = _phones_conn_sig ctl.phones
+  ctl.usbmux_ok = mux_ok
+  ctl.netmuxd_ok = nm_ok
   ctl.attached_count = devs.length
   discovered = _sync_attached_into_phones ctl.phones devs ctl.config (not ctl.is_testing)
   if discovered
     _apply_build_ids ctl.phones ctl.config.projects
     save_phones ctl
     append_log ctl "Discovered new iPhone (${ctl.phones.length} total)."
-  if discovered or ctl.attached_count != prev_count or ctl.usbmux_ok != prev_mux or ctl.netmuxd_ok != prev_nm
+  cur_sig = _phones_conn_sig ctl.phones
+  if discovered or cur_sig != prev_sig or ctl.attached_count != prev_count or ctl.usbmux_ok != prev_mux or ctl.netmuxd_ok != prev_nm
     append_log ctl "usbmuxd=${ctl.usbmux_ok}, attached=${ctl.attached_count}"
     return true
   false
+
+def poll_once inout ctl:GraftController -> bool
+  devs = core_usbmux.usbmux_list_devices
+  mux_ok = core_usbmux.usbmux_available
+  nm_ok = _check_netmuxd_ok
+  poll_with_devs ctl devs mux_ok nm_ok
 
 def poll_once_with_jobs inout ctl:GraftController work_tx:Channel[String] -> bool
   changed = poll_once ctl

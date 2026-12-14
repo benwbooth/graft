@@ -168,7 +168,28 @@ def xtool_classify_failure output:Array[String] asked:String -> XtoolResult
     kind = "device"
   XtoolResult { ok: false, when_closed: false, failure_kind: kind, message: last_err }
 
-def xtool_install_with_progress project_dir:String configuration:String udid:String usb:bool sock_path:String progress_tx:Channel[String] -> XtoolResult
+def xtool_log_slug name:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < name.length
+    b = str_byte_at name i
+    if (b >= 48 and b <= 57) or (b >= 97 and b <= 122)
+      out = "${out}${str_from_byte b}"
+    elif b >= 65 and b <= 90
+      out = "${out}${str_from_byte (b + 32)}"
+    else
+      out = "${out}-"
+    i += 1
+  if out.is_empty
+    return "app"
+  out
+
+def xtool_install_log_path logs_dir:String app_name:String ts:i64 -> String
+  _ = fs.mkdir_p logs_dir
+  slug = xtool_log_slug app_name
+  path_join logs_dir "${ts}-${slug}.log"
+
+def xtool_install_with_progress project_dir:String configuration:String udid:String usb:bool sock_path:String progress_tx:Channel[String] log_path:String="" -> XtoolResult
   mut conn_flag = "--network"
   if usb
     conn_flag = "--usb"
@@ -185,8 +206,17 @@ def xtool_install_with_progress project_dir:String configuration:String udid:Str
     fn_popen = ffi.dlsym h "popen"
     fn_fgets = ffi.dlsym h "fgets"
     fn_pclose = ffi.dlsym h "pclose"
+    fn_fopen = ffi.dlsym h "fopen"
+    fn_fputs = ffi.dlsym h "fputs"
+    fn_fflush = ffi.dlsym h "fflush"
+    fn_fclose = ffi.dlsym h "fclose"
+    mut log_fp: i64 = 0
+    if (not log_path.is_empty) and fn_fopen != 0
+      log_fp = ffi.call2 fn_fopen (ffi.cstr log_path) (ffi.cstr "w")
     fp = ffi.call2 fn_popen (ffi.cstr sh_cmd) (ffi.cstr "r")
     if fp == 0
+      if log_fp != 0 and fn_fclose != 0
+        _ = ffi.call1 fn_fclose log_fp
       return XtoolResult { ok: false, when_closed: false, failure_kind: "other", message: "failed to spawn xtool" }
     buf = ffi.alloc 4096
     while true
@@ -209,9 +239,15 @@ def xtool_install_with_progress project_dir:String configuration:String udid:Str
         if (parsed.text.contains "(yes/no)") or (parsed.text.ends_with "?")
           asked = parsed.text
         lines.push parsed.text
+        if log_fp != 0 and fn_fputs != 0
+          _ = ffi.call2 fn_fputs (ffi.cstr "${parsed.text}\n") log_fp
+          if fn_fflush != 0
+            _ = ffi.call1 fn_fflush log_fp
         progress_tx.send "log:${parsed.text}"
     ffi.free buf
     exit_status = ffi.call1 fn_pclose fp
+    if log_fp != 0 and fn_fclose != 0
+      _ = ffi.call1 fn_fclose log_fp
   if exit_status != 0
     if install_pct >= 90
       return XtoolResult { ok: true, when_closed: true, failure_kind: "", message: "" }
@@ -222,18 +258,18 @@ def xtool_install_with_progress project_dir:String configuration:String udid:Str
     return XtoolResult { ok: false, when_closed: false, failure_kind: "other", message: "xtool finished without the phone confirming the install" }
   xtool_classify_failure lines asked
 
-def xtool_install project_dir:String configuration:String udid:String usb:bool sock_path:String -> XtoolResult
+def xtool_install project_dir:String configuration:String udid:String usb:bool sock_path:String log_path:String="" -> XtoolResult
   mut conn_flag = "--network"
   if usb
     conn_flag = "--usb"
   xcmd = xtool_command project_dir
   inner = "cd ${shell_quote project_dir} && PWD=${shell_quote project_dir} TERM=dumb USBMUXD_SOCKET_ADDRESS=UNIX:${shell_quote sock_path} ${xcmd} dev run --configuration ${shell_quote configuration} ${conn_flag} --udid ${shell_quote udid}"
-  log_file = "/tmp/graft_xtool_${udid}.log"
-  _ = fs.remove_file log_file
-  sh_cmd = "printf 'no\\n' | timeout 300s script -q -e -c ${shell_quote inner} /dev/null > ${shell_quote log_file} 2>&1"
+  tmp_log = "/tmp/graft_xtool_${udid}.log"
+  _ = fs.remove_file tmp_log
+  sh_cmd = "printf 'no\\n' | timeout 300s script -q -e -c ${shell_quote inner} /dev/null > ${shell_quote tmp_log} 2>&1"
   res = process.run_sh sh_cmd
-  raw = (fs.read_text log_file) ?? ""
-  _ = fs.remove_file log_file
+  raw = (fs.read_text tmp_log) ?? ""
+  _ = fs.remove_file tmp_log
   mut lines: Array[String] = []
   mut installed = false
   mut install_pct: i64 = 0
@@ -253,6 +289,11 @@ def xtool_install project_dir:String configuration:String udid:String usb:bool s
       if (parsed.text.contains "(yes/no)") or (parsed.text.ends_with "?")
         asked = parsed.text
       lines.push parsed.text
+  if not log_path.is_empty
+    mut body = string.join lines "\n"
+    if not body.is_empty
+      body = "${body}\n"
+    _ = fs.write_text log_path body
   if res.is_err
     if install_pct >= 90
       return XtoolResult { ok: true, when_closed: true, failure_kind: "", message: "" }

@@ -9,6 +9,7 @@ import process
 import string
 import ui
 import core_lib
+import core_usbmux
 import core_webclips
 import core_wifi
 import core_xtool
@@ -81,9 +82,24 @@ def _hand_over msg:String -> bool
   net.unix_close fd
   true
 
-def _start_background_engine ctl:GraftController notify_ch:Channel[String] stop_ch:Channel[String] -> Task[()]
-  cfg_wifi = ctl.config.wifi
-  projects = ctl.config.projects
+def _engine_cfg_sig ctl:GraftController -> String
+  mut w = "0"
+  if ctl.config.wifi
+    w = "1"
+  "${w}|${string.join ctl.config.projects "\n"}"
+
+def _push_engine_config ctl:GraftController engine_ch:Channel[String] -> ()
+  mut w = "0"
+  if ctl.config.wifi
+    w = "1"
+  engine_ch.send "wifi:${w}"
+  engine_ch.send "projects:${string.join ctl.config.projects "\n"}"
+
+def _start_background_engine ctl:GraftController notify_ch:Channel[String] engine_ch:Channel[String] stop_ch:Channel[String] -> Task[()]
+  mut cfg_wifi = ctl.config.wifi
+  mut projects: Array[String] = []
+  for p in ctl.config.projects
+    projects.push p
   spawn fn () -> ()
     if cfg_wifi
       nb = core_wifi.find_netmuxd
@@ -97,8 +113,48 @@ def _start_background_engine ctl:GraftController notify_ch:Channel[String] stop_
     while true
       if not (stop_ch.try_recv ?? "").is_empty
         break
-      _sleep_ms 3000
-      if not (stop_ch.try_recv ?? "").is_empty
+      mut slice: i64 = 0
+      mut stopped = false
+      while slice < 15
+        if not (stop_ch.try_recv ?? "").is_empty
+          stopped = true
+          break
+        while true
+          cmsg = engine_ch.try_recv ?? ""
+          if cmsg.is_empty
+            break
+          if cmsg == "wifi:1"
+            cfg_wifi = true
+            nb = core_wifi.find_netmuxd
+            if not nb.is_empty
+              _ = core_wifi.spawn_netmuxd nb
+            notify_ch.send "poll"
+            ui.wake_ui
+          elif cmsg == "wifi:0"
+            cfg_wifi = false
+          elif cmsg.starts_with "projects:"
+            rest = cmsg[9:]
+            mut new_projs: Array[String] = []
+            mut new_ids: Array[String] = []
+            if not rest.is_empty
+              for np in rest.split "\n"
+                if not np.is_empty
+                  new_projs.push np
+                  mut found_id = ""
+                  mut oi: i64 = 0
+                  while oi < projects.length
+                    if projects[oi] == np and oi < last_ids.length
+                      found_id = last_ids[oi]
+                      break
+                    oi += 1
+                  if found_id.is_empty
+                    found_id = core_xtool.xtool_build_id np
+                  new_ids.push found_id
+            projects = new_projs
+            last_ids = new_ids
+        _sleep_ms 200
+        slice += 1
+      if stopped
         break
       ticks += 1
       notify_ch.send "poll"
@@ -529,6 +585,123 @@ def _run_interactive_tests -> i64
     print "FAIL: webclips sync state machine failed (s1=${wc_s1} s2=${wc_s2} s3=${wc_s3} s4=${wc_s4} s5=${wc_s5} s6=${wc_s6})"
     failed += 1
 
+  ## 14. usbmux_parse_device_list: USB + Network devices never bleed ConnectionType across entries
+  xml_multi = "<plist><dict><key>DeviceList</key><array><dict><key>DeviceID</key><integer>1</integer><key>Properties</key><dict><key>ConnectionType</key><string>USB</string><key>SerialNumber</key><string>UDID-USB-1</string></dict></dict><dict><key>DeviceID</key><integer>2</integer><key>Properties</key><dict><key>ConnectionType</key><string>Network</string><key>SerialNumber</key><string>UDID-WIFI-2</string></dict></dict><dict><key>DeviceID</key><integer>3</integer><key>Properties</key><dict><key>SerialNumber</key><string>UDID-WIFI-3</string><key>ConnectionType</key><string>Network</string></dict></dict></array></dict></plist>"
+  parsed_devs = core_usbmux.usbmux_parse_device_list xml_multi
+  if parsed_devs.length == 3 and parsed_devs[0].udid == "UDID-USB-1" and parsed_devs[0].via_usb and parsed_devs[1].udid == "UDID-WIFI-2" and (not parsed_devs[1].via_usb) and parsed_devs[2].udid == "UDID-WIFI-3" and (not parsed_devs[2].via_usb)
+    passed += 1
+  else
+    print "FAIL: usbmux_parse_device_list bleed/parse error (len=${parsed_devs.length})"
+    failed += 1
+
+  ## 15. Live install progress updates app.sub_line and main_window UI tree dynamically
+  mut pctl = controller.new
+  pctl.is_testing = true
+  pctl.running = true
+  pctl.stage = "Building"
+  pctl.percent = 0
+  p_app = AppInstall {
+    project: "/tmp/progapp", name: "ProgApp", enabled: true, globally_enabled: true, phone_on: true, allowed: true,
+    installed_at: 0, installed_build: "", build_id: "b1", up_to_date: false,
+    last_attempt: 0, last_attempt_text: "", last_attempt_build: "", last_error: "", last_error_kind: "",
+    reminded_at: 0, expires_at: 0, pct_remaining: 0, expired: false, hours_left: -1,
+    installing: true, removing: false, queued: false, status_line: "Installing ProgApp…", sub_line: "Starting · keep the phone plugged in",
+  }
+  pctl.phones = [Phone {
+    udid: "PROG-UDID", name: "Prog iPhone", connected: true, via: "usb", wifi_enabled: false,
+    webclips_installed: false, webclips_sent: "", webclips_gathered: "", off: [], webclips_off: [],
+    apps: [p_app], webclips: [],
+  }]
+  _ = controller.apply_job_event pctl "progress:Installing:64"
+  t_prog = ui_main_window.render pctl 560 760 0
+  mut saw_prog_node = false
+  for nd in t_prog.nodes
+    if nd.text == "Installing · 64% · keep the phone plugged in"
+      saw_prog_node = true
+      break
+  if pctl.phones[0].apps[0].sub_line == "Installing · 64% · keep the phone plugged in" and saw_prog_node
+    passed += 1
+  else
+    print "FAIL: live install progress subtitle failed (sub='${pctl.phones[0].apps[0].sub_line}', node=${saw_prog_node})"
+    failed += 1
+
+  ## 16. poll_with_devs: plug/unplug recomputes app.sub_line, USB<->Wi-Fi and 1-for-1 swap return true
+  mut sctl = controller.new
+  sctl.is_testing = true
+  sctl.config.wifi = true
+  sctl.usbmux_ok = true
+  sctl.netmuxd_ok = true
+  sctl.attached_count = 0
+  s_app1 = AppInstall {
+    project: "/tmp/swapapp", name: "SwapApp", enabled: true, globally_enabled: true, phone_on: true, allowed: true,
+    installed_at: 0, installed_build: "", build_id: "b1", up_to_date: false,
+    last_attempt: 0, last_attempt_text: "", last_attempt_build: "", last_error: "", last_error_kind: "",
+    reminded_at: 0, expires_at: 0, pct_remaining: 0, expired: false, hours_left: -1,
+    installing: false, removing: false, queued: false, status_line: "SwapApp isn't installed yet", sub_line: "Plug it in to install.",
+  }
+  s_app2 = AppInstall {
+    project: "/tmp/swapapp", name: "SwapApp", enabled: true, globally_enabled: true, phone_on: true, allowed: true,
+    installed_at: 0, installed_build: "", build_id: "b1", up_to_date: false,
+    last_attempt: 0, last_attempt_text: "", last_attempt_build: "", last_error: "", last_error_kind: "",
+    reminded_at: 0, expires_at: 0, pct_remaining: 0, expired: false, hours_left: -1,
+    installing: false, removing: false, queued: false, status_line: "SwapApp isn't installed yet", sub_line: "Plug it in to install.",
+  }
+  sctl.phones = [
+    Phone { udid: "SWAP-A", name: "Phone A", connected: false, via: "", wifi_enabled: true, webclips_installed: false, webclips_sent: "", webclips_gathered: "", off: [], webclips_off: [], apps: [s_app1], webclips: [] },
+    Phone { udid: "SWAP-B", name: "Phone B", connected: false, via: "", wifi_enabled: true, webclips_installed: false, webclips_sent: "", webclips_gathered: "", off: [], webclips_off: [], apps: [s_app2], webclips: [] }
+  ]
+  ## Plug in Phone A via USB -> sub_line must update
+  ch1 = controller.poll_with_devs sctl [AttachedDevice { udid: "SWAP-A", via_usb: true }] true true
+  sub_a_plug = sctl.phones[0].apps[0].sub_line
+  ## Transition Phone A USB -> Wi-Fi (same attached_count == 1) -> must return true
+  ch2 = controller.poll_with_devs sctl [AttachedDevice { udid: "SWAP-A", via_usb: false }] true true
+  via_a_wifi = sctl.phones[0].via
+  ## 1-for-1 swap: Phone A out, Phone B in via USB (same attached_count == 1) -> must return true & update both sub_lines
+  ch3 = controller.poll_with_devs sctl [AttachedDevice { udid: "SWAP-B", via_usb: true }] true true
+  sub_a_unplug = sctl.phones[0].apps[0].sub_line
+  sub_b_plug = sctl.phones[1].apps[0].sub_line
+  ## Steady state -> must return false
+  ch4 = controller.poll_with_devs sctl [AttachedDevice { udid: "SWAP-B", via_usb: true }] true true
+  if ch1 and ch2 and ch3 and (not ch4) and (sub_a_plug.contains "Choose Install") and via_a_wifi == "wifi" and (sub_a_unplug.contains "Plug it in") and (sub_b_plug.contains "Choose Install")
+    passed += 1
+  else
+    print "FAIL: poll_with_devs sync failed (ch1=${ch1} ch2=${ch2} ch3=${ch3} ch4=${ch4} via=${via_a_wifi} a1='${sub_a_plug}' a2='${sub_a_unplug}' b='${sub_b_plug}')"
+    failed += 1
+
+  ## 17. Per-install log file creation & xtool_install_with_progress streaming log write
+  tmp_proj = "/tmp/graft_test_log_proj"
+  tmp_logs = "/tmp/graft_test_logs"
+  _ = fs.mkdir_p "${tmp_proj}/scripts"
+  _ = fs.write_text "${tmp_proj}/scripts/xtool" "#!/bin/sh\necho 'Building My App...'\necho '[Installing] 50%'\necho '[Installing] 100%'\necho 'Done installing'\n"
+  _ = process.run_sh "chmod +x '${tmp_proj}/scripts/xtool'"
+  lp = core_xtool.xtool_install_log_path tmp_logs "My App!" 1700000001
+  p_tx: Channel[String] = channel ()
+  xres = core_xtool.xtool_install_with_progress tmp_proj "release" "TEST-UDID" true "/var/run/usbmuxd" p_tx lp
+  lcontent = (fs.read_text lp) ?? ""
+  _ = fs.remove_file lp
+  _ = process.run_sh "rm -rf '${tmp_proj}' '${tmp_logs}'"
+  if xres.ok and (lp.ends_with "/1700000001-my-app-.log") and (lcontent.contains "Building My App...") and (lcontent.contains "Done installing")
+    passed += 1
+  else
+    print "FAIL: per-install log file test failed (ok=${xres.ok}, lp='${lp}', content='${lcontent}')"
+    failed += 1
+
+  ## 18. _engine_cfg_sig detects Wi-Fi toggle and project add/remove
+  mut ectl = controller.new
+  ectl.is_testing = true
+  ectl.config.wifi = false
+  ectl.config.projects = ["/tmp/p1"]
+  esig0 = _engine_cfg_sig ectl
+  ectl.config.wifi = true
+  esig1 = _engine_cfg_sig ectl
+  ectl.config.projects.push "/tmp/p2"
+  esig2 = _engine_cfg_sig ectl
+  if esig0 != esig1 and esig1 != esig2
+    passed += 1
+  else
+    print "FAIL: _engine_cfg_sig did not change on wifi/project mutation"
+    failed += 1
+
   print "INTERACTIVE_TESTS: passed=${passed} failed=${failed}"
   if failed > 0
     return 1
@@ -557,7 +730,7 @@ def _drain_notify_event inout ctl:GraftController kind:String work_ch:Channel[St
     controller.check_expiry_reminders ctl
   false
 
-def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch:Channel[String] job_ch:Channel[String] tray_upd_ch:Channel[String] notify_ch:Channel[String] is_test:bool is_shot:bool -> ()
+def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch:Channel[String] job_ch:Channel[String] tray_upd_ch:Channel[String] notify_ch:Channel[String] engine_ch:Channel[String] is_test:bool is_shot:bool -> ()
   mut win_w: i64 = 560
   mut win_h: i64 = 760
   mut scroll_y: i64 = (env.get "BENUI_SCROLL_Y" ?? "0").to_i64 ?? 0
@@ -594,7 +767,10 @@ def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch
       elif cmd == "action:show"
         ctl.window_visible = true
       else
+        prev_esig = _engine_cfg_sig ctl
         bridge.dispatch_async ctl cmd work_ch
+        if (_engine_cfg_sig ctl) != prev_esig
+          _push_engine_config ctl engine_ch
         dirty = true
 
     ## Drain async install/remove job progress & completion events
@@ -666,7 +842,10 @@ def _run_window_session inout ctl:GraftController ipc_ch:Channel[String] work_ch
         if act == "cfg:build_menu"
           ctl.build_menu_x = mx - 66
           ctl.build_menu_y = my + 18
+        prev_esig = _engine_cfg_sig ctl
         bridge.dispatch_async ctl act work_ch
+        if (_engine_cfg_sig ctl) != prev_esig
+          _push_engine_config ctl engine_ch
         _write_live_state ctl
         _push_tray_update ctl tray_upd_ch
         if not act.is_empty
@@ -866,18 +1045,19 @@ def main_run -> i64
   job_ch: Channel[String] = channel ()
   tray_upd_ch: Channel[String] = channel ()
   notify_ch: Channel[String] = channel ()
+  engine_ch: Channel[String] = channel ()
   stop_ch: Channel[String] = channel ()
 
   if is_test or is_shot
     ctl.window_visible = true
-    _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch notify_ch is_test is_shot
+    _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch notify_ch engine_ch is_test is_shot
     return 0
 
   _write_live_state ctl
   ipc_h = tray.start_ipc_server _sock_path _live_state_path ipc_ch 0
   tray_h = tray.start_sni_tray _icons_dir (controller.summary ctl) ipc_ch tray_upd_ch
   ctl.tray_mode = tray_h.ok or background_flag
-  bg_t = _start_background_engine ctl notify_ch stop_ch
+  bg_t = _start_background_engine ctl notify_ch engine_ch stop_ch
   worker_t = controller.start_worker work_ch job_ch
   _push_tray_update ctl tray_upd_ch
 
@@ -888,7 +1068,7 @@ def main_run -> i64
 
   while not ctl.should_quit
     if ctl.window_visible
-      _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch notify_ch is_test is_shot
+      _run_window_session ctl ipc_ch work_ch job_ch tray_upd_ch notify_ch engine_ch is_test is_shot
     else
       ## Hidden in tray / background mode: stay alive until "show", "tray:toggle", or "action:quit"
       mut did_work = false
@@ -900,7 +1080,10 @@ def main_run -> i64
         elif cmd == "action:show" or cmd == "tray:toggle"
           ctl.window_visible = true
         else
+          prev_esig = _engine_cfg_sig ctl
           bridge.dispatch_async ctl cmd work_ch
+          if (_engine_cfg_sig ctl) != prev_esig
+            _push_engine_config ctl engine_ch
           _write_live_state ctl
           _push_tray_update ctl tray_upd_ch
       jev = job_ch.try_recv ?? ""

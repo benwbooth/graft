@@ -80,26 +80,29 @@ def _extract_tag_val seg:String key:String tag:String -> String
     return ""
   s2[0].trim
 
-def usbmux_list_devices -> Array[AttachedDevice]
-  xml = usbmux_request_list_xml usbmux_socket_path
+def usbmux_parse_device_list xml:String -> Array[AttachedDevice]
   mut out: Array[AttachedDevice] = []
   if xml.is_empty
     return out
-  ## Extract <key>SerialNumber</key><string>...</string> from usbmuxd plist XML
-  parts = xml.split "<key>SerialNumber</key>"
+  ## Split per <key>Properties</key> block so ConnectionType never bleeds across adjacent devices
+  blocks = xml.split "<key>Properties</key>"
   mut i: i64 = 1
-  while i < parts.length
-    seg = parts[i]
-    s1 = seg.split "<string>"
-    if s1.length >= 2
-      s2 = s1[1].split "</string>"
-      if s2.length >= 1
-        udid = s2[0].trim
-        if not udid.is_empty
-          via_usb = (parts[i - 1].contains "<string>USB</string>") or (seg.contains "<string>USB</string>")
-          out.push (AttachedDevice { udid, via_usb })
+  while i < blocks.length
+    blk = blocks[i]
+    dparts = blk.split "</dict>"
+    mut prop_dict = blk
+    if dparts.length >= 1
+      prop_dict = dparts[0]
+    udid = _extract_tag_val prop_dict "SerialNumber" "string"
+    if not udid.is_empty
+      conn = _extract_tag_val prop_dict "ConnectionType" "string"
+      out.push (AttachedDevice { udid, via_usb: conn == "USB" })
     i += 1
   out
+
+def usbmux_list_devices -> Array[AttachedDevice]
+  xml = usbmux_request_list_xml usbmux_socket_path
+  usbmux_parse_device_list xml
 
 def usbmux_open_listen sock_path:String -> i64
   fd = net.unix_connect sock_path 0

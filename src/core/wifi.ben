@@ -36,6 +36,7 @@ def spawn_netmuxd bin:String -> i64
   probe_fd = net.unix_connect sock 200
   if probe_fd >= 0
     net.unix_close probe_fd
+    return 1
   else
     _ = fs.remove_file sock
   log_dir = path_join (env.get "XDG_STATE_HOME" ?? (path_join (env.get "HOME" ?? "/tmp") ".local/state")) "graft"
