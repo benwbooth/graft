@@ -15,6 +15,7 @@ import path
 import phone
 import process
 import string
+import usbmux
 import lib as graft_core
 import xtool
 from lib import Config
@@ -578,24 +579,81 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
           break
   if lc_id.is_empty
     return Err "LiveContainer bundle ID not found on device after install"
-  ## Export pairing file to temp and push pairing + all packaged IPAs into LiveContainer/Documents
+  ## Export pairing file and push pairing + every enabled project's unpacked
+  ## `.app` bundle (skipping apps already installed natively on the phone, like
+  ## avistream) straight into LiveContainer's `/Documents/Applications/`.
+  mut installed_apps: Array[String] = []
+  if let Ok(apps3) = phone.user_apps udid true
+    installed_apps = apps3
+  cfg = Config.load
+  mut cmds = ""
   mut pushed: i64 = 0
   tmp_pair = "/tmp/graft-pair-$udid.mobiledevicepairing"
   if let Ok(_) = export_pairing udid tmp_pair
-    p_cmd = "${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --documents ${xtool.shell_quote lc_id} put ${xtool.shell_quote tmp_pair} ${xtool.shell_quote "/Documents/$udid.mobiledevicepairing"}"
-    if let Ok(_) = process.run_sh p_cmd
+    cmds += "put -f \"$tmp_pair\" \"/Documents/$udid.mobiledevicepairing\"\n"
+    pushed += 1
+  for proj in cfg.projects
+    if not (cfg.enabled proj)
+      continue
+    ## Skip apps already installed natively on this phone (e.g. avistream)
+    mut is_native = false
+    if let Some(bid) = xtool.bundle_id proj
+      for ia in installed_apps
+        if ia == bid or ia.ends_with ".$bid"
+          is_native = true
+          break
+    if is_native
+      continue
+    if let Some(app_bundle) = _find_app_bundle proj
+      app_str = app_bundle.to_string_lossy
+      app_base = fs.basename app_str
+      cmds += "put -rf \"$app_str\" \"/Documents/Applications/$app_base\"\n"
       pushed += 1
-    _ = fs.remove_file tmp_pair
-  if let Ok(ls_out) = process.run_sh "ls -1 ${xtool.shell_quote ipa_dir.to_string_lossy}/*.ipa 2>/dev/null"
-    for ln in ls_out.split "\n"
-      fp = ln.trim
-      if fp.is_empty
-        continue
-      base = fs.basename fp
-      put_cmd = "${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --documents ${xtool.shell_quote lc_id} put ${xtool.shell_quote fp} ${xtool.shell_quote "/Documents/$base"}"
-      if let Ok(_) = process.run_sh put_cmd
-        pushed += 1
+  if not cmds.is_empty
+    cmds += "quit\n"
+    batch_file = "/tmp/graft-afc-$udid.txt"
+    _ = fs.write_text batch_file cmds
+    run_cmd = "${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --documents ${xtool.shell_quote lc_id} < ${xtool.shell_quote batch_file}"
+    _ = process.run_sh run_cmd
+    _ = fs.remove_file batch_file
+  _ = fs.remove_file tmp_pair
   Ok pushed
+
+## Background thread that automatically packages changed projects and syncs
+## LiveContainer (bootstrapping LiveContainer if missing, then pushing pairing +
+## unpacked `.app` bundles into `/Documents/Applications/`) whenever a USB phone
+## is plugged in or a project's build ID changes.
+pub def start_auto_sync_thread -> ()
+  _ = spawn fn () -> ()
+    mut last_sig = ""
+    while true
+      cfg = Config.load
+      mut sig = ""
+      for proj in cfg.projects
+        if not (cfg.enabled proj)
+          continue
+        bid = (xtool.build_id proj) ?? ""
+        sig += "${proj.to_string_lossy}=$bid;"
+        ## Auto-build/package if missing or out of date
+        needs_build = match load_ipa_info proj
+          None -> true
+          Some(info) -> (not bid.is_empty) and info.build_version != bid
+        if needs_build
+          match build_ipa proj cfg.configuration false
+            Ok(info) -> print "graft auto-sync: packaged ${info.name} (${info.bundle_id})"
+            Err(e) -> eprint "graft auto-sync: package ${graft_core.app_name proj} failed: $e"
+      if let Ok(devs) = usbmux.list_devices
+        for d in devs
+          if d.usb and (not d.udid.is_empty)
+            dev_sig = "${d.udid}:$sig"
+            if dev_sig != last_sig
+              match sync_livecontainer d.udid
+                Ok(n) ->
+                  print "graft auto-sync: synced $n item(s) to LiveContainer on ${d.udid}"
+                  last_sig = dev_sig
+                Err(e) ->
+                  eprint "graft auto-sync: LiveContainer sync on ${d.udid} failed: $e"
+      process.sleep_ms 60000
 
 ## Spawns the HTTP source server inside the running `graft` app on a background
 ## thread so `/source.json`, `/setup`, `/ipas/*.ipa`, and `/icons/*.png` are

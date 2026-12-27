@@ -242,6 +242,7 @@ pub def graft_run url:String import_path:String -> i32
   src_port = if src_port_s.is_empty then source.DEFAULT_PORT else (src_port_s.string.parse_i64 source.DEFAULT_PORT)
   serve_pair = (env.get "GRAFT_SERVE_PAIRING" ?? "") == "1"
   source.start_server_thread src_port serve_pair
+  source.start_auto_sync_thread
   bg_only = not (env.get "GRAFT_BACKGROUND" ?? "").is_empty
   mut win_open = false
   if not bg_only
