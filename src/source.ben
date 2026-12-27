@@ -540,6 +540,47 @@ def _find_afcclient -> Option[String]
       return Some t
   None
 
+## Exports the xtool Apple Development certificate + private key from
+## `~/.config/xtool/data/<TEAM_ID>` to a `.p12` file (password `graft`) so
+## LiveContainer's JIT-less mode can codesign guest apps without SideStore.
+pub def export_xtool_p12 out_p12:String -> Result[String, String]
+  xtool_dir = ((graft_core.home).join ".config/xtool/data").to_string_lossy
+  mut py = "import os, glob, plistlib, subprocess, sys\n"
+  py += "for p in sorted(glob.glob(os.path.join(sys.argv[1], '*'))):\n"
+  py += "  if not os.path.isfile(p) or os.path.basename(p).startswith('XTL'): continue\n"
+  py += "  try:\n"
+  py += "    d = plistlib.load(open(p, 'rb'))\n"
+  py += "  except Exception:\n"
+  py += "    continue\n"
+  py += "  if not isinstance(d, dict) or 'privateKey' not in d or 'certificate' not in d: continue\n"
+  py += "  k, c = d['privateKey'], d['certificate']\n"
+  py += "  if isinstance(k, dict) and 'data' in k: k = k['data']\n"
+  py += "  if isinstance(c, dict) and 'data' in c: c = c['data']\n"
+  py += "  if isinstance(k, str): k = k.encode()\n"
+  py += "  if isinstance(c, str): c = c.encode()\n"
+  py += "  kf, cf, df = '/tmp/graft-k.pem', '/tmp/graft-c.pem', '/tmp/graft-c.der'\n"
+  py += "  open(kf, 'wb').write(k)\n"
+  py += "  if b'BEGIN CERTIFICATE' in c:\n"
+  py += "    open(cf, 'wb').write(c)\n"
+  py += "  else:\n"
+  py += "    open(df, 'wb').write(c)\n"
+  py += "    subprocess.run(['openssl', 'x509', '-inform', 'DER', '-in', df, '-out', cf], check=True)\n"
+  py += "  r = subprocess.run(['openssl', 'pkcs12', '-export', '-legacy', '-inkey', kf, '-in', cf, '-out', sys.argv[2], '-passout', 'pass:graft'])\n"
+  py += "  if r.returncode != 0:\n"
+  py += "    subprocess.run(['openssl', 'pkcs12', '-export', '-inkey', kf, '-in', cf, '-out', sys.argv[2], '-passout', 'pass:graft'], check=True)\n"
+  py += "  for tmp in (kf, cf, df):\n"
+  py += "    if os.path.exists(tmp): os.remove(tmp)\n"
+  py += "  sys.exit(0)\n"
+  py += "sys.exit(1)\n"
+  py_file = "/tmp/graft-export-p12.py"
+  _ = fs.write_text py_file py
+  cmd = "python3 ${xtool.shell_quote py_file} ${xtool.shell_quote xtool_dir} ${xtool.shell_quote out_p12}"
+  res = process.run_sh cmd
+  _ = fs.remove_file py_file
+  match res
+    Ok(_) -> Ok out_p12
+    Err(e) -> Err "couldn't export xtool .p12 from $xtool_dir: $e"
+
 ## Ensures LiveContainer is installed on `udid` (downloading & installing it
 ## automatically if missing) and pushes the phone's `.mobiledevicepairing` file
 ## plus every packaged `.ipa` in `~/.local/state/graft/ipas/` straight into
@@ -592,6 +633,10 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
   if let Ok(_) = export_pairing udid tmp_pair
     cmds += "put -f \"$tmp_pair\" \"/Documents/$udid.mobiledevicepairing\"\n"
     pushed += 1
+  tmp_p12 = "/tmp/graft-cert-$udid.p12"
+  if let Ok(_) = export_xtool_p12 tmp_p12
+    cmds += "put -f \"$tmp_p12\" \"/Documents/graft-cert.p12\"\n"
+    pushed += 1
   for proj in cfg.projects
     if not (cfg.enabled proj)
       continue
@@ -617,6 +662,7 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     _ = process.run_sh run_cmd
     _ = fs.remove_file batch_file
   _ = fs.remove_file tmp_pair
+  _ = fs.remove_file tmp_p12
   Ok pushed
 
 ## Background thread that automatically packages changed projects and syncs
