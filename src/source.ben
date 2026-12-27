@@ -503,6 +503,7 @@ def _handle_client cfg:Config fd:i64 fallback_host:String port:i64 serve_pairing
 
 ## Runs the HTTP source server synchronously (used by `graft-cli serve`).
 pub def serve cfg:Config bind_host:String port:i64 serve_pairing:bool -> i32
+  _ = cfg
   addr = "$bind_host:$port"
   listener = match net.TcpListener.bind addr
     Ok(l) -> l
@@ -519,11 +520,35 @@ pub def serve cfg:Config bind_host:String port:i64 serve_pairing:bool -> i32
     match listener.accept
       Ok(stream) ->
         fd = stream.fd
-        _handle_client cfg fd adv_ip port serve_pairing
+        fresh_cfg = Config.load
+        _handle_client fresh_cfg fd adv_ip port serve_pairing
         _ = libc.close fd
       Err(_) ->
         process.sleep_ms 50
   0
+
+## Spawns the HTTP source server inside the running `graft` app on a background
+## thread so `/source.json`, `/setup`, `/ipas/*.ipa`, and `/icons/*.png` are
+## always available while `graft` is running.
+pub def start_server_thread port_in:i64 serve_pairing:bool -> ()
+  port = if port_in > 0 then port_in else DEFAULT_PORT
+  _ = spawn fn () -> ()
+    addr = "0.0.0.0:$port"
+    match net.TcpListener.bind addr
+      Err(e) ->
+        eprint "graft source server: couldn't bind $addr ($e)"
+      Ok(listener) ->
+        adv_ip = detect_host_ip
+        print "graft source server listening on http://$adv_ip:$port (source.json + /setup)"
+        while true
+          match listener.accept
+            Ok(stream) ->
+              fd = stream.fd
+              fresh_cfg = Config.load
+              _handle_client fresh_cfg fd adv_ip port serve_pairing
+              _ = libc.close fd
+            Err(_) ->
+              process.sleep_ms 50
 
 test "loopback_rules_and_plist_helpers"
   r = loopback_rules "br-lan" "wg0"

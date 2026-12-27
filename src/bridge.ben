@@ -7,6 +7,7 @@ import ui
 import controller
 import lib as graft_core
 import Main
+import source
 import Theme
 import tray
 from controller import Graft
@@ -47,7 +48,7 @@ def _apply_snapshot inout props:Main.MainProps snap:json.Json -> ()
   d["percent"] = if pct > 0 then "$pct" else ""
   d["log"] = (snap.get "log").stringify
   d["signInCommand"] = (snap.get "signInCommand").to_str
-  props.st = d
+  props.st = consume d
   if props.logText.is_empty
     mut lines: Array[String] = []
     for item in (snap.get "log").items
@@ -237,6 +238,10 @@ pub def graft_run url:String import_path:String -> i32
   tray_upd_ch: Channel[String] = channel ()
   _ = tray.start_sni_tray icons_dir "graft" ctl.ipc_cmds tray_upd_ch
   _push_tray_state snap tray_upd_ch
+  src_port_s = (env.get "GRAFT_SOURCE_PORT") ?? ""
+  src_port = if src_port_s.is_empty then source.DEFAULT_PORT else (src_port_s.string.parse_i64 source.DEFAULT_PORT)
+  serve_pair = (env.get "GRAFT_SERVE_PAIRING" ?? "") == "1"
+  source.start_server_thread src_port serve_pair
   bg_only = not (env.get "GRAFT_BACKGROUND" ?? "").is_empty
   mut win_open = false
   if not bg_only
@@ -249,7 +254,7 @@ pub def graft_run url:String import_path:String -> i32
   mut last_w: i64 = 0
   mut last_h: i64 = 0
   mut last_scroll: f64 = -1.0
-  mut tree = ui.build (Main.render_Main props) props.width props.height
+  mut tree = ui.build (Main.render_SectionTitle Main.default_SectionTitle_props) 1 1
   while true
     ## Drain engine state & log updates
     while true

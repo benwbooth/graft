@@ -208,14 +208,14 @@ pub def project_only_on project:Path -> Option[Array[String]]
   match fs.read_text only_str
     Err(_) ->
       mut empty: Array[String] = []
-      Some empty
+      Some (consume empty)
     Ok(t) ->
       mut allowed: Array[String] = []
       for raw_l in t.split "\n"
         line = (raw_l.split "#")[0].trim
         if not line.is_empty
           allowed.push line
-      Some allowed
+      Some (consume allowed)
 
 static APP_NAMES_CACHE: Mutex[Dict[String, String]] = Mutex.new (Dict {})
 
@@ -407,7 +407,7 @@ pub struct Config
   automatic: bool
   remind_hours: i64
   wifi: bool
-  only_on: Dict[String, Array[String]]
+  only_on: Dict[String, String]
   webclips: bool
   webclip_folder: String
 
@@ -480,7 +480,7 @@ impl Config
         s = item.to_str
         if not s.is_empty
           dis.push (Path s)
-    mut only_map: Dict[String, Array[String]] = Dict {}
+    mut only_map: Dict[String, String] = Dict {}
     oo = j.get "onlyOn"
     if oo.is_object
       for k in oo.keys
@@ -491,7 +491,7 @@ impl Config
             us_s = u.to_str
             if not us_s.is_empty
               us.push us_s
-          only_map[k] = us
+          only_map[k] = us.string.join ","
     rah = if (j.get "refreshAfterHours").is_null then def_c.refresh_after_hours else (j.get "refreshAfterHours").to_i64
     rem = if (j.get "remindHours").is_null then def_c.remind_hours else (j.get "remindHours").to_i64
     cfg_s = if (j.get "configuration").is_null or (j.get "configuration").to_str.is_empty then def_c.configuration else (j.get "configuration").to_str
@@ -500,29 +500,33 @@ impl Config
     wc_b = if (j.get "webclips").is_null then def_c.webclips else (j.get "webclips").is_truthy
     wcf = if (j.get "webclipFolder").is_null or (j.get "webclipFolder").to_str.is_empty then def_c.webclip_folder else (j.get "webclipFolder").to_str
     mut c = Config
-      projects: projs
-      disabled: dis
+      projects: consume projs
+      disabled: consume dis
       project: single_proj
       refresh_after_hours: if rah > 0 then rah else def_c.refresh_after_hours
       configuration: cfg_s
       automatic: auto_b
       remind_hours: if rem > 0 then rem else def_c.remind_hours
       wifi: wifi_b
-      only_on: only_map
+      only_on: consume only_map
       webclips: wc_b
       webclip_folder: wcf
     c.normalize
     c
 
   pub def set_only_on inout self project:Path udids:Array[String] -> ()
-    self.only_on[project_key project] = udids
+    self.only_on[project_key project] = udids.string.join ","
 
   pub def enabled self project:Path -> bool
     not (_paths_contain self.disabled project)
 
   pub def allowed_on self project:Path udid:String -> bool
     mut config_ok = true
-    if let Some(phones) = self.only_on.get (project_key project)
+    if let Some(csv) = self.only_on.get (project_key project)
+      mut phones: Array[String] = []
+      for s in csv.split ","
+        if not s.is_empty
+          phones.push s
       config_ok = _strings_contain phones udid
     if not config_ok
       return false
@@ -549,10 +553,11 @@ impl Config
       dis_j.push (json.from_str d.to_string_lossy)
     mut oo_entries: Array[(String, json.Json)] = []
     for k in _sort_strings self.only_on.keys
-      if let Some(us) = self.only_on.get k
+      if let Some(csv) = self.only_on.get k
         mut uj: Array[json.Json] = []
-        for u in us
-          uj.push (json.from_str u)
+        for u in csv.split ","
+          if not u.is_empty
+            uj.push (json.from_str u)
         oo_entries.push (k, json.from_array uj)
     json.from_entries [
       ("projects", json.from_array proj_j),
@@ -715,8 +720,8 @@ def _slug_alnum s:String -> String
     i += 1
   out
 
-def _add_inotify_recursive ifd:i64 fn_addw:i64 root_dir:String wd_map:inout Dict[i64, String] depth:i64 -> ()
-  if depth > 6 or root_dir.is_empty
+def _add_inotify_recursive ifd:i64 fn_addw:i64 root_dir:String inout wd_map:Dict[i64, String] depth:i64 -> ()
+  if depth > 2 or root_dir.is_empty
     return ()
   unsafe
     p_cs = ffi.cstr root_dir
@@ -725,9 +730,11 @@ def _add_inotify_recursive ifd:i64 fn_addw:i64 root_dir:String wd_map:inout Dict
     ffi.free p_cs
     if wd >= 0
       wd_map[wd] = root_dir
+  if depth >= 2
+    return ()
   if let Ok(entries) = fs.read_dir root_dir
     for name in entries
-      if name == "." or name == ".." or name == "target" or name == "build" or name == ".build" or name == "node_modules" or name == ".ben-cache"
+      if name == "." or name == ".." or name == "target" or name == "build" or name == ".build" or name == "node_modules" or name == ".ben-cache" or name == ".native-build" or name == ".tools" or name == "vendor" or name == "xtool"
         continue
       sub = "$root_dir/$name"
       if (Path sub).is_dir
@@ -755,11 +762,11 @@ impl Engine
       for p in cfg.projects
         bids[project_key p] = (xtool.build_id p) ?? ""
     init = Inner
-      config: cfg
-      saved
+      config: consume cfg
+      saved: consume saved
       attached: []
       usbmuxd_ok: false
-      build_ids: bids
+      build_ids: consume bids
       running: None
       removing: false
       queue: []
@@ -768,7 +775,7 @@ impl Engine
       percent: 0
       log: []
     Engine
-      inner: Mutex.new init
+      inner: Mutex.new (consume init)
       sink
 
   pub def start self -> ()
@@ -1081,11 +1088,16 @@ impl Engine
             mut cur = (want.get ds) ?? []
             if not (_paths_contain cur proj)
               cur.push proj
-            want[ds] = cur
+            want[ds] = consume cur
         for ds in want.keys
           if (dir_to_projects.get ds).is_none
-            _add_inotify_recursive ifd fn_addw ds wd_to_dir 0
-        dir_to_projects = want
+            unsafe
+              p_cs = ffi.cstr ds
+              wd = libc.c_i32 (ffi.call3 fn_addw ifd p_cs 982)
+              ffi.free p_cs
+              if wd >= 0
+                wd_to_dir[wd] = ds
+        dir_to_projects = consume want
       pfd = libc.poll_one ifd (libc.POLLIN) 2000
       if (pfd.revents & (libc.POLLIN)) != 0
         raw = libc.read_bytes ifd 8192
