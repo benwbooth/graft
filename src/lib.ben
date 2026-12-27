@@ -629,6 +629,26 @@ impl Saved
       Ok(t) -> Saved.parse t
       Err(_) -> Saved.default
     s.migrate first
+    mut healed = false
+    for udid in s.phones.keys
+      if let Some(ph0) = s.phones.get udid
+        mut ph = ph0
+        mut ph_changed = false
+        for pk in ph.apps.keys
+          if let Some(ai0) = ph.apps.get pk
+            if ai0.last_error_kind == "signIn" and (not ai0.last_error.is_empty)
+              err_lines: Array[String] = [ai0.last_error]
+              reclass = xtool.classify err_lines None
+              if reclass.kind != xtool.FailureKind.SignIn
+                mut ai = ai0
+                ai.last_error_kind = reclass.kind.to_camel
+                ph.apps[pk] = ai
+                ph_changed = true
+                healed = true
+        if ph_changed
+          s.phones[udid] = ph
+    if healed
+      s.save
     s
 
   pub def sorted_phones self -> Array[Phone]
@@ -780,11 +800,17 @@ impl Engine
     if (env.get "GRAFT_TEST" ?? "").is_empty
       for p in cfg.projects
         bids[project_key p] = (xtool.build_id p) ?? ""
+    mut init_usbmuxd = false
+    if (env.get "GRAFT_TEST" ?? "").is_empty
+      ufd = net.unix_connect usbmux.socket_path 100
+      if ufd >= 0
+        net.unix_close ufd
+        init_usbmuxd = true
     init = Inner
       config: consume cfg
       saved: consume saved
       attached: []
-      usbmuxd_ok: false
+      usbmuxd_ok: init_usbmuxd
       build_ids: consume bids
       running: None
       removing: false

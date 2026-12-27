@@ -695,6 +695,7 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
   cfg = Config.load
   mut cmds = ""
   mut pushed: i64 = 0
+  mut pushed_projs: Array[Path] = []
   tmp_pair = "/tmp/graft-pair-$udid.mobiledevicepairing"
   if let Ok(_) = export_pairing udid tmp_pair
     cmds += "put -f \"$tmp_pair\" \"/Documents/$udid.mobiledevicepairing\"\n"
@@ -721,6 +722,7 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
       cmds += "rm -rf \"/Documents/Applications/$app_base\"\n"
       cmds += "put -rf \"$app_str\" \"/Documents/Applications/$app_base\"\n"
       pushed += 1
+      pushed_projs.push proj
   if not cmds.is_empty
     cmds += "quit\n"
     batch_file = "/tmp/graft-afc-$udid.txt"
@@ -754,6 +756,25 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     _ = process.run_sh "printf 'mkdir /Library/Preferences\\nput -f \"%s\" \"/Library/Preferences/%s.plist\"\\nput -f \"%s\" \"/Library/Preferences/Unknown.plist\"\\nquit\\n' ${xtool.shell_quote pref_tmp} ${xtool.shell_quote lc_id} ${xtool.shell_quote pref_tmp} | ${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --container ${xtool.shell_quote lc_id}"
     _ = fs.remove_file seed_py_f
     _ = fs.remove_file pref_tmp
+  if not pushed_projs.is_empty
+    mut saved = Saved.load None
+    mut ph = (saved.phones.get udid) ?? graft_core.Phone.default
+    if ph.udid.is_empty
+      ph.udid = udid
+    t = graft_core.now
+    for proj in pushed_projs
+      pk = graft_core.project_key proj
+      bid = (xtool.build_id proj) ?? ""
+      mut ai = (ph.apps.get pk) ?? graft_core.AppInstall.default
+      ai.installed_at = t
+      ai.installed_build = bid
+      ai.last_attempt = t
+      ai.last_attempt_build = bid
+      ai.last_error = ""
+      ai.last_error_kind = ""
+      ph.apps[pk] = ai
+    saved.phones[udid] = ph
+    saved.save
   _ = fs.remove_file tmp_pair
   _ = fs.remove_file tmp_p12
   Ok pushed

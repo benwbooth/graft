@@ -63,6 +63,21 @@ EOF
 rm -f "$SRC_JSON" "$SETUP_HTML"
 pass "Embedded HTTP server :8787 (/source.json + /setup) verified"
 
+STATE_JSON="$HOME/.local/state/graft/state.json"
+if [ -f "$STATE_JSON" ]; then
+  python3 - "$STATE_JSON" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+bad = []
+for udid, ph in d.get("phones", {}).items():
+    for app, st in ph.get("apps", {}).items():
+        if st.get("lastErrorKind") == "signIn":
+            bad.append((udid, app, st.get("lastError", "")[:80]))
+assert not bad, f"Stale signIn errors in state.json: {bad}"
+EOF
+  pass "state.json has zero stale signIn errors"
+fi
+
 if [ -n "${LIMD:-}" ] && [ -x "$LIMD/idevice_id" ]; then
   UDID=$("$LIMD/idevice_id" -l 2>/dev/null | head -1 || true)
   if [ -n "${UDID:-}" ]; then

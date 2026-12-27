@@ -189,7 +189,7 @@ pub def classify output:Array[String] asked:Option[String] -> Failure
     idx -= 1
   if last_error.is_empty and (not output.is_empty)
     last_error = output[-1]
-  kind = if (lower.contains "xtool auth") or (lower.contains "not logged in") or (lower.contains "log in again") or (lower.contains "unauthorized") or (lower.contains "401") or (lower.contains "session has expired") then FailureKind.SignIn else (if (lower.contains "error: build failed") or ((lower.contains "compiling") and (lower.contains "error:")) then FailureKind.Build else (if (lower.contains "device is locked") or (lower.contains "passcode") or (lower.contains "no device") or (lower.contains "device not found") or (lower.contains "muxerror") or (lower.contains "disconnected") then FailureKind.Device else FailureKind.Other))
+  kind = if (lower.contains "xtool auth") or (lower.contains "not logged in") or (lower.contains "log in again") or (lower.contains "unauthorized") or (lower.contains "http 401") or (lower.contains "status 401") or (lower.contains "statuscode: 401") or (lower.contains "401 unauthorized") or (lower.contains "session has expired") then FailureKind.SignIn else (if (lower.contains "error: build failed") or ((lower.contains "compiling") and (lower.contains "error:")) then FailureKind.Build else (if (lower.contains "device is locked") or (lower.contains "passcode") or (lower.contains "no device") or (lower.contains "device not found") or (lower.contains "muxerror") or (lower.contains "disconnected") then FailureKind.Device else FailureKind.Other))
   Failure
     kind
     message: last_error
@@ -692,6 +692,11 @@ test "failures"
   assert_eq (classify empty_out (Some "Continue? (yes/no):")).kind FailureKind.Question
   out2: Array[String] = ["/x/ContentView.swift:6:17: error: 'buildBlock' is only available", "error: Build failed"]
   assert_eq (classify out2 None).kind FailureKind.Build
+  ## Regression: UDID ending in 401C must not misclassify Anisette 502/timeout as SignIn
+  out3: Array[String] = ["Error: POST https://ani.sidestore.io/v3/get_headers failed: HTTP 502, udid: 00008150-001C3DC12292401C"]
+  assert_eq (classify out3 None).kind FailureKind.Other
+  out4: Array[String] = ["Error: HTTP 401 from developer services"]
+  assert_eq (classify out4 None).kind FailureKind.SignIn
 
 test "git_internal_paths"
   assert_eq (git_internal (Path "/r/.git/HEAD")) (Some true)
