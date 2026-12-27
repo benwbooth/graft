@@ -575,9 +575,9 @@ pub def export_xtool_p12 out_p12:String -> Result[String, String]
   py += "  else:\n"
   py += "    open(df, 'wb').write(c)\n"
   py += "    subprocess.run(['openssl', 'x509', '-inform', 'DER', '-in', df, '-out', cf], check=True)\n"
-  py += "  r = subprocess.run(['openssl', 'pkcs12', '-export', '-legacy', '-inkey', kf, '-in', cf, '-out', sys.argv[2], '-passout', 'pass:graft'])\n"
+  py += "  r = subprocess.run(['openssl', 'pkcs12', '-export', '-legacy', '-inkey', kf, '-in', cf, '-out', sys.argv[2], '-passout', 'pass:LCCertificatePassword'])\n"
   py += "  if r.returncode != 0:\n"
-  py += "    subprocess.run(['openssl', 'pkcs12', '-export', '-inkey', kf, '-in', cf, '-out', sys.argv[2], '-passout', 'pass:graft'], check=True)\n"
+  py += "    subprocess.run(['openssl', 'pkcs12', '-export', '-inkey', kf, '-in', cf, '-out', sys.argv[2], '-passout', 'pass:LCCertificatePassword'], check=True)\n"
   py += "  for tmp in (kf, cf, df):\n"
   py += "    if os.path.exists(tmp): os.remove(tmp)\n"
   py += "  sys.exit(0)\n"
@@ -649,21 +649,24 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
       match process.run_sh dl_cmd
         Ok(_) -> ()
         Err(e) -> return Err "couldn't download LiveContainer.ipa: $e"
-    ## Patch +[LCSharedUtils appGroupID] & +[LCSharedUtils appGroupPath] in
-    ## LiveContainerShared to return nil so NSUserDefaults(suiteName: nil)
-    ## resolves to standardUserDefaults (<lc_id>.plist), which cfprefsd always
-    ## resets on uninstall and loads cleanly from our USB pre-seed.
-    lc_patched = (bdir.join "LiveContainer-graft.ipa").to_string_lossy
+    ## Patch LiveContainerShared so:
+    ## 1) +[LCSharedUtils appGroupID] & +[LCSharedUtils appGroupPath] return nil
+    ##    -> NSUserDefaults(suiteName: nil) resolves to standardUserDefaults (<lc_id>.plist).
+    ## 2) +[LCSharedUtils certificatePassword] returns @"LCCertificatePassword"
+    ##    -> both LiveContainer and LiveProcess.appex (Multitask Mode) see a
+    ##       non-nil password with zero App Group / cfprefsd issues!
+    lc_patched = (bdir.join "LiveContainer-graft-v2.ipa").to_string_lossy
     if not (fs.path_exists lc_patched)
       mut patch_py = "import zipfile, sys\n"
       patch_py += "src, dst = sys.argv[1], sys.argv[2]\n"
       patch_py += "tgt = 'Payload/LiveContainer.app/Frameworks/LiveContainerShared.framework/LiveContainerShared'\n"
-      patch_py += "patch = bytes.fromhex('000080d2c0035fd6')\n"
+      patch_py += "ret_nil = bytes.fromhex('000080d2c0035fd6')\n"
+      patch_py += "ret_pw = bytes.fromhex('800000d000a03391c0035fd6')\n"
       patch_py += "with zipfile.ZipFile(src, 'r') as zi, zipfile.ZipFile(dst, 'w', compression=zipfile.ZIP_DEFLATED) as zo:\n"
       patch_py += "  for it in zi.infolist():\n"
       patch_py += "    d = zi.read(it.filename)\n"
-      patch_py += "    if it.filename == tgt and d[0x5e18:0x5e20] == bytes.fromhex('ff0301d1fd7b03a9') and d[0x62e4:0x62ec] == bytes.fromhex('a80000d0083546f9'):\n"
-      patch_py += "      ba = bytearray(d); ba[0x5e18:0x5e20] = patch; ba[0x62e4:0x62ec] = patch; d = bytes(ba)\n"
+      patch_py += "    if it.filename == tgt and d[0x5e18:0x5e20] == bytes.fromhex('ff0301d1fd7b03a9') and d[0x62e4:0x62ec] == bytes.fromhex('a80000d0083546f9') and d[0x6390:0x6398] == bytes.fromhex('f44fbea9fd7b01a9'):\n"
+      patch_py += "      ba = bytearray(d); ba[0x5e18:0x5e20] = ret_nil; ba[0x62e4:0x62ec] = ret_nil; ba[0x6390:0x639c] = ret_pw; d = bytes(ba)\n"
       patch_py += "    zo.writestr(it, d)\n"
       patch_py_f = "/tmp/graft-patch-lc.py"
       _ = fs.write_text patch_py_f patch_py
@@ -672,7 +675,7 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     install_ipa = if fs.path_exists lc_patched then lc_patched else lc_ipa
     cfg = Config.load
     xtool_bin = if cfg.projects.is_empty then "xtool" else (xtool.xtool_command cfg.projects[0])
-    inst_cmd = "for srv in https://ani.sidestore.zip https://ani.sidestore.io https://ani.846969.xyz https://ani.sidestore.app https://new.ani.sidestore.io; do XTL_NO_APP_GROUPS=1 XTL_OMNISETTE_URL=\$srv TERM=dumb $xtool_bin install --udid ${xtool.shell_quote udid} --usb ${xtool.shell_quote install_ipa} && exit 0; done; exit 1"
+    inst_cmd = "for srv in https://ani.sidestore.zip https://ani.sidestore.io https://ani.846969.xyz https://ani.sidestore.app https://new.ani.sidestore.io; do timeout 45 env XTL_NO_APP_GROUPS=1 XTL_OMNISETTE_URL=\$srv TERM=dumb $xtool_bin install --udid ${xtool.shell_quote udid} --usb ${xtool.shell_quote install_ipa} && exit 0; done; exit 1"
     match process.run_sh inst_cmd
       Ok(_) -> ()
       Err(e) -> return Err "couldn't install LiveContainer.ipa: $e"
@@ -734,7 +737,7 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     team_id = xtool_team_id
     mut seed_py = "import plistlib, datetime, sys, os\n"
     seed_py += "p12 = open(sys.argv[1], 'rb').read()\n"
-    seed_py += "d = {'LCBundleIdChecked': True, 'LCCertificateData': p12, 'LCCertificatePassword': 'graft', 'LCCertificateUpdateDate': datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), 'LCAltStoreSourceURLs': [sys.argv[2]], 'LCLaunchInMultitaskMode': False}\n"
+    seed_py += "d = {'LCBundleIdChecked': True, 'LCCertificateData': p12, 'LCCertificatePassword': 'LCCertificatePassword', 'LCCertificateUpdateDate': datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), 'LCAltStoreSourceURLs': [sys.argv[2]], 'LCLaunchInMultitaskMode': True, 'LCLaunchMultitaskMaximized': True, 'LCSkipTerminatedScreen': True}\n"
     seed_py += "if sys.argv[4]: d['LCCertificateTeamId'] = sys.argv[4]\n"
     seed_py += "if os.path.exists(sys.argv[3]):\n"
     seed_py += "  try:\n"
