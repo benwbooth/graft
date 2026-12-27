@@ -1,0 +1,536 @@
+## On-device sideloading support for graft:
+## - Packages xtool-built `.app` bundles into `.ipa` files
+## - Serves an AltStore / SideStore / BariStore / iLoaderX / AltLoad / LiveContainer
+##   compatible `source.json` + `.ipa`s + icons + mobile `/setup` page over HTTP
+## - Exports `.mobiledevicepairing` files from `/var/lib/lockdown` for on-device refresh
+## - Generates `ldprobe` (`luci-app-sidestore-loopback`) nftables rules for router-side
+##   loopback reflection so iOS's single VPN slot stays free at home.
+import env
+import ffi
+import fs
+import json
+import libc
+import net
+import path
+import process
+import string
+import lib as graft_core
+import xtool
+from lib import Config
+from lib import Saved
+
+pub const DEFAULT_PORT: i64 = 8787
+const LOCKDOWN_DIR: String = "/var/lib/lockdown"
+
+pub struct IpaInfo
+  name: String
+  bundle_id: String
+  version: String
+  build_version: String
+  date: String
+  size: i64
+  sha256: String
+  ipa_path: String
+  icon_path: String
+  project: String
+
+impl IpaInfo
+  pub def to_json_val self -> json.Json
+    json.from_entries [
+      ("name", json.from_str self.name),
+      ("bundleId", json.from_str self.bundle_id),
+      ("version", json.from_str self.version),
+      ("buildVersion", json.from_str self.build_version),
+      ("date", json.from_str self.date),
+      ("size", json.from_i64 self.size),
+      ("sha256", json.from_str self.sha256),
+      ("ipaPath", json.from_str self.ipa_path),
+      ("iconPath", json.from_str self.icon_path),
+      ("project", json.from_str self.project),
+    ]
+
+  pub def from_json j:json.Json -> Option[IpaInfo]
+    if not j.is_object
+      return None
+    bid = (j.get "bundleId").to_str
+    if bid.is_empty
+      return None
+    Some IpaInfo
+      name: (j.get "name").to_str
+      bundle_id: bid
+      version: (j.get "version").to_str
+      build_version: (j.get "buildVersion").to_str
+      date: (j.get "date").to_str
+      size: (j.get "size").to_i64
+      sha256: (j.get "sha256").to_str
+      ipa_path: (j.get "ipaPath").to_str
+      icon_path: (j.get "iconPath").to_str
+      project: (j.get "project").to_str
+
+pub def ipa_dir -> Path
+  (graft_core.state_dir).join "ipas"
+
+pub def ipa_path bundle_id:String -> Path
+  ipa_dir.join "$bundle_id.ipa"
+
+pub def icon_path bundle_id:String -> Path
+  ipa_dir.join "$bundle_id.png"
+
+pub def meta_path bundle_id:String -> Path
+  ipa_dir.join "$bundle_id.json"
+
+## Reads a top-level `key: value` scalar from `xtool.yml`.
+def _xtool_yml_val project:Path key:String -> Option[String]
+  yml = project.join "xtool.yml"
+  match fs.read_text yml.to_string_lossy
+    Err(_) -> None
+    Ok(t) ->
+      prefix = "$key:"
+      for raw_l in t.split "\n"
+        lt = raw_l.trim
+        if lt.starts_with prefix
+          v0 = lt[prefix.length:].trim
+          v1 = (v0.replace "\"" "").replace "'" ""
+          v = v1.trim
+          if not v.is_empty
+            return Some v
+      None
+
+## Extracts `<key>K</key> ... <string>V</string>` from an XML Info.plist.
+def _plist_string xml:String key:String -> Option[String]
+  needle = "<key>$key</key>"
+  pos = str_index_of xml needle
+  if pos < 0
+    return None
+  rest = xml[(pos + needle.length):]
+  s_open = str_index_of rest "<string>"
+  if s_open < 0 or s_open > 128
+    return None
+  after_open = rest[(s_open + 8):]
+  s_close = str_index_of after_open "</string>"
+  if s_close < 0
+    return None
+  val = after_open[0:s_close].trim
+  if val.is_empty
+    return None
+  Some val
+
+def _iso8601_now -> String
+  match process.run_sh "date -u +%Y-%m-%dT%H:%M:%SZ"
+    Ok(s) ->
+      t = s.trim
+      if t.is_empty then "2026-01-01T00:00:00Z" else t
+    Err(_) -> "2026-01-01T00:00:00Z"
+
+def _sha256_file file_path:String -> String
+  cmd = "sha256sum ${xtool.shell_quote file_path} | cut -d' ' -f1"
+  match process.run_sh cmd
+    Ok(s) -> s.trim
+    Err(_) -> ""
+
+def _find_app_bundle project:Path -> Option[Path]
+  xdir = project.join "xtool"
+  cmd = "ls -1d ${xtool.shell_quote xdir.to_string_lossy}/*.app 2>/dev/null | head -1"
+  match process.run_sh cmd
+    Ok(s) ->
+      t = s.trim
+      if t.is_empty then None else Some (Path t)
+    Err(_) -> None
+
+## Builds (when `rebuild` is true or no `.app` bundle exists yet) and packages
+## an xtool project into `~/.local/state/graft/ipas/<bundleID>.ipa`.
+pub def build_ipa project:Path configuration:String rebuild:bool -> Result[IpaInfo, String]
+  bid = match xtool.bundle_id project
+    Some(b) -> b
+    None -> return Err "no bundleID in ${project.to_string_lossy}/xtool.yml"
+  mut app_opt = _find_app_bundle project
+  if rebuild or app_opt.is_none
+    proj_str = project.to_string_lossy
+    cmd = "cd ${xtool.shell_quote proj_str} && TERM=dumb ${xtool.xtool_command project} dev build --configuration ${xtool.shell_quote configuration}"
+    match process.run_sh cmd
+      Ok(_) -> ()
+      Err(e) -> return Err "xtool dev build failed for ${graft_core.app_name project}: $e"
+    app_opt = _find_app_bundle project
+  app_bundle = match app_opt
+    Some(p) -> p
+    None -> return Err "no .app bundle found under ${project.to_string_lossy}/xtool/"
+  out_dir = ipa_dir
+  _ = fs.mkdir_p out_dir.to_string_lossy
+  out_ipa = ipa_path bid
+  tmp_ipa = "${out_ipa.to_string_lossy}.tmp"
+  stage_dir = "${out_dir.to_string_lossy}/.stage-$bid"
+  app_str = app_bundle.to_string_lossy
+  app_base = fs.basename app_str
+  zip_cmd = "rm -rf ${xtool.shell_quote stage_dir} ${xtool.shell_quote tmp_ipa} && mkdir -p ${xtool.shell_quote "$stage_dir/Payload"} && cp -a ${xtool.shell_quote app_str} ${xtool.shell_quote "$stage_dir/Payload/$app_base"} && (cd ${xtool.shell_quote stage_dir} && zip -qry ${xtool.shell_quote tmp_ipa} Payload) && rm -rf ${xtool.shell_quote stage_dir} && mv -f ${xtool.shell_quote tmp_ipa} ${xtool.shell_quote out_ipa.to_string_lossy}"
+  match process.run_sh zip_cmd
+    Ok(_) -> ()
+    Err(e) -> return Err "failed to package .ipa for $bid: $e"
+  ## Copy icon if present
+  mut icon_dst_s = ""
+  if let Some(rel_icon) = _xtool_yml_val project "iconPath"
+    src_icon = project.join rel_icon
+    if fs.path_exists src_icon.to_string_lossy
+      dst_icon = icon_path bid
+      match fs.copy_file src_icon.to_string_lossy dst_icon.to_string_lossy
+        Ok(_) -> icon_dst_s = dst_icon.to_string_lossy
+        Err(_) -> ()
+  ## Read Info.plist from the built .app (fallback to project's Info.plist)
+  mut plist_xml = ""
+  app_plist = app_bundle.join "Info.plist"
+  if let Ok(t) = fs.read_text app_plist.to_string_lossy
+    plist_xml = t
+  else
+    info_rel = (_xtool_yml_val project "infoPath") ?? "Info.plist"
+    if let Ok(t) = fs.read_text (project.join info_rel).to_string_lossy
+      plist_xml = t
+  ver = (_plist_string plist_xml "CFBundleShortVersionString") ?? "1.0"
+  bid_hash = (xtool.build_id project) ?? ""
+  bver = if not bid_hash.is_empty then bid_hash else ((_plist_string plist_xml "CFBundleVersion") ?? "1")
+  display_name = (_plist_string plist_xml "CFBundleDisplayName") ?? ((_plist_string plist_xml "CFBundleName") ?? (graft_core.app_name project))
+  sz = fs.file_size out_ipa.to_string_lossy
+  sha = _sha256_file out_ipa.to_string_lossy
+  info = IpaInfo
+    name: display_name
+    bundle_id: bid
+    version: ver
+    build_version: bver
+    date: _iso8601_now
+    size: sz
+    sha256: sha
+    ipa_path: out_ipa.to_string_lossy
+    icon_path: icon_dst_s
+    project: project.to_string_lossy
+  _ = fs.write_text (meta_path bid).to_string_lossy info.to_json_val.stringify
+  Ok info
+
+## Loads cached IpaInfo for a project if its `.ipa` exists on disk.
+pub def load_ipa_info project:Path -> Option[IpaInfo]
+  bid = match xtool.bundle_id project
+    Some(b) -> b
+    None -> return None
+  ipa_p = ipa_path bid
+  if not (fs.path_exists ipa_p.to_string_lossy)
+    return None
+  mp = meta_path bid
+  if let Ok(t) = fs.read_text mp.to_string_lossy
+    parsed = json.parse t
+    if let Some(info) = IpaInfo.from_json parsed
+      return Some info
+  ## Fallback if .ipa exists without sidecar metadata
+  sz = fs.file_size ipa_p.to_string_lossy
+  ic = icon_path bid
+  ic_s = if fs.path_exists ic.to_string_lossy then ic.to_string_lossy else ""
+  Some IpaInfo
+    name: graft_core.app_name project
+    bundle_id: bid
+    version: "1.0"
+    build_version: (xtool.build_id project) ?? "1"
+    date: _iso8601_now
+    size: sz
+    sha256: _sha256_file ipa_p.to_string_lossy
+    ipa_path: ipa_p.to_string_lossy
+    icon_path: ic_s
+    project: project.to_string_lossy
+
+## Generates an AltStore v2 / SideStore / BariStore / iLoaderX / AltLoad / LiveContainer
+## compatible `source.json` for all configured projects that have a packaged `.ipa`.
+pub def generate_source_json cfg:Config base_url:String -> String
+  host_nm = process.get_hostname
+  src_name = if host_nm.is_empty then "graft" else "graft ($host_nm)"
+  mut apps_j: Array[json.Json] = []
+  for proj in cfg.projects
+    if not (cfg.enabled proj)
+      continue
+    if let Some(info) = load_ipa_info proj
+      dl_url = "$base_url/ipas/${info.bundle_id}.ipa"
+      ic_url = if info.icon_path.is_empty then "" else "$base_url/icons/${info.bundle_id}.png"
+      ver_obj = json.from_entries [
+        ("version", json.from_str info.version),
+        ("buildVersion", json.from_str info.build_version),
+        ("date", json.from_str info.date),
+        ("downloadURL", json.from_str dl_url),
+        ("size", json.from_i64 info.size),
+        ("sha256", json.from_str info.sha256),
+        ("localizedDescription", json.from_str "graft build ${info.build_version}"),
+      ]
+      mut vers_j: Array[json.Json] = []
+      vers_j.push ver_obj
+      mut app_pairs: Array[(String, json.Json)] = [
+        ("name", json.from_str info.name),
+        ("bundleIdentifier", json.from_str info.bundle_id),
+        ("developerName", json.from_str (env.get "USER" ?? "graft")),
+        ("subtitle", json.from_str "Local graft build (${info.build_version})"),
+        ("localizedDescription", json.from_str "Packaged by graft from ${graft_core.short_path proj}. Install inside LiveContainer to bypass the 3-app limit, or natively via SideStore / BariStore / iLoaderX / AltLoad for PC-free auto-refresh."),
+        ("tintColor", json.from_str "#4F46E5"),
+        ("versions", json.from_array vers_j),
+      ]
+      if not ic_url.is_empty
+        app_pairs.push ("iconURL", json.from_str ic_url)
+      apps_j.push (json.from_entries app_pairs)
+  mut empty_news: Array[json.Json] = []
+  root = json.from_entries [
+    ("name", json.from_str src_name),
+    ("identifier", json.from_str "com.benwbooth.graft.source"),
+    ("subtitle", json.from_str "Local xtool builds served by graft"),
+    ("description", json.from_str "Add this source in SideStore, BariStore, iLoaderX, AltLoad, or LiveContainer to install and auto-refresh your local xtool apps without a USB tether."),
+    ("sourceURL", json.from_str "$base_url/source.json"),
+    ("apps", json.from_array apps_j),
+    ("news", json.from_array empty_news),
+  ]
+  root.stringify
+
+## Lists known phone UDIDs from `/var/lib/lockdown/*.plist` (excluding SystemConfiguration).
+pub def lockdown_udids -> Array[String]
+  mut out: Array[String] = []
+  cmd = "ls -1 ${xtool.shell_quote LOCKDOWN_DIR}/*.plist 2>/dev/null"
+  if let Ok(s) = process.run_sh cmd
+    for ln in s.split "\n"
+      t = ln.trim
+      if t.is_empty
+        continue
+      base = fs.basename t
+      if base == "SystemConfiguration.plist" or not (base.ends_with ".plist")
+        continue
+      out.push base[0:(base.length - 6)]
+  out
+
+## Builds a SideStore / BariStore / iLoaderX / AltLoad / StikDebug compatible
+## `.mobiledevicepairing` plist string from `/var/lib/lockdown/<udid>.plist`.
+pub def pairing_plist udid:String -> Result[String, String]
+  if udid.is_empty or (udid.contains "/") or (udid.contains "..")
+    return Err "invalid udid: $udid"
+  src = "$LOCKDOWN_DIR/$udid.plist"
+  raw = match fs.read_text src
+    Ok(t) -> t
+    Err(e) -> return Err "couldn't read $src (plug in and trust this computer first): $e"
+  if raw.contains "<key>UDID</key>"
+    return Ok raw
+  ## Inject <key>UDID</key><string>...</string> before the closing </dict>
+  needle = "</dict>"
+  pos = str_index_of raw needle
+  if pos < 0
+    return Err "unexpected plist format in $src (no </dict>)"
+  injected = "${raw[0:pos]}\t<key>UDID</key>\n\t<string>$udid</string>\n${raw[pos:]}"
+  Ok injected
+
+## Exports a `.mobiledevicepairing` file for `udid_in` (or the first known phone).
+pub def export_pairing udid_in:String out_path_in:String -> Result[String, String]
+  mut udid = udid_in.trim
+  if udid.is_empty
+    saved = Saved.load None
+    phones = saved.sorted_phones
+    if not phones.is_empty
+      udid = phones[0].udid
+    else
+      ld = lockdown_udids
+      if not ld.is_empty
+        udid = ld[0]
+  if udid.is_empty
+    return Err "no paired iPhone found in graft state or $LOCKDOWN_DIR"
+  xml = match pairing_plist udid
+    Ok(x) -> x
+    Err(e) -> return Err e
+  dst = if out_path_in.trim.is_empty then "$udid.mobiledevicepairing" else out_path_in.trim
+  match fs.write_text dst xml
+    Ok(_) -> Ok dst
+    Err(e) -> Err "couldn't write $dst: $e"
+
+## Generates stateless `nftables` reflection rules (the `ldprobe` /
+## `luci-app-sidestore-loopback` technique) for an OpenWrt 25.12+ (`fw4`) or
+## Linux router so SideStore / BariStore / iLoaderX / LiveContainer can talk to
+## the phone's own pairing daemon at `10.7.0.1` over home Wi-Fi or WireGuard
+## without occupying iOS's single VPN slot.
+pub def loopback_rules lan_iface_in:String vpn_iface_in:String -> String
+  lan = if lan_iface_in.trim.is_empty then "br-lan" else lan_iface_in.trim
+  vpn = vpn_iface_in.trim
+  mut if_expr = "\"$lan\""
+  if not vpn.is_empty
+    if_expr = "{ \"$lan\", \"$vpn\" }"
+  mut s = "# graft loopback-rules (ldprobe / luci-app-sidestore-loopback technique)\n"
+  s += "#\n"
+  s += "# Reflects traffic sent by an iPhone to 10.7.0.1 (SideStore / BariStore /\n"
+  s += "# iLoaderX / LiveContainer / StikDebug loopback target) back to the phone's\n"
+  s += "# own IP on the router, freeing up iOS's single VPN slot while at home.\n"
+  s += "#\n"
+  s += "# OpenWrt 25.12+ (fw4): save to /etc/nftables.d/90-graft-loopback.nft\n"
+  s += "# and run: fw4 reload\n"
+  s += "# Generic Linux router: nft -f /etc/nftables.d/90-graft-loopback.nft\n\n"
+  s += "table inet graft_loopback {\n"
+  s += "    chain prerouting {\n"
+  s += "        type nat hook prerouting priority dstnat - 5; policy accept;\n"
+  s += "        # Bounce 10.7.0.1 -> sender's own IP (lockdown 62078 & remotepairingd 49152)\n"
+  s += "        iifname $if_expr ip daddr 10.7.0.1 tcp dport { 49152, 62078 } dnat ip to ip saddr\n"
+  s += "    }\n\n"
+  s += "    chain postrouting {\n"
+  s += "        type nat hook postrouting priority srcnat - 5; policy accept;\n"
+  s += "        # Hairpin SNAT so the phone sees the reply from 10.7.0.1\n"
+  s += "        oifname $if_expr ip daddr != 10.7.0.1 ct status dnat snat ip to 10.7.0.1\n"
+  s += "    }\n"
+  s += "}\n"
+  s
+
+## Detects a LAN/Tailscale IPv4 address for display in `graft-cli serve`.
+pub def detect_host_ip -> String
+  if let Ok(ts) = process.run_sh "tailscale ip -4 2>/dev/null | head -1"
+    if not ts.trim.is_empty
+      return ts.trim
+  if let Ok(lan) = process.run_sh "ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.*src \\([0-9.]*\\).*/\\1/p' | head -1"
+    if not lan.trim.is_empty
+      return lan.trim
+  "127.0.0.1"
+
+def _is_safe_filename name:String suffix:String -> bool
+  if name.is_empty or (name.contains "/") or (name.contains "\\") or (name.contains "..")
+    return false
+  name.ends_with suffix
+
+def _send_http_text fd:i64 status:String ctype:String body:String -> ()
+  hdr = "HTTP/1.1 $status\r\nContent-Type: $ctype\r\nContent-Length: ${body.length}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+  _ = libc.write_bytes fd (libc.string_to_bytes hdr)
+  if not body.is_empty
+    _ = libc.write_bytes fd (libc.string_to_bytes body)
+
+def _send_http_file fd:i64 file_path:String ctype:String -> ()
+  sz = fs.file_size file_path
+  if sz < 0
+    _send_http_text fd "404 Not Found" "text/plain; charset=utf-8" "not found\n"
+    return ()
+  ffd = libc.open file_path 0 0
+  if ffd < 0
+    _send_http_text fd "404 Not Found" "text/plain; charset=utf-8" "not found\n"
+    return ()
+  hdr = "HTTP/1.1 200 OK\r\nContent-Type: $ctype\r\nContent-Length: $sz\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+  _ = libc.write_bytes fd (libc.string_to_bytes hdr)
+  while true
+    chunk = libc.read_bytes ffd 65536
+    if chunk.is_empty
+      break
+    mut written: i64 = 0
+    while written < chunk.length
+      slice = if written == 0 then chunk else chunk[written:]
+      n = libc.write_bytes fd slice
+      if n <= 0
+        break
+      written += n
+    if written < chunk.length
+      break
+  _ = libc.close ffd
+
+def _setup_html cfg:Config base_url:String serve_pairing:bool -> String
+  src_url = "$base_url/source.json"
+  mut app_rows = ""
+  for proj in cfg.projects
+    if not (cfg.enabled proj)
+      continue
+    if let Some(info) = load_ipa_info proj
+      mb = info.size / (1024 * 1024)
+      app_rows += "<li><strong>${info.name}</strong> (<code>${info.bundle_id}</code>, build <code>${info.build_version}</code>, ${mb} MB) — <a href=\"/ipas/${info.bundle_id}.ipa\">Download .ipa</a></li>\n"
+  if app_rows.is_empty
+    app_rows = "<li>No .ipa packages built yet. Run <code>graft-cli build-ipa</code> on your PC.</li>\n"
+  mut pair_section = ""
+  if serve_pairing
+    mut links = ""
+    for u in lockdown_udids
+      links += "<li><a href=\"/pairing/$u.mobiledevicepairing\">$u.mobiledevicepairing</a></li>\n"
+    if not links.is_empty
+      pair_section = "<h2>Pairing Files</h2><ul>$links</ul>"
+  "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>graft — On-Device Sideloading</title><style>body{font-family:-apple-system,system-ui,sans-serif;background:#0e0f12;color:#f3f4f6;max-width:640px;margin:0 auto;padding:20px;line-height:1.5}a{color:#818cf8}code{background:#1f2937;padding:2px 6px;border-radius:4px;font-size:0.9em}.btn{display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;margin:6px 6px 6px 0;font-weight:600}ul{padding-left:20px}li{margin:8px 0}</style></head><body><h1>graft Source</h1><p>Source URL: <code>$src_url</code></p><p><a class=\"btn\" href=\"sidestore://source?url=$src_url\">Add to SideStore</a><a class=\"btn\" href=\"altstore://source?url=$src_url\">Add to AltStore</a><a class=\"btn\" href=\"/source.json\">View source.json</a></p><h2>Packaged Apps</h2><ul>$app_rows</ul>$pair_section<h2>Remove 3-App Limit &amp; PC Tether</h2><ul><li><strong>Bypass 3-app limit:</strong> Install <strong>LiveContainer</strong> (1 slot) and add these apps inside it, or use <strong>BariStore</strong> inside <code>a-Shell</code> (0 extra slots).</li><li><strong>PC-free 7-day auto-refresh:</strong> Use <strong>SideStore</strong>, <strong>BariStore</strong>, <strong>iLoaderX</strong>, or <strong>AltLoad</strong> with an Apple Shortcut automation to refresh every few days directly on your iPhone.</li><li><strong>Free your iOS VPN slot at home:</strong> Run <code>graft-cli loopback-rules</code> on your PC to get OpenWrt/nftables reflection rules (<code>ldprobe</code>).</li></ul></body></html>"
+
+def _handle_client cfg:Config fd:i64 fallback_host:String port:i64 serve_pairing:bool -> ()
+  raw_bytes = libc.read_bytes fd 8192
+  if raw_bytes.is_empty
+    return ()
+  req = libc.bytes_to_string raw_bytes
+  lines = req.split "\n"
+  if lines.is_empty
+    return ()
+  req_line = lines[0].trim
+  parts = req_line.split " "
+  if parts.length < 2
+    _send_http_text fd "400 Bad Request" "text/plain" "bad request\n"
+    return ()
+  method = parts[0]
+  raw_path = parts[1]
+  q_pos = str_index_of raw_path "?"
+  req_path = if q_pos >= 0 then raw_path[0:q_pos] else raw_path
+  if method != "GET" and method != "HEAD"
+    _send_http_text fd "405 Method Not Allowed" "text/plain" "method not allowed\n"
+    return ()
+  mut host_hdr = "$fallback_host:$port"
+  for ln in lines
+    lt = ln.trim
+    if lt.to_lower.starts_with "host:"
+      hv = lt[5:].trim
+      if not hv.is_empty
+        host_hdr = hv
+      break
+  base_url = "http://$host_hdr"
+  if req_path == "/source.json"
+    body = generate_source_json cfg base_url
+    _send_http_text fd "200 OK" "application/json; charset=utf-8" body
+    return ()
+  if req_path == "/" or req_path == "/setup"
+    html = _setup_html cfg base_url serve_pairing
+    _send_http_text fd "200 OK" "text/html; charset=utf-8" html
+    return ()
+  if req_path.starts_with "/ipas/"
+    fname = req_path[6:]
+    if not (_is_safe_filename fname ".ipa")
+      _send_http_text fd "400 Bad Request" "text/plain" "invalid filename\n"
+      return ()
+    fp = (ipa_dir.join fname).to_string_lossy
+    _send_http_file fd fp "application/octet-stream"
+    return ()
+  if req_path.starts_with "/icons/"
+    fname = req_path[7:]
+    if not (_is_safe_filename fname ".png")
+      _send_http_text fd "400 Bad Request" "text/plain" "invalid filename\n"
+      return ()
+    fp = (ipa_dir.join fname).to_string_lossy
+    _send_http_file fd fp "image/png"
+    return ()
+  if serve_pairing and (req_path.starts_with "/pairing/")
+    fname = req_path[9:]
+    if not (_is_safe_filename fname ".mobiledevicepairing")
+      _send_http_text fd "400 Bad Request" "text/plain" "invalid filename\n"
+      return ()
+    udid = fname[0:(fname.length - 20)]
+    match pairing_plist udid
+      Ok(xml) -> _send_http_text fd "200 OK" "application/x-plist" xml
+      Err(e) -> _send_http_text fd "404 Not Found" "text/plain" "$e\n"
+    return ()
+  _send_http_text fd "404 Not Found" "text/plain; charset=utf-8" "not found\n"
+
+## Runs the HTTP source server synchronously (used by `graft-cli serve`).
+pub def serve cfg:Config bind_host:String port:i64 serve_pairing:bool -> i32
+  addr = "$bind_host:$port"
+  listener = match net.TcpListener.bind addr
+    Ok(l) -> l
+    Err(e) ->
+      eprint "graft serve: couldn't bind $addr: $e"
+      return 1
+  adv_ip = if bind_host == "0.0.0.0" or bind_host.is_empty then detect_host_ip else bind_host
+  print "graft source server listening on http://$adv_ip:$port"
+  print "  source JSON:  http://$adv_ip:$port/source.json"
+  print "  iPhone setup: http://$adv_ip:$port/setup"
+  if serve_pairing
+    print "  pairing URL:  http://$adv_ip:$port/pairing/<udid>.mobiledevicepairing"
+  while true
+    match listener.accept
+      Ok(stream) ->
+        fd = stream.fd
+        _handle_client cfg fd adv_ip port serve_pairing
+        _ = libc.close fd
+      Err(_) ->
+        process.sleep_ms 50
+  0
+
+test "loopback_rules_and_plist_helpers"
+  r = loopback_rules "br-lan" "wg0"
+  assert (r.contains "10.7.0.1")
+  assert (r.contains "49152")
+  assert (r.contains "62078")
+  assert (r.contains "wg0")
+  xml = "<dict><key>CFBundleShortVersionString</key><string>2.1.0</string></dict>"
+  v = (_plist_string xml "CFBundleShortVersionString") ?? ""
+  assert_eq v "2.1.0"

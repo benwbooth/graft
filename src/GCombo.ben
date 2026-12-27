@@ -1,0 +1,202 @@
+## Auto-ported QML Component `GCombo` from GCombo.qml via ben-port v3 (QML -> BenUI).
+import ui
+import json
+import Theme
+import GTip
+import GLabel
+import MacComboItem
+
+pub struct GComboProps
+  model: Array[String]
+  tip: String
+  id: String
+  text: String
+  title: String
+  name: String
+  source: String
+  placeholderText: String
+  displayText: String
+  currentText: String
+  iconUrl: String
+  macStyle: String
+  elide: String
+  font: String
+  visible: bool
+  shown: bool
+  enabled: bool
+  checked: bool
+  highlighted: bool
+  monoIcon: bool
+  down: bool
+  pressed: bool
+  hovered: bool
+  containsMouse: bool
+  active: bool
+  moving: bool
+  canToggle: bool
+  restored: bool
+  focus: bool
+  activeFocus: bool
+  clip: bool
+  wrapMode: bool
+  vertical: bool
+  horizontal: bool
+  dark: bool
+  echoMode: i64
+  currentIndex: i64
+  count: i64
+  flags: i64
+  visibility: i64
+  x: i64
+  y: i64
+  position: f64
+  contentX: f64
+  contentY: f64
+  width: i64
+  height: i64
+  contentWidth: i64
+  contentHeight: i64
+  implicitWidth: i64
+  implicitHeight: i64
+  implicitContentWidth: i64
+  implicitContentHeight: i64
+  indicator_width: i64
+  spacing: i64
+  padding: i64
+  leftPadding: i64
+  rightPadding: i64
+  topPadding: i64
+  bottomPadding: i64
+  radius: i64
+  size: i64
+  z: i64
+  opacity: f64
+  color: ui.Color
+  accent: ui.Color
+  menu: json.Json
+  subMenu: json.Json
+  popup: json.Json
+  parent: json.Json
+  contentItem: json.Json
+  modelData: json.Json
+  fill_w: bool
+  fill_h: bool
+  anchors_fill: String
+  anchors_center_in: String
+  action: String
+  children: Array[ui.El]
+
+pub def default_GCombo_props -> GComboProps
+  mut p = GComboProps
+    model: []
+    tip: ""
+    id: ""
+    text: ""
+    title: ""
+    name: ""
+    source: ""
+    placeholderText: ""
+    displayText: ""
+    currentText: ""
+    iconUrl: ""
+    macStyle: ""
+    elide: ""
+    font: ""
+    visible: true
+    shown: false
+    enabled: true
+    checked: false
+    highlighted: false
+    monoIcon: false
+    down: false
+    pressed: false
+    hovered: false
+    containsMouse: false
+    active: false
+    moving: false
+    canToggle: false
+    restored: false
+    focus: false
+    activeFocus: false
+    clip: false
+    wrapMode: false
+    vertical: false
+    horizontal: false
+    dark: false
+    echoMode: 0
+    currentIndex: 0
+    count: 0
+    flags: 0
+    visibility: 0
+    x: 0
+    y: 0
+    position: 0.0
+    contentX: 0.0
+    contentY: 0.0
+    width: 0
+    height: 0
+    contentWidth: 0
+    contentHeight: 0
+    implicitWidth: 0
+    implicitHeight: 0
+    implicitContentWidth: 0
+    implicitContentHeight: 0
+    indicator_width: 20
+    spacing: 0
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    radius: 0
+    size: 13
+    z: 0
+    opacity: 1.0
+    color: ui.color_none
+    accent: ui.color_none
+    menu: json.null_val
+    subMenu: json.null_val
+    popup: json.null_val
+    parent: json.null_val
+    contentItem: json.null_val
+    modelData: json.null_val
+    fill_w: false
+    fill_h: false
+    anchors_fill: ""
+    anchors_center_in: ""
+    action: ""
+    children: []
+  p.tip = ""
+  p
+
+pub def render_GCombo props_in:GComboProps -> ui.El
+  mut props = props_in
+  if not props.visible
+    return (ui.Box width=0 height=0)
+  mut _cp0 = GTip.default_GTip_props
+  _cp0.visible = ((props.hovered and (props.tip != "")) and (not ((props.popup.get "visible").is_truthy)))
+  _cp0.text = props.tip
+  _cel1 = GTip.render_GTip _cp0
+  mut _cp2 = GLabel.default_GLabel_props
+  _cp2.leftPadding = 12
+  _cp2.rightPadding = 28
+  _cp2.text = props.displayText
+  _cel3 = GLabel.render_GLabel _cp2
+  mut _cp4 = MacComboItem.default_MacComboItem_props
+  _cp4.combo = props
+  _cel5 = MacComboItem.render_MacComboItem _cp4
+  cw = if props.width > 0 then props.width else 120
+  sel_txt = if not props.displayText.is_empty then props.displayText else (if props.currentIndex >= 0 and props.currentIndex < props.model.length then props.model[props.currentIndex] else "")
+  mut lbl = GLabel.default_GLabel_props
+  lbl.text = sel_txt
+  return (ui.Rectangle id="c" width=cw height=Theme.controlHeight radius=(Theme.controlHeight / 2) bg=Theme.field has_border=true border_width=1 border=Theme.separator action=props.action children=[
+    ui.Row anchors_fill="parent" pad_left=12 pad_right=12 align_v="center" spacing=6 children=[
+      GLabel.render_GLabel lbl,
+      ui.Box fill_w=true flex=1,
+      ui.Label text="▾" fg=Theme.fgSecondary size=((trunc_i32 (Theme.small as f64)) as i64)
+    ]
+  ])
+
+pub def render -> ui.El
+  return (render_GCombo default_GCombo_props)
+

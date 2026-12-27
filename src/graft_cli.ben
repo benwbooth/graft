@@ -1,0 +1,304 @@
+## Ported from core/src/bin/graft-cli.rs (`graft` headless CLI: status, watch, install, webclips-profile, webclips-folder).
+import env
+import ffi
+import fs
+import json
+import net
+import path
+import string
+import lib as graft_core
+import source
+import webclips
+from lib import Engine
+from lib import Saved
+from lib import Update
+from webclips import Gathered
+
+pub def is_cli_cmd cmd:String -> bool
+  cmd == "status" or cmd == "watch" or cmd == "install" or cmd == "webclips-profile" or cmd == "webclips-folder" or cmd == "build-ipa" or cmd == "serve" or cmd == "export-pairing" or cmd == "loopback-rules"
+
+def _realpath_or_self p:String -> Path
+  mut out = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_rp = ffi.dlsym h "realpath"
+    if fn_rp != 0
+      p_cs = ffi.cstr p
+      res = ffi.call2 fn_rp p_cs 0
+      ffi.free p_cs
+      if res != 0
+        out = ffi.read_cstr res
+        ffi.free res
+  if out.is_empty
+    return Path p
+  Path out
+
+## The running graft's live state, through its `$XDG_RUNTIME_DIR/graft.sock`.
+pub def live_status -> Option[json.Json]
+  rt = env.get "XDG_RUNTIME_DIR" ?? "/tmp"
+  sock = "$rt/graft.sock"
+  fd = net.unix_connect sock 500
+  if fd < 0
+    return None
+  _ = net.unix_write fd "status\n"
+  raw = net.unix_read_n fd 131072
+  net.unix_close fd
+  if raw.trim.is_empty
+    return None
+  parsed = json.parse raw
+  if not parsed.is_object
+    return None
+  Some parsed
+
+pub def run args:Array[String] -> i32
+  cmd = if args.is_empty then "status" else args[0]
+  match cmd
+    "status" ->
+      if let Some(live) = live_status
+        run_app = (live.get "runningApp").to_str
+        run_desc = if not (live.get "runningApp").is_null and (not run_app.is_empty) then "installing $run_app (${(live.get "stage").to_str} ${(live.get "percent").to_i64}%)" else "idle"
+        mux_s = if (live.get "usbmuxd").is_truthy then "ok" else "not answering"
+        print "graft is running: usbmuxd $mux_s, $run_desc"
+        q_cnt = (live.get "queued").to_i64
+        if q_cnt > 0
+          print "  $q_cnt more install(s) waiting"
+        for a in (live.get "apps").items
+          nm = if (a.get "name").to_str.is_empty then "?" else (a.get "name").to_str
+          pt = (a.get "path").to_str
+          bd = if (a.get "buildId").to_str.is_empty then "?" else (a.get "buildId").to_str
+          print "  $nm ($pt): build $bd"
+        for p in (live.get "phones").items
+          via = (p.get "via").to_str
+          via_s = if via == "usb" then "plugged in" else (if via == "wifi" then "on Wi-Fi" else "not connected")
+          pnm = if (p.get "name").to_str.is_empty then "?" else (p.get "name").to_str
+          print "  $pnm: $via_s"
+          for a in (p.get "apps").items
+            anm = if (a.get "app").to_str.is_empty then "?" else (a.get "app").to_str
+            if not (a.get "enabled").is_truthy
+              rem_note = if (a.get "removing").is_truthy then ", removing now" else (if (a.get "installedAt").to_i64 != 0 then ", removed when plugged in" else "")
+              print "    $anm: switched off$rem_note"
+            else
+              inst_note = if (a.get "installing").is_truthy then ", installing now" else (if (a.get "queued").is_truthy then ", install waiting" else "")
+              utd = if (a.get "upToDate").is_truthy then "up to date" else "out of date"
+              print "    $anm: installed ${(a.get "installedText").to_str} (${(a.get "installedBuild").to_str}), $utd$inst_note"
+        logs = (live.get "log").items
+        start_l = if logs.length > 8 then (logs.length - 8) else 0
+        mut li = start_l
+        while li < logs.length
+          print "  | ${logs[li].to_str}"
+          li += 1
+        print ""
+      cfg = graft_core.Config.load
+      for p in cfg.projects
+        off_s = if cfg.enabled p then "" else ", switched off"
+        print "project: ${graft_core.app_name p} (${p.to_string_lossy})$off_s"
+      first_p = if cfg.projects.is_empty then None else Some cfg.projects[0]
+      saved = Saved.load first_p
+      phones = saved.sorted_phones
+      if phones.is_empty
+        print "no phones yet: plug one in with graft running"
+      for p in phones
+        print "${p.name} (${p.udid}):"
+        for proj in cfg.projects
+          a = p.app proj
+          anm = graft_core.app_name proj
+          if a.installed_at == 0
+            print "  $anm: never installed"
+          else
+            print "  $anm: installed ${graft_core.relative a.installed_at} (${a.installed_build}), expires ${graft_core.relative a.expires_at} (${graft_core.fmt_date a.expires_at})"
+          if not a.last_error.is_empty
+            print "    last attempt failed: ${a.last_error}"
+      0
+    "webclips-profile" ->
+      if args.length < 2 or args[1].is_empty
+        eprint "usage: graft-cli webclips-profile FILE.mobileconfig"
+        return 2
+      out_file = args[1]
+      cfg = graft_core.Config.load
+      mut clips: Array[webclips.WebClip] = []
+      for p in cfg.projects
+        for c in webclips.listed p
+          clips.push c
+      folder = if cfg.webclip_folder.trim.is_empty then "Web Apps" else cfg.webclip_folder.trim
+      match webclips.profile folder clips
+        Err(e) ->
+          eprint "$e"
+          1
+        Ok(xml) ->
+          match fs.write_text out_file xml
+            Err(e) ->
+              eprint "$e"
+              1
+            Ok(_) ->
+              print "wrote ${clips.length} web apps to $out_file"
+              0
+    "webclips-folder" ->
+      saved = Saved.load None
+      phones = saved.sorted_phones
+      udid = if phones.is_empty then "" else phones[0].udid
+      cfg = graft_core.Config.load
+      mut clips: Array[webclips.WebClip] = []
+      for p in cfg.projects
+        for c in webclips.listed p
+          clips.push c
+      folder = if cfg.webclip_folder.trim.is_empty then "Web Apps" else cfg.webclip_folder.trim
+      inst_res = match webclips.is_installed udid true
+        Ok(b) -> "Ok($b)"
+        Err(e) -> "Err($e)"
+      print "profile installed: $inst_res"
+      mut dump_mode = false
+      for a in args
+        if a == "--dump"
+          dump_mode = true
+      if dump_mode
+        match webclips.icon_state udid true
+          Ok(xml) ->
+            for ln in xml.split "\n"
+              t = ln.trim
+              if (t.contains "displayName") or (t.contains "webClipURL") or (t.contains "iconLists")
+                print "  $t"
+          Err(e) ->
+            print "icon state: $e"
+        return 0
+      match webclips.gather udid true folder clips
+        Ok(g) ->
+          match g
+            Gathered.Moved -> print "made the \"$folder\" folder"
+            Gathered.AlreadyInFolder -> print "already in a folder"
+            Gathered.NotFound -> print "the web app icons aren't on the Home Screen (yet)"
+        Err(e) ->
+          print "$e"
+      0
+    "build-ipa" ->
+      cfg = graft_core.Config.load
+      mut rebuild = false
+      mut only_p: Option[Path] = None
+      mut bi: i64 = 1
+      while bi < args.length
+        a = args[bi]
+        if a == "--rebuild" or a == "-r"
+          rebuild = true
+        elif not a.is_empty
+          only_p = Some (_realpath_or_self a)
+        bi += 1
+      mut targets: Array[Path] = []
+      match only_p
+        Some(p) -> targets.push p
+        None ->
+          for p in cfg.projects
+            if cfg.enabled p
+              targets.push p
+      if targets.is_empty
+        eprint "no enabled projects in graft config"
+        return 1
+      mut any_err = false
+      for proj in targets
+        match source.build_ipa proj cfg.configuration rebuild
+          Ok(info) ->
+            mb = info.size / (1024 * 1024)
+            print "packaged ${info.name} (${info.bundle_id}, build ${info.build_version}, ${mb} MB) -> ${info.ipa_path}"
+          Err(e) ->
+            eprint "build-ipa failed for ${proj.to_string_lossy}: $e"
+            any_err = true
+      if any_err then 1 else 0
+    "serve" ->
+      cfg = graft_core.Config.load
+      mut host = "0.0.0.0"
+      mut port: i64 = source.DEFAULT_PORT
+      mut serve_pairing = false
+      mut auto_pkg = true
+      mut si: i64 = 1
+      while si < args.length
+        a = args[si]
+        if a == "--port" and (si + 1) < args.length
+          port = args[si + 1].string.parse_i64 source.DEFAULT_PORT
+          si += 1
+        elif a == "--host" and (si + 1) < args.length
+          host = args[si + 1]
+          si += 1
+        elif a == "--serve-pairing"
+          serve_pairing = true
+        elif a == "--no-build"
+          auto_pkg = false
+        si += 1
+      if auto_pkg
+        for proj in cfg.projects
+          if cfg.enabled proj and (source.load_ipa_info proj).is_none
+            match source.build_ipa proj cfg.configuration false
+              Ok(info) ->
+                print "packaged ${info.name} -> ${info.ipa_path}"
+              Err(e) ->
+                eprint "warning: couldn't package ${graft_core.app_name proj}: $e"
+      source.serve cfg host port serve_pairing
+    "export-pairing" ->
+      udid_arg = if args.length >= 2 then args[1] else ""
+      out_arg = if args.length >= 3 then args[2] else ""
+      match source.export_pairing udid_arg out_arg
+        Ok(dst) ->
+          print "wrote pairing file: $dst"
+          print "import this file in SideStore, BariStore, iLoaderX, AltLoad, or StikDebug"
+          0
+        Err(e) ->
+          eprint "$e"
+          1
+    "loopback-rules" ->
+      lan = if args.length >= 2 then args[1] else "br-lan"
+      vpn = if args.length >= 3 then args[2] else ""
+      print (source.loopback_rules lan vpn)
+      0
+    "watch" ->
+      _run_watch_or_install false None
+    "install" ->
+      only = if args.length >= 2 and (not args[1].is_empty) then Some (_realpath_or_self args[1]) else None
+      _run_watch_or_install true only
+    _ ->
+      print "graft-cli status | watch | install [project] | build-ipa [--rebuild] [project] | serve [--port 8787] [--serve-pairing] | export-pairing [udid] [out] | loopback-rules [lan] [vpn]"
+      0
+
+def _run_watch_or_install once:bool only:Option[Path] -> i32
+  ch: Channel[Update] = channel ()
+  engine = Engine.new fn (u) -> ()
+    ch.send u
+  engine.start
+  mut started = false
+  mut tries: i64 = 0
+  while true
+    if let Some(u) = ch.recv
+      match u
+        Update.Log(l) ->
+          print "$l"
+        Update.Changed(v) ->
+          if once
+            running = (not (v.get "running").is_null) or ((v.get "queued").to_i64 > 0)
+            if (not started) and (not running)
+              tries += 1
+              if engine.install_now only
+                started = true
+              elif tries > 20
+                eprint "no phone plugged in or on Wi-Fi"
+                return 1
+            elif running
+              started = true
+            elif started
+              mut failed = false
+              for p in (v.get "phones").items
+                if (p.get "attached").is_truthy
+                  for a in (p.get "apps").items
+                    matches_only = match only
+                      None -> true
+                      Some(o) -> (a.get "project").to_str == o.to_string_lossy
+                    if matches_only and (not (a.get "lastError").to_str.is_empty)
+                      failed = true
+              return if failed then 1 else 0
+  0
+
+def main -> ()
+  mut cli_args: Array[String] = []
+  raw = env.args
+  mut i: i64 = 1
+  while i < raw.length
+    cli_args.push raw[i]
+    i += 1
+  code = run cli_args
+  if code != 0
+    graft_core.exit_process (code as i64)

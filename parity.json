@@ -1,0 +1,49 @@
+{
+  "name": "graft",
+  "entry": "src/main.ben",
+  "launcher": "~/.local/bin/graft",
+  "study_cmd": "QT_QPA_PLATFORM=offscreen GRAFT_SCREENSHOT={REF_PNG} /run/current-system/sw/bin/graft",
+  "screenshot_args": [],
+  "min_layout_similarity": 80.0,
+  "max_stubs": {
+    "match_expr": 0,
+    "matches_pat": 0,
+    "array_str_find": 0
+  },
+  "claims": [
+    {
+      "title": "CLI --version prints exact package version matching original",
+      "args": ["--version"],
+      "expect_contains": ["graft 0.1.0"]
+    },
+    {
+      "title": "CLI --help prints exact usage matching original",
+      "args": ["--help"],
+      "expect_contains": [
+        "Keeps an xtool-built iOS app installed on your iPhone: plug it in and graft",
+        "reinstalls the app before its 7-day signing runs out.",
+        "graft               open the window",
+        "graft --background  tray icon only",
+        "Without the window: graft-cli status | watch | install"
+      ]
+    },
+    {
+      "title": "CLI status inspects real configured projects and saved iPhone install states",
+      "args": ["status"],
+      "expect_contains": [
+        "project: Acorn (/home/ben/src/acorn)",
+        "project: avistream (/home/ben/src/avistream-ios)",
+        "project: Ios (/home/ben/src/elsewhere/ios), switched off",
+        "roxanne-iphone (00008140-001654490A03801C):",
+        "iPhone (00008150-001C3DC12292401C):"
+      ]
+    },
+    {
+      "title": "CLI webclips-profile builds real iOS .mobileconfig plist from project webclips",
+      "args": ["webclips-profile", "/tmp/graft_parity_webclips.mobileconfig"],
+      "expect_contains": [
+        "web apps to /tmp/graft_parity_webclips.mobileconfig"
+      ]
+    }
+  ]
+}

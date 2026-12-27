@@ -1,0 +1,1819 @@
+## Auto-ported QML Component `Main` from Main.qml via ben-port v3 (QML -> BenUI).
+import ui
+import string
+import json
+import Theme
+import GLabel
+import GButton
+import PushButton
+import GIcon
+import GSwitch
+import GField
+import GCombo
+import GTip
+
+def _qml_dict_get d:Dict[String, String] k:String def_v:String -> String
+  return (d.get k) ?? def_v
+
+pub struct GroupProps
+  rows: String
+  id: String
+  text: String
+  title: String
+  name: String
+  source: String
+  placeholderText: String
+  displayText: String
+  currentText: String
+  iconUrl: String
+  macStyle: String
+  elide: String
+  font: String
+  visible: bool
+  shown: bool
+  enabled: bool
+  checked: bool
+  highlighted: bool
+  monoIcon: bool
+  down: bool
+  pressed: bool
+  hovered: bool
+  containsMouse: bool
+  active: bool
+  moving: bool
+  canToggle: bool
+  restored: bool
+  focus: bool
+  activeFocus: bool
+  clip: bool
+  wrapMode: bool
+  vertical: bool
+  horizontal: bool
+  dark: bool
+  echoMode: i64
+  currentIndex: i64
+  count: i64
+  flags: i64
+  visibility: i64
+  x: i64
+  y: i64
+  position: f64
+  contentX: f64
+  contentY: f64
+  width: i64
+  height: i64
+  contentWidth: i64
+  contentHeight: i64
+  implicitWidth: i64
+  implicitHeight: i64
+  implicitContentWidth: i64
+  implicitContentHeight: i64
+  indicator_width: i64
+  spacing: i64
+  padding: i64
+  leftPadding: i64
+  rightPadding: i64
+  topPadding: i64
+  bottomPadding: i64
+  radius: i64
+  size: i64
+  z: i64
+  opacity: f64
+  color: ui.Color
+  accent: ui.Color
+  menu: json.Json
+  subMenu: json.Json
+  popup: json.Json
+  parent: json.Json
+  contentItem: json.Json
+  modelData: json.Json
+  fill_w: bool
+  fill_h: bool
+  anchors_fill: String
+  anchors_center_in: String
+  action: String
+  children: Array[ui.El]
+
+pub def default_Group_props -> GroupProps
+  _outer_root = default_Main_props
+  mut p = GroupProps
+    rows: ""
+    id: ""
+    text: ""
+    title: ""
+    name: ""
+    source: ""
+    placeholderText: ""
+    displayText: ""
+    currentText: ""
+    iconUrl: ""
+    macStyle: ""
+    elide: ""
+    font: ""
+    visible: true
+    shown: false
+    enabled: true
+    checked: false
+    highlighted: false
+    monoIcon: false
+    down: false
+    pressed: false
+    hovered: false
+    containsMouse: false
+    active: false
+    moving: false
+    canToggle: false
+    restored: false
+    focus: false
+    activeFocus: false
+    clip: false
+    wrapMode: false
+    vertical: false
+    horizontal: false
+    dark: false
+    echoMode: 0
+    currentIndex: 0
+    count: 0
+    flags: 0
+    visibility: 0
+    x: 0
+    y: 0
+    position: 0.0
+    contentX: 0.0
+    contentY: 0.0
+    width: 0
+    height: 0
+    contentWidth: 0
+    contentHeight: 0
+    implicitWidth: 0
+    implicitHeight: 0
+    implicitContentWidth: 0
+    implicitContentHeight: 0
+    indicator_width: 20
+    spacing: 0
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    radius: 0
+    size: 13
+    z: 0
+    opacity: 1.0
+    color: ui.color_none
+    accent: ui.color_none
+    menu: json.null_val
+    subMenu: json.null_val
+    popup: json.null_val
+    parent: json.null_val
+    contentItem: json.null_val
+    modelData: json.null_val
+    fill_w: false
+    fill_h: false
+    anchors_fill: ""
+    anchors_center_in: ""
+    action: ""
+    children: []
+  p
+
+def _cap_first s:String -> String
+  if s.is_empty
+    return ""
+  s[0:1].to_upper + s[1:]
+
+pub def render_Group props_in:GroupProps -> ui.El
+  mut props = props_in
+  if not props.visible
+    return (ui.Box width=0 height=0)
+  bg_c = if Theme.dark then (ui.rgba 255 255 255 ((trunc_i32 (0.05 * 255.0)) as i64)) else (ui.rgba 0 0 0 ((trunc_i32 (0.035 * 255.0)) as i64))
+  return (ui.Rectangle fill_w=true width=props.width height=props.height radius=Theme.glassRadius bg=bg_c has_border=true border_width=1 border=Theme.separator children=[
+    ui.Column id="col" fill_w=true width=props.width spacing=0 children=props.children
+  ] action=props.action)
+
+pub def render -> ui.El
+  return (render_Group default_Group_props)
+
+pub struct Row_Props
+  title: String
+  detail: String
+  last: bool
+  control: String
+  id: String
+  text: String
+  name: String
+  source: String
+  placeholderText: String
+  displayText: String
+  currentText: String
+  iconUrl: String
+  macStyle: String
+  elide: String
+  font: String
+  visible: bool
+  shown: bool
+  enabled: bool
+  checked: bool
+  highlighted: bool
+  monoIcon: bool
+  down: bool
+  pressed: bool
+  hovered: bool
+  containsMouse: bool
+  active: bool
+  moving: bool
+  canToggle: bool
+  restored: bool
+  focus: bool
+  activeFocus: bool
+  clip: bool
+  wrapMode: bool
+  vertical: bool
+  horizontal: bool
+  dark: bool
+  echoMode: i64
+  currentIndex: i64
+  count: i64
+  flags: i64
+  visibility: i64
+  x: i64
+  y: i64
+  position: f64
+  contentX: f64
+  contentY: f64
+  width: i64
+  height: i64
+  contentWidth: i64
+  contentHeight: i64
+  implicitWidth: i64
+  implicitHeight: i64
+  implicitContentWidth: i64
+  implicitContentHeight: i64
+  indicator_width: i64
+  spacing: i64
+  padding: i64
+  leftPadding: i64
+  rightPadding: i64
+  topPadding: i64
+  bottomPadding: i64
+  radius: i64
+  size: i64
+  z: i64
+  opacity: f64
+  color: ui.Color
+  accent: ui.Color
+  menu: json.Json
+  subMenu: json.Json
+  popup: json.Json
+  parent: json.Json
+  contentItem: json.Json
+  modelData: json.Json
+  fill_w: bool
+  fill_h: bool
+  anchors_fill: String
+  anchors_center_in: String
+  action: String
+  children: Array[ui.El]
+
+pub def default_Row__props -> Row_Props
+  _outer_root = default_Main_props
+  mut p = Row_Props
+    title: ""
+    detail: ""
+    last: false
+    control: ""
+    id: ""
+    text: ""
+    name: ""
+    source: ""
+    placeholderText: ""
+    displayText: ""
+    currentText: ""
+    iconUrl: ""
+    macStyle: ""
+    elide: ""
+    font: ""
+    visible: true
+    shown: false
+    enabled: true
+    checked: false
+    highlighted: false
+    monoIcon: false
+    down: false
+    pressed: false
+    hovered: false
+    containsMouse: false
+    active: false
+    moving: false
+    canToggle: false
+    restored: false
+    focus: false
+    activeFocus: false
+    clip: false
+    wrapMode: false
+    vertical: false
+    horizontal: false
+    dark: false
+    echoMode: 0
+    currentIndex: 0
+    count: 0
+    flags: 0
+    visibility: 0
+    x: 0
+    y: 0
+    position: 0.0
+    contentX: 0.0
+    contentY: 0.0
+    width: 0
+    height: 0
+    contentWidth: 0
+    contentHeight: 0
+    implicitWidth: 0
+    implicitHeight: 0
+    implicitContentWidth: 0
+    implicitContentHeight: 0
+    indicator_width: 20
+    spacing: 0
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    radius: 0
+    size: 13
+    z: 0
+    opacity: 1.0
+    color: ui.color_none
+    accent: ui.color_none
+    menu: json.null_val
+    subMenu: json.null_val
+    popup: json.null_val
+    parent: json.null_val
+    contentItem: json.null_val
+    modelData: json.null_val
+    fill_w: false
+    fill_h: false
+    anchors_fill: ""
+    anchors_center_in: ""
+    action: ""
+    children: []
+  p.title = ""
+  p.detail = ""
+  p.last = false
+  p
+
+pub def render_Row_ props_in:Row_Props -> ui.El
+  mut props = props_in
+  if not props.visible
+    return (ui.Box width=0 height=0)
+  mut t_lbl = GLabel.default_GLabel_props
+  t_lbl.text = props.title
+  t_lbl.fill_w = true
+  mut d_lbl = GLabel.default_GLabel_props
+  d_lbl.visible = not props.detail.is_empty
+  d_lbl.text = props.detail
+  d_lbl.fill_w = true
+  d_lbl.size = (trunc_i32 (Theme.small as f64)) as i64
+  d_lbl.color = Theme.fgSecondary
+  d_lbl.wrapMode = true
+  d_lbl.elide = "none"
+  mut text_kids: Array[ui.El] = [GLabel.render_GLabel t_lbl]
+  if not props.detail.is_empty
+    text_kids.push (GLabel.render_GLabel d_lbl)
+  mut row_children: Array[ui.El] = [
+    ui.Row fill_w=true pad_left=14 pad_right=12 pad_top=10 pad_bottom=10 spacing=12 align_v="center" children=[
+      ui.Column id="texts" fill_w=true flex=1 spacing=2 children=text_kids,
+      ui.Row id="slot" spacing=6 align_v="center" children=props.children
+    ]
+  ]
+  if not props.last
+    row_children.push (ui.Row fill_w=true pad_left=14 pad_right=14 children=[ui.Rectangle fill_w=true height=1 bg=Theme.separator])
+  return (ui.Column id="row" fill_w=true spacing=0 children=row_children action=props.action)
+
+pub def render -> ui.El
+  return (render_Row_ default_Row__props)
+
+pub struct SectionTitleProps
+  id: String
+  text: String
+  title: String
+  name: String
+  source: String
+  placeholderText: String
+  displayText: String
+  currentText: String
+  iconUrl: String
+  macStyle: String
+  elide: String
+  font: String
+  visible: bool
+  shown: bool
+  enabled: bool
+  checked: bool
+  highlighted: bool
+  monoIcon: bool
+  down: bool
+  pressed: bool
+  hovered: bool
+  containsMouse: bool
+  active: bool
+  moving: bool
+  canToggle: bool
+  restored: bool
+  focus: bool
+  activeFocus: bool
+  clip: bool
+  wrapMode: bool
+  vertical: bool
+  horizontal: bool
+  dark: bool
+  echoMode: i64
+  currentIndex: i64
+  count: i64
+  flags: i64
+  visibility: i64
+  x: i64
+  y: i64
+  position: f64
+  contentX: f64
+  contentY: f64
+  width: i64
+  height: i64
+  contentWidth: i64
+  contentHeight: i64
+  implicitWidth: i64
+  implicitHeight: i64
+  implicitContentWidth: i64
+  implicitContentHeight: i64
+  indicator_width: i64
+  spacing: i64
+  padding: i64
+  leftPadding: i64
+  rightPadding: i64
+  topPadding: i64
+  bottomPadding: i64
+  radius: i64
+  size: i64
+  z: i64
+  opacity: f64
+  color: ui.Color
+  accent: ui.Color
+  menu: json.Json
+  subMenu: json.Json
+  popup: json.Json
+  parent: json.Json
+  contentItem: json.Json
+  modelData: json.Json
+  fill_w: bool
+  fill_h: bool
+  anchors_fill: String
+  anchors_center_in: String
+  action: String
+  children: Array[ui.El]
+
+pub def default_SectionTitle_props -> SectionTitleProps
+  _outer_root = default_Main_props
+  mut p = SectionTitleProps
+    id: ""
+    text: ""
+    title: ""
+    name: ""
+    source: ""
+    placeholderText: ""
+    displayText: ""
+    currentText: ""
+    iconUrl: ""
+    macStyle: ""
+    elide: ""
+    font: ""
+    visible: true
+    shown: false
+    enabled: true
+    checked: false
+    highlighted: false
+    monoIcon: false
+    down: false
+    pressed: false
+    hovered: false
+    containsMouse: false
+    active: false
+    moving: false
+    canToggle: false
+    restored: false
+    focus: false
+    activeFocus: false
+    clip: false
+    wrapMode: false
+    vertical: false
+    horizontal: false
+    dark: false
+    echoMode: 0
+    currentIndex: 0
+    count: 0
+    flags: 0
+    visibility: 0
+    x: 0
+    y: 0
+    position: 0.0
+    contentX: 0.0
+    contentY: 0.0
+    width: 0
+    height: 0
+    contentWidth: 0
+    contentHeight: 0
+    implicitWidth: 0
+    implicitHeight: 0
+    implicitContentWidth: 0
+    implicitContentHeight: 0
+    indicator_width: 20
+    spacing: 0
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    radius: 0
+    size: 13
+    z: 0
+    opacity: 1.0
+    color: ui.color_none
+    accent: ui.color_none
+    menu: json.null_val
+    subMenu: json.null_val
+    popup: json.null_val
+    parent: json.null_val
+    contentItem: json.null_val
+    modelData: json.null_val
+    fill_w: false
+    fill_h: false
+    anchors_fill: ""
+    anchors_center_in: ""
+    action: ""
+    children: []
+  p
+
+pub def render_SectionTitle props_in:SectionTitleProps -> ui.El
+  mut props = props_in
+  if not props.visible
+    return (ui.Box width=0 height=0)
+  mut lbl = GLabel.default_GLabel_props
+  lbl.text = props.text
+  lbl.size = (trunc_i32 (Theme.small as f64)) as i64
+  lbl.font = "DemiBold"
+  lbl.color = Theme.fgSecondary
+  return (ui.Box margin_top=6 margin_left=4 children=[GLabel.render_GLabel lbl] action=props.action)
+
+pub def render -> ui.El
+  return (render_SectionTitle default_SectionTitle_props)
+
+pub struct StepperProps
+  value: i64
+  r_from: i64
+  to: i64
+  step: i64
+  unit: String
+  tip: String
+  id: String
+  text: String
+  title: String
+  name: String
+  source: String
+  placeholderText: String
+  displayText: String
+  currentText: String
+  iconUrl: String
+  macStyle: String
+  elide: String
+  font: String
+  visible: bool
+  shown: bool
+  enabled: bool
+  checked: bool
+  highlighted: bool
+  monoIcon: bool
+  down: bool
+  pressed: bool
+  hovered: bool
+  containsMouse: bool
+  active: bool
+  moving: bool
+  canToggle: bool
+  restored: bool
+  focus: bool
+  activeFocus: bool
+  clip: bool
+  wrapMode: bool
+  vertical: bool
+  horizontal: bool
+  dark: bool
+  echoMode: i64
+  currentIndex: i64
+  count: i64
+  flags: i64
+  visibility: i64
+  x: i64
+  y: i64
+  position: f64
+  contentX: f64
+  contentY: f64
+  width: i64
+  height: i64
+  contentWidth: i64
+  contentHeight: i64
+  implicitWidth: i64
+  implicitHeight: i64
+  implicitContentWidth: i64
+  implicitContentHeight: i64
+  indicator_width: i64
+  spacing: i64
+  padding: i64
+  leftPadding: i64
+  rightPadding: i64
+  topPadding: i64
+  bottomPadding: i64
+  radius: i64
+  size: i64
+  z: i64
+  opacity: f64
+  color: ui.Color
+  accent: ui.Color
+  menu: json.Json
+  subMenu: json.Json
+  popup: json.Json
+  parent: json.Json
+  contentItem: json.Json
+  modelData: json.Json
+  fill_w: bool
+  fill_h: bool
+  anchors_fill: String
+  anchors_center_in: String
+  action: String
+  children: Array[ui.El]
+  on_changed: String
+
+pub def default_Stepper_props -> StepperProps
+  _outer_root = default_Main_props
+  mut p = StepperProps
+    value: 0
+    r_from: 0
+    to: 0
+    step: 0
+    unit: ""
+    tip: ""
+    id: ""
+    text: ""
+    title: ""
+    name: ""
+    source: ""
+    placeholderText: ""
+    displayText: ""
+    currentText: ""
+    iconUrl: ""
+    macStyle: ""
+    elide: ""
+    font: ""
+    visible: true
+    shown: false
+    enabled: true
+    checked: false
+    highlighted: false
+    monoIcon: false
+    down: false
+    pressed: false
+    hovered: false
+    containsMouse: false
+    active: false
+    moving: false
+    canToggle: false
+    restored: false
+    focus: false
+    activeFocus: false
+    clip: false
+    wrapMode: false
+    vertical: false
+    horizontal: false
+    dark: false
+    echoMode: 0
+    currentIndex: 0
+    count: 0
+    flags: 0
+    visibility: 0
+    x: 0
+    y: 0
+    position: 0.0
+    contentX: 0.0
+    contentY: 0.0
+    width: 0
+    height: 0
+    contentWidth: 0
+    contentHeight: 0
+    implicitWidth: 0
+    implicitHeight: 0
+    implicitContentWidth: 0
+    implicitContentHeight: 0
+    indicator_width: 20
+    spacing: 0
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    radius: 0
+    size: 13
+    z: 0
+    opacity: 1.0
+    color: ui.color_none
+    accent: ui.color_none
+    menu: json.null_val
+    subMenu: json.null_val
+    popup: json.null_val
+    parent: json.null_val
+    contentItem: json.null_val
+    modelData: json.null_val
+    fill_w: false
+    fill_h: false
+    anchors_fill: ""
+    anchors_center_in: ""
+    action: ""
+    children: []
+    on_changed: ""
+  p.value = 0
+  p.r_from = 1
+  p.to = 100
+  p.step = 1
+  p.unit = ""
+  p.tip = ""
+  p
+
+pub def emit_changed props:StepperProps v:i64 -> String
+  base = if (not props.on_changed.is_empty) == true then props.on_changed else "Stepper:changed"
+  "$base:${v}"
+
+pub def set inout props:StepperProps v_in:String="" -> ()
+  _outer_root = default_Main_props
+  mut v = v_in
+  v = (if (props.r_from > (if (props.to < v) == true then props.to else v)) == true then props.r_from else (if (props.to < v) == true then props.to else v))
+  v
+  if (v != props.value)
+    _ = emit_changed props v
+    ()
+
+pub def on_Stepper_GButton_onclicked_198 inout props:StepperProps -> ()
+  _outer_root = default_Main_props
+  set props "${(props.value - props.step)}"
+
+pub def on_Stepper_GButton_onclicked_200 inout props:StepperProps -> ()
+  _outer_root = default_Main_props
+  set props "${(props.value + props.step)}"
+
+pub def render_Stepper props_in:StepperProps -> ui.El
+  mut props = props_in
+  if not props.visible
+    return (ui.Box width=0 height=0)
+  base_act = if not props.action.is_empty then props.action else "Stepper"
+  sh = Theme.controlHeight
+  sw = (trunc_i32 ((132.0 * Theme.pt) + 0.5)) as i64
+  mut minus_b = GButton.default_GButton_props
+  minus_b.id = "minus"
+  minus_b.capsule = true
+  minus_b.text = "−"
+  minus_b.enabled = props.value > props.r_from
+  minus_b.action = "$base_act:minus"
+  mut val_lbl = GLabel.default_GLabel_props
+  val_lbl.anchors_center_in = "parent"
+  val_lbl.text = "${props.value}${if not props.unit.is_empty then " ${props.unit}" else ""}"
+  mut plus_b = GButton.default_GButton_props
+  plus_b.capsule = true
+  plus_b.text = "+"
+  plus_b.enabled = props.value < props.to
+  plus_b.action = "$base_act:plus"
+  mut m_el = GButton.render_GButton minus_b
+  m_el.anchor_left = "parent.left"
+  m_el.anchor_vcenter = "parent.verticalCenter"
+  mut p_el = GButton.render_GButton plus_b
+  p_el.anchor_right = "parent.right"
+  p_el.anchor_vcenter = "parent.verticalCenter"
+  return (ui.Rectangle id="sp" width=sw height=sh radius=(sh / 2) bg=Theme.field children=[m_el, GLabel.render_GLabel val_lbl, p_el])
+
+pub def render -> ui.El
+  return (render_Stepper default_Stepper_props)
+
+pub struct PillProps
+  text: String
+  tone: ui.Color
+  tip: String
+  id: String
+  title: String
+  name: String
+  source: String
+  placeholderText: String
+  displayText: String
+  currentText: String
+  iconUrl: String
+  macStyle: String
+  elide: String
+  font: String
+  visible: bool
+  shown: bool
+  enabled: bool
+  checked: bool
+  highlighted: bool
+  monoIcon: bool
+  down: bool
+  pressed: bool
+  hovered: bool
+  containsMouse: bool
+  active: bool
+  moving: bool
+  canToggle: bool
+  restored: bool
+  focus: bool
+  activeFocus: bool
+  clip: bool
+  wrapMode: bool
+  vertical: bool
+  horizontal: bool
+  dark: bool
+  echoMode: i64
+  currentIndex: i64
+  count: i64
+  flags: i64
+  visibility: i64
+  x: i64
+  y: i64
+  position: f64
+  contentX: f64
+  contentY: f64
+  width: i64
+  height: i64
+  contentWidth: i64
+  contentHeight: i64
+  implicitWidth: i64
+  implicitHeight: i64
+  implicitContentWidth: i64
+  implicitContentHeight: i64
+  indicator_width: i64
+  spacing: i64
+  padding: i64
+  leftPadding: i64
+  rightPadding: i64
+  topPadding: i64
+  bottomPadding: i64
+  radius: i64
+  size: i64
+  z: i64
+  opacity: f64
+  color: ui.Color
+  accent: ui.Color
+  menu: json.Json
+  subMenu: json.Json
+  popup: json.Json
+  parent: json.Json
+  contentItem: json.Json
+  modelData: json.Json
+  fill_w: bool
+  fill_h: bool
+  anchors_fill: String
+  anchors_center_in: String
+  action: String
+  children: Array[ui.El]
+
+pub def default_Pill_props -> PillProps
+  _outer_root = default_Main_props
+  mut p = PillProps
+    text: ""
+    tone: ui.color_none
+    tip: ""
+    id: ""
+    title: ""
+    name: ""
+    source: ""
+    placeholderText: ""
+    displayText: ""
+    currentText: ""
+    iconUrl: ""
+    macStyle: ""
+    elide: ""
+    font: ""
+    visible: true
+    shown: false
+    enabled: true
+    checked: false
+    highlighted: false
+    monoIcon: false
+    down: false
+    pressed: false
+    hovered: false
+    containsMouse: false
+    active: false
+    moving: false
+    canToggle: false
+    restored: false
+    focus: false
+    activeFocus: false
+    clip: false
+    wrapMode: false
+    vertical: false
+    horizontal: false
+    dark: false
+    echoMode: 0
+    currentIndex: 0
+    count: 0
+    flags: 0
+    visibility: 0
+    x: 0
+    y: 0
+    position: 0.0
+    contentX: 0.0
+    contentY: 0.0
+    width: 0
+    height: 0
+    contentWidth: 0
+    contentHeight: 0
+    implicitWidth: 0
+    implicitHeight: 0
+    implicitContentWidth: 0
+    implicitContentHeight: 0
+    indicator_width: 20
+    spacing: 0
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    radius: 0
+    size: 13
+    z: 0
+    opacity: 1.0
+    color: ui.color_none
+    accent: ui.color_none
+    menu: json.null_val
+    subMenu: json.null_val
+    popup: json.null_val
+    parent: json.null_val
+    contentItem: json.null_val
+    modelData: json.null_val
+    fill_w: false
+    fill_h: false
+    anchors_fill: ""
+    anchors_center_in: ""
+    action: ""
+    children: []
+  p.tone = Theme.fgSecondary
+  p.tip = ""
+  p
+
+pub def render_Pill props_in:PillProps -> ui.El
+  mut props = props_in
+  if not props.visible
+    return (ui.Box width=0 height=0)
+  f_sz = (trunc_i32 (Theme.small as f64)) as i64
+  tw = ui.ui_measure_text props.text f_sz
+  pw = tw + 18
+  ph = f_sz + 10
+  mut lbl = GLabel.default_GLabel_props
+  lbl.id = "pillLabel"
+  lbl.text = props.text
+  lbl.size = f_sz
+  lbl.font = "Medium"
+  lbl.anchors_center_in = "parent"
+  lbl.color = props.tone
+  bg_c = ui.rgba props.tone.r props.tone.g props.tone.b ((trunc_i32 (0.16 * 255.0)) as i64)
+  return (ui.Rectangle id="pill" width=pw height=ph radius=(ph / 2) bg=bg_c children=[GLabel.render_GLabel lbl] action=props.action)
+
+pub def render -> ui.El
+  return (render_Pill default_Pill_props)
+
+pub struct MainProps
+  testing: bool
+  st: Dict[String, String]
+  phones: json.Json
+  cfg: json.Json
+  appName: String
+  running: bool
+  plugged: json.Json
+  remindHours: i64
+  apps: json.Json
+  installs: json.Json
+  activeApps: json.Json
+  signInNeeded: bool
+  warn: bool
+  logText: String
+  quitting: bool
+  caution: ui.Color
+  icons: String
+  id: String
+  text: String
+  title: String
+  name: String
+  source: String
+  placeholderText: String
+  displayText: String
+  currentText: String
+  iconUrl: String
+  macStyle: String
+  elide: String
+  font: String
+  visible: bool
+  shown: bool
+  enabled: bool
+  checked: bool
+  highlighted: bool
+  monoIcon: bool
+  down: bool
+  pressed: bool
+  hovered: bool
+  containsMouse: bool
+  active: bool
+  moving: bool
+  canToggle: bool
+  restored: bool
+  focus: bool
+  activeFocus: bool
+  clip: bool
+  wrapMode: bool
+  vertical: bool
+  horizontal: bool
+  dark: bool
+  echoMode: i64
+  currentIndex: i64
+  count: i64
+  flags: i64
+  visibility: i64
+  x: i64
+  y: i64
+  position: f64
+  contentX: f64
+  contentY: f64
+  width: i64
+  height: i64
+  contentWidth: i64
+  contentHeight: i64
+  implicitWidth: i64
+  implicitHeight: i64
+  implicitContentWidth: i64
+  implicitContentHeight: i64
+  indicator_width: i64
+  spacing: i64
+  padding: i64
+  leftPadding: i64
+  rightPadding: i64
+  topPadding: i64
+  bottomPadding: i64
+  radius: i64
+  size: i64
+  z: i64
+  opacity: f64
+  color: ui.Color
+  accent: ui.Color
+  menu: json.Json
+  subMenu: json.Json
+  popup: json.Json
+  parent: json.Json
+  contentItem: json.Json
+  modelData: json.Json
+  fill_w: bool
+  fill_h: bool
+  anchors_fill: String
+  anchors_center_in: String
+  action: String
+  children: Array[ui.El]
+
+pub def default_Main_props -> MainProps
+  mut p = MainProps
+    testing: false
+    st: Dict {}
+    phones: json.null_val
+    cfg: json.null_val
+    appName: ""
+    running: false
+    plugged: json.null_val
+    remindHours: 0
+    apps: json.null_val
+    installs: json.null_val
+    activeApps: json.null_val
+    signInNeeded: false
+    warn: false
+    logText: ""
+    quitting: false
+    caution: ui.color_none
+    icons: ""
+    id: ""
+    text: ""
+    title: ""
+    name: ""
+    source: ""
+    placeholderText: ""
+    displayText: ""
+    currentText: ""
+    iconUrl: ""
+    macStyle: ""
+    elide: ""
+    font: ""
+    visible: true
+    shown: false
+    enabled: true
+    checked: false
+    highlighted: false
+    monoIcon: false
+    down: false
+    pressed: false
+    hovered: false
+    containsMouse: false
+    active: false
+    moving: false
+    canToggle: false
+    restored: false
+    focus: false
+    activeFocus: false
+    clip: false
+    wrapMode: false
+    vertical: false
+    horizontal: false
+    dark: false
+    echoMode: 0
+    currentIndex: 0
+    count: 0
+    flags: 0
+    visibility: 0
+    x: 0
+    y: 0
+    position: 0.0
+    contentX: 0.0
+    contentY: 0.0
+    width: 0
+    height: 0
+    contentWidth: 0
+    contentHeight: 0
+    implicitWidth: 0
+    implicitHeight: 0
+    implicitContentWidth: 0
+    implicitContentHeight: 0
+    indicator_width: 20
+    spacing: 0
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    radius: 0
+    size: 13
+    z: 0
+    opacity: 1.0
+    color: ui.color_none
+    accent: ui.color_none
+    menu: json.null_val
+    subMenu: json.null_val
+    popup: json.null_val
+    parent: json.null_val
+    contentItem: json.null_val
+    modelData: json.null_val
+    fill_w: false
+    fill_h: false
+    anchors_fill: ""
+    anchors_center_in: ""
+    action: ""
+    children: []
+  p.testing = false
+  p.st = Dict {}
+  p.phones = json.empty_arr
+  p.cfg = json.empty_obj
+  p.appName = "the app"
+  p.running = false
+  p.plugged = json.empty_arr
+  p.remindHours = 36
+  p.apps = json.empty_arr
+  p.installs = json.empty_arr
+  p.activeApps = json.empty_arr
+  p.signInNeeded = false
+  p.warn = false
+  p.logText = ""
+  p.quitting = false
+  p.caution = ui.rgb 255 159 10
+  p.icons = ""
+  p
+
+pub def showWindow inout props:MainProps -> ()
+  props.visible = true
+
+pub def quitApp inout props:MainProps -> ()
+  props.quitting = true
+
+pub def summary inout props:MainProps -> String
+  if props.running and (not (_qml_dict_get props.st "removing" "").is_empty)
+    q = _qml_dict_get props.st "queued" ""
+    return "Removing ${_qml_dict_get props.st "runningApp" "the app"}…${if not q.is_empty then " ($q more waiting)" else ""}"
+  if props.running
+    pct = _qml_dict_get props.st "percent" ""
+    q = _qml_dict_get props.st "queued" ""
+    return "Installing ${_qml_dict_get props.st "runningApp" props.appName}… ${_qml_dict_get props.st "stage" ""}${if not pct.is_empty then " $pct%" else ""}${if not q.is_empty then " ($q more waiting)" else ""}"
+  if (props.phones.items).length == 0
+    return "Plug your iPhone in to install ${props.appName}"
+  if (props.apps.items).length == 0
+    return "Add an xtool project in graft's settings"
+  if (props.activeApps.items).length == 0
+    return "Every app is switched off in Settings"
+  p = if (props.plugged.items).length != 0 then (props.plugged.at 0) else (props.phones.at 0)
+  p_apps = if (p.get "apps").is_array then (p.get "apps") else json.empty_arr
+  list = json.from_array ((p_apps.items).filter (fn (a) = (a.get "enabled").is_truthy))
+  if (list.items).any (fn (a) = (a.get "lastErrorKind").to_str == "signIn")
+    return "Sign in to Apple again to keep ${props.appName} installed"
+  missing = json.from_array ((list.items).filter (fn (a) = not (a.get "installedAt").is_truthy))
+  if (missing.items).length != 0
+    mut mnames: Array[String] = []
+    for ma in missing.items
+      mnames.push (ma.get "app").to_str
+    return "${mnames.string.join ", "}${if (missing.items).length > 1 then " aren't" else " isn't"} on ${(p.get "name").to_str} yet"
+  expired = json.from_array ((list.items).filter (fn (a) = (a.get "expired").is_truthy))
+  if (expired.items).length != 0
+    mut enames: Array[String] = []
+    for ea in expired.items
+      enames.push (ea.get "app").to_str
+    return "${enames.string.join ", "} expired on ${(p.get "name").to_str}. Plug it in"
+  if (list.items).length == 0
+    return "graft"
+  mut first = list.at 0
+  for item in list.items
+    if (item.get "expiresAt").to_i64 < (first.get "expiresAt").to_i64
+      first = item
+  return "${if (list.items).length > 1 then "Apps on ${(p.get "name").to_str} work until " else "${(first.get "app").to_str} on ${(p.get "name").to_str} works until "}${(first.get "expiresDate").to_str}"
+
+pub def saveConfig inout props:MainProps changes:String="" -> ()
+  _ = props
+  _ = changes
+
+pub def on_Main_onstatejsonchanged_45 inout props:MainProps state_json:String="" -> ()
+  j = json.parse state_json
+  if j.is_object
+    mut d: Dict[String, String] = Dict {}
+    for k in j.keys
+      d[k] = (j.get k).stringify
+    props.st = d
+
+pub def on_Main_onlogline_46 inout props:MainProps line:json.Json=json.null_val -> ()
+  props.logText = ("${props.logText}${(line.to_str)}\n")[(-60000):]
+  props.logText
+
+pub def on_Main_onshowrequested_47 inout props:MainProps -> ()
+  showWindow props
+
+pub def on_Main_ontriggered_63 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  ()
+  ()
+
+pub def on_Main_onactivated_99 inout props:MainProps graft_in:json.Json=json.null_val reason:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  if ((reason.to_i64) == 0)
+    if (props.visible and props.active)
+      ()
+    else
+      showWindow props
+
+pub def on_Main_GButton_onclicked_268 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  ()
+
+pub def on_Main_onactivated_271 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  ()
+
+pub def on_Main_PushButton_onclicked_288 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  ()
+
+pub def on_Main_GButton_onclicked_366 inout props:MainProps graft_in:json.Json=json.null_val index_in:i64=0 modelData_in:json.Json=json.null_val p_in:json.Json=json.null_val a_in:json.Json=json.null_val soon_in:bool=false tone_in:ui.Color=ui.color_none info_in:json.Json=json.null_val off_in:bool=false -> ()
+  mut graft = graft_in
+  mut index = index_in
+  mut modelData = modelData_in
+  mut p = p_in
+  mut a = a_in
+  mut soon = soon_in
+  mut tone = tone_in
+  mut info = info_in
+  mut off = off_in
+  ()
+
+pub def on_Main_GSwitch_ontoggled_373 inout props:MainProps graft_in:json.Json=json.null_val index_in:i64=0 modelData_in:json.Json=json.null_val p_in:json.Json=json.null_val a_in:json.Json=json.null_val soon_in:bool=false tone_in:ui.Color=ui.color_none info_in:json.Json=json.null_val off_in:bool=false -> ()
+  mut graft = graft_in
+  mut index = index_in
+  mut modelData = modelData_in
+  mut p = p_in
+  mut a = a_in
+  mut soon = soon_in
+  mut tone = tone_in
+  mut info = info_in
+  mut off = off_in
+  ()
+
+pub def on_Main_GSwitch_ontoggled_454 inout props:MainProps graft_in:json.Json=json.null_val index_in:i64=0 modelData_in:json.Json=json.null_val p_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  mut index = index_in
+  mut modelData = modelData_in
+  mut p = p_in
+  ()
+
+pub def on_Main_PushButton_onclicked_474 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  ()
+
+pub def on_Main_PushButton_onclicked_479 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  ()
+
+pub def on_Main_PushButton_onclicked_485 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  ()
+
+pub def on_Main_GSwitch_ontoggled_503 inout props:MainProps graft_in:json.Json=json.null_val index_in:i64=0 modelData_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  mut index = index_in
+  mut modelData = modelData_in
+  ()
+
+pub def on_Main_PushButton_onclicked_508 inout props:MainProps graft_in:json.Json=json.null_val index_in:i64=0 modelData_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  mut index = index_in
+  mut modelData = modelData_in
+  saveConfig props ((json.from_entries [("projects", (json.from_array (((((if ((props.cfg.get "projects").is_truthy) == true then (props.cfg.get "projects") else json.empty_arr))).items).filter (fn (p) = (p != (modelData.get "project"))))))]).to_str)
+
+pub def on_Main_PushButton_onclicked_515 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  ()
+
+pub def on_Main_GSwitch_ontoggled_523 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  saveConfig props "${Dict { "automatic": "${props.checked}" }}"
+
+pub def on_Main_GSwitch_ontoggled_534 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  saveConfig props "${Dict { "wifi": "${props.checked}" }}"
+
+pub def on_Main_GSwitch_ontoggled_543 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  saveConfig props "${Dict { "webclips": "${props.checked}" }}"
+
+pub def on_Main_GField_oneditingfinished_554 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  if ((props.text.trim != "") and (props.text.trim != ((props.cfg.get "webclipFolder").to_str)))
+    saveConfig props "${Dict { "webclipFolder": props.text.trim }}"
+
+pub def on_Main_Stepper_onchanged_564 inout props:MainProps graft_in:json.Json=json.null_val v:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  saveConfig props ((json.from_entries [("refreshAfterHours", v)]).to_str)
+
+pub def on_Main_Stepper_onchanged_574 inout props:MainProps graft_in:json.Json=json.null_val v:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  saveConfig props ((json.from_entries [("remindHours", v)]).to_str)
+
+pub def on_Main_GCombo_onactivated_586 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  saveConfig props "${Dict { "configuration": props.currentText }}"
+
+pub def on_Main_oncontentheightchanged_609 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  mut graft = graft_in
+  props.contentY = (if (0 > (props.contentHeight - props.height)) == true then 0 else (props.contentHeight - props.height))
+  props.contentY
+
+pub def on_Main_onaccepted_631 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  _ = props
+  _ = graft_in
+
+pub def on_Main_PushButton_onclicked_663 inout props:MainProps graft_in:json.Json=json.null_val -> ()
+  _ = graft_in
+  props.shown = false
+
+pub def on_Main_component_oncompleted_50 inout props:MainProps -> ()
+  showWindow props
+
+pub def on_Main_onclosing_68 inout props:MainProps close:json.Json=json.null_val -> ()
+  if ((not props.quitting) and (not props.testing))
+    ()
+    ()
+
+pub def render_Main props_in:MainProps -> ui.El
+  mut props = props_in
+  win_w = if props.width > 0 then props.width else 560
+  win_h = if props.height > 0 then props.height else 760
+  body_w = win_w - 48
+  card_inner_w = body_w - 32
+  small_sz = (trunc_i32 (Theme.small as f64)) as i64
+  title_sz = (trunc_i32 (Theme.title as f64)) as i64
+  large_sz = (trunc_i32 (Theme.large as f64)) as i64
+  props.testing = ((((env_get "GRAFT_TEST") ?? "") != "") or (((env_get "GRAFT_SCREENSHOT") ?? "") != "") or (((env_get "BENUI_SCREENSHOT") ?? "") != ""))
+  props.phones = if not (_qml_dict_get props.st "phones" "").is_empty then (json.parse (_qml_dict_get props.st "phones" "")) else json.empty_arr
+  props.cfg = if not (_qml_dict_get props.st "config" "").is_empty then (json.parse (_qml_dict_get props.st "config" "")) else json.empty_obj
+  props.appName = _qml_dict_get props.st "app" "the app"
+  run_str = _qml_dict_get props.st "running" ""
+  props.running = (not run_str.is_empty) and run_str != "null"
+  props.plugged = json.from_array (((props.phones).items).filter (fn (p) = (p.get "attached").is_truthy))
+  props.remindHours = if (props.cfg.get "remindHours").is_truthy then (props.cfg.get "remindHours").to_i64 else 36
+  props.apps = if not (_qml_dict_get props.st "apps" "").is_empty then (json.parse (_qml_dict_get props.st "apps" "")) else json.empty_arr
+  mut inst_list: Array[json.Json] = []
+  for ph_j in props.phones.items
+    for ap_j in (ph_j.get "apps").items
+      if (ap_j.get "enabled").is_truthy
+        inst_list.push ap_j
+  props.installs = json.from_array inst_list
+  props.activeApps = json.from_array (((props.apps).items).filter (fn (a) = (a.get "enabled").is_truthy))
+  props.signInNeeded = ((props.installs).items).any (fn (a) = (a.get "lastErrorKind").to_str == "signIn")
+  props.warn = props.signInNeeded or (((props.installs).items).any (fn (a) = (a.get "expired").is_truthy or (((a.get "hoursLeft").to_i64 >= 0) and ((a.get "hoursLeft").to_i64 < props.remindHours))))
+  props.caution = ui.rgb 255 159 10
+  icons_dir = (env_get "GRAFT_ICONS") ?? ""
+  props.icons = icons_dir
+  if not props.visible
+    return (ui.Box width=0 height=0)
+  apps_cnt = (props.apps.items).length
+  phones_cnt = (props.phones.items).length
+  plugged_cnt = (props.plugged.items).length
+  active_cnt = (props.activeApps.items).length
+  mut _cp0 = GLabel.default_GLabel_props
+  _cp0.text = "graft"
+  _cp0.size = large_sz
+  _cp0.font = "Bold"
+  _cel1 = GLabel.render_GLabel _cp0
+  mut _cp2 = GLabel.default_GLabel_props
+  _cp2.fill_w = true
+  _cp2.width = body_w - 118
+  _cp2.size = small_sz
+  _cp2.text = "Keeps ${props.appName} on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls ${if apps_cnt > 1 then "each app" else "it"} before the free 7-day signing runs out, and whenever ${if apps_cnt > 1 then "its project" else "the project"} changes."
+  _cp2.color = Theme.fgSecondary
+  _cp2.wrapMode = true
+  _cp2.elide = "none"
+  mut _cel3 = GLabel.render_GLabel _cp2
+  _cel3.fill_w = true
+  _cel3.flex = 1
+  mut _cp4 = GButton.default_GButton_props
+  _cp4.text = "?"
+  _cp4.capsule = true
+  _cp4.flat = false
+  _cp4.tip = "How graft works (F1)"
+  _cp4.action = "help:open"
+  _cel5 = GButton.render_GButton _cp4
+  mut _cp6 = default_Group_props
+  _cp6.width = body_w
+  _cp6.visible = (not props.testing) and ((_qml_dict_get props.st "usbmuxd" "") == "false")
+  mut _cp7 = default_Row__props
+  _cp7.last = true
+  _cp7.title = "Can't see USB devices"
+  _cp7.detail = "graft talks to iPhones through usbmuxd (${_qml_dict_get props.st "socket" ""}), which isn't answering. On NixOS turn on services.usbmuxd.enable and rebuild."
+  _cp6.children = [render_Row_ _cp7]
+  _cel9 = render_Group _cp6
+  mut _cp10 = default_Group_props
+  _cp10.width = body_w
+  _cp10.visible = props.signInNeeded
+  mut _cp11 = default_Row__props
+  _cp11.last = true
+  _cp11.title = "Apple wants you to sign in again"
+  _cp11.detail = "graft can't sign ${props.appName} until you sign in with your Apple ID password and the code Apple sends. It retries by itself afterwards."
+  mut _cp12 = PushButton.default_PushButton_props
+  _cp12.primary = true
+  _cp12.text = "Sign In…"
+  _cp12.tip = "Opens a terminal running xtool's sign-in"
+  _cp12.action = "signin"
+  _cp11.children = [PushButton.render_PushButton _cp12]
+  _cp10.children = [render_Row_ _cp11]
+  _cel15 = render_Group _cp10
+  mut _cp16 = default_Group_props
+  _cp16.width = body_w
+  _cp16.visible = phones_cnt == 0
+  mut _cp17 = default_Row__props
+  _cp17.last = true
+  _cp17.title = "No iPhone yet"
+  _cp17.detail = "Plug your iPhone into this computer with a USB cable and unlock it (the first time, tap Trust on the phone). graft then installs ${props.appName} by itself."
+  _cp16.children = [render_Row_ _cp17]
+  _cel19 = render_Group _cp16
+  mut _rep20: Array[ui.El] = []
+  for p in props.phones.items
+    p_udid = (p.get "udid").to_str
+    p_name = (p.get "name").to_str
+    p_via = (p.get "via").to_str
+    p_attached = (p.get "attached").is_truthy
+    mut _cp22 = default_Group_props
+    _cp22.id = "card"
+    _cp22.width = body_w
+    mut _cp23 = GIcon.default_GIcon_props
+    _cp23.name = "phone|smartphone|phone-symbolic"
+    _cp23.size = 26
+    _cp23.tint = Theme.fgSecondary
+    _cel24 = GIcon.render_GIcon _cp23
+    mut _cp25 = GLabel.default_GLabel_props
+    _cp25.text = p_name
+    _cp25.size = title_sz
+    _cp25.font = "DemiBold"
+    _cp25.fill_w = true
+    mut _cel26 = GLabel.render_GLabel _cp25
+    _cel26.fill_w = true
+    _cel26.flex = 1
+    mut _cp27 = default_Pill_props
+    _cp27.text = if p_via == "usb" then "Plugged in" else (if p_via == "wifi" then "On Wi-Fi" else "Not connected")
+    _cp27.tone = if p_attached then Theme.good else Theme.fgSecondary
+    _cel28 = render_Pill _cp27
+    p_apps = if (p.get "apps").is_array then (p.get "apps") else json.empty_arr
+    mut _rep31: Array[ui.El] = []
+    for a in p_apps.items
+      if not (a.get "allowed").is_truthy
+        continue
+      a_proj = (a.get "project").to_str
+      a_app = (a.get "app").to_str
+      a_hours = (a.get "hoursLeft").to_i64
+      a_expired = (a.get "expired").is_truthy
+      a_installing = (a.get "installing").is_truthy
+      a_removing = (a.get "removing").is_truthy
+      a_queued = (a.get "queued").is_truthy
+      a_inst_at = (a.get "installedAt").to_i64
+      a_glob_en = (a.get "globallyEnabled").is_truthy
+      a_phone_on = (a.get "phoneOn").is_truthy
+      off = not (a.get "enabled").is_truthy
+      soon = a_hours >= 0 and a_hours < props.remindHours
+      tone = if a_expired then Theme.danger else (if soon then props.caution else (if Theme.dark then Theme.good else (ui.rgb 36 138 61)))
+      mut _cp33 = GLabel.default_GLabel_props
+      _cp33.fill_w = true
+      _cp33.text = if a_removing then "Removing $a_app…" else (if off then "$a_app is switched off" else (if a_installing then "Installing $a_app…" else (if a_inst_at == 0 then "$a_app isn't installed yet" else (if a_expired then "$a_app expired ${(a.get "expiresText").to_str}" else "$a_app works until ${(a.get "expiresDate").to_str}"))))
+      _cp33.color = if a_installing or a_removing then Theme.fg else (if off then Theme.fgSecondary else (if a_inst_at > 0 then tone else Theme.fgSecondary))
+      mut _cel34 = GLabel.render_GLabel _cp33
+      _cel34.fill_w = true
+      _cel34.flex = 1
+      mut top_row_kids: Array[ui.El] = [_cel34]
+      if p_attached and (not off)
+        mut _cp35 = GButton.default_GButton_props
+        _cp35.text = if a_queued then "Waiting" else "Install"
+        _cp35.capsule = true
+        _cp35.flat = false
+        _cp35.enabled = (not a_installing) and (not a_queued)
+        _cp35.action = "install_on:$p_udid|$a_proj"
+        top_row_kids.push (GButton.render_GButton _cp35)
+      if a_glob_en
+        mut _cp37 = GSwitch.default_GSwitch_props
+        _cp37.checked = a_phone_on
+        _cp37.action = "phone_app:$p_udid|$a_proj"
+        top_row_kids.push (GSwitch.render_GSwitch _cp37)
+      mut app_row_kids: Array[ui.El] = [ui.Row fill_w=true spacing=8 align_v="center" children=top_row_kids]
+      if (not off) and (a_installing or a_inst_at > 0)
+        pct_num = (_qml_dict_get props.st "percent" "0").parse[i64] ?? 0
+        mut frac: f64 = if a_installing then ((pct_num as f64) / 100.0) else ((a_hours as f64) / 168.0)
+        if frac < 0.0
+          frac = 0.0
+        if frac > 1.0
+          frac = 1.0
+        fill_px = (trunc_i32 (((card_inner_w as f64) * frac) + 0.5)) as i64
+        bar_c = if a_installing then Theme.accent else tone
+        app_row_kids.push (ui.Rectangle fill_w=true width=card_inner_w height=5 radius=3 bg=Theme.field children=[
+          ui.Rectangle width=fill_px height=5 radius=3 bg=bar_c
+        ])
+      stage_s = _qml_dict_get props.st "stage" "Starting"
+      pct_s = _qml_dict_get props.st "percent" ""
+      exp_txt = _cap_first (a.get "expiresText").to_str
+      inst_txt = (a.get "installedText").to_str
+      has_bid = not (a.get "buildId").to_str.is_empty
+      utd_note = if not has_bid then "" else (if (a.get "upToDate").is_truthy then " · up to date" else " · the project has changed since")
+      q_note = if a_queued then " · install waiting" else ""
+      sub_text = if a_removing then "Taking it off $p_name · keep the phone plugged in" else (if off then (if a_queued then "Removed after the job running now." else (if a_inst_at > 0 then "Removed from $p_name when it's connected." else (if not a_glob_en then "Not on $p_name. Switch it on in Settings to install it." else "Switched off for $p_name."))) else (if a_installing then "$stage_s${if (not pct_s.is_empty) and pct_s != "0" then " · $pct_s%" else ""} · keep the phone plugged in" else (if a_inst_at == 0 then (if a_queued then "Installs after the one running now." else (if p_attached then "Choose Install, or wait: graft installs by itself." else "Plug it in to install.")) else "${if a_expired then "Plug it in to reinstall. " else "$exp_txt · "}installed $inst_txt$utd_note$q_note")))
+      mut _cp39 = GLabel.default_GLabel_props
+      _cp39.fill_w = true
+      _cp39.size = small_sz
+      _cp39.color = Theme.fgSecondary
+      _cp39.wrapMode = true
+      _cp39.elide = "none"
+      _cp39.text = sub_text
+      app_row_kids.push (GLabel.render_GLabel _cp39)
+      last_err = (a.get "lastError").to_str
+      last_kind = (a.get "lastErrorKind").to_str
+      show_err = (not last_err.is_empty) and (last_kind != "signIn") and (not a_installing) and (not a_removing) and (off == (last_kind == "remove"))
+      if show_err
+        mut _cp41 = GLabel.default_GLabel_props
+        _cp41.fill_w = true
+        _cp41.size = small_sz
+        _cp41.color = Theme.danger
+        _cp41.wrapMode = true
+        _cp41.elide = "none"
+        _cp41.text = "Last try ${(a.get "lastAttemptText").to_str} failed: $last_err"
+        app_row_kids.push (GLabel.render_GLabel _cp41)
+      _rep31.push (ui.Column id="appRow" fill_w=true width=card_inner_w spacing=6 children=app_row_kids)
+    mut card_kids: Array[ui.El] = [
+      ui.Row fill_w=true width=card_inner_w spacing=10 align_v="center" children=[_cel24, _cel26, _cel28]
+    ]
+    if (p_apps.items).length == 0
+      mut _cp29 = GLabel.default_GLabel_props
+      _cp29.text = "No projects yet: add one in Settings."
+      _cp29.size = small_sz
+      _cp29.color = Theme.fgSecondary
+      card_kids.push (GLabel.render_GLabel _cp29)
+    if not _rep31.is_empty
+      card_kids.push (ui.Column fill_w=true width=card_inner_w spacing=12 children=_rep31)
+    p_wclips = if (p.get "webclips").is_array then (p.get "webclips") else json.empty_arr
+    wclips_cfg_on = if (props.cfg.get "webclips").is_null then true else (props.cfg.get "webclips").is_truthy
+    if wclips_cfg_on and (p_wclips.items).length > 0
+      mut _cp43 = GLabel.default_GLabel_props
+      _cp43.fill_w = true
+      _cp43.font = "Medium"
+      _cp43.text = "Web apps"
+      folder_nm = if not (props.cfg.get "webclipFolder").to_str.is_empty then (props.cfg.get "webclipFolder").to_str else "Web Apps"
+      mut _cp45 = GLabel.default_GLabel_props
+      _cp45.fill_w = true
+      _cp45.size = small_sz
+      _cp45.color = Theme.fgSecondary
+      _cp45.wrapMode = true
+      _cp45.elide = "none"
+      _cp45.text = if (p.get "webclipsInstalled").is_truthy then "In the \"$folder_nm\" folder on $p_name's Home Screen." else (if (p.get "webclipsSent").is_truthy then "Sent: on $p_name open Settings › Profile Downloaded › Install." else "Sent when $p_name is connected.")
+      mut _rep47: Array[ui.El] = []
+      for wc in p_wclips.items
+        wc_lbl = (wc.get "label").to_str
+        mut _cp49 = GSwitch.default_GSwitch_props
+        _cp49.checked = (wc.get "on").is_truthy
+        _cp49.text = wc_lbl
+        _cp49.action = "phone_webclip:$p_udid|$wc_lbl"
+        _rep47.push (GSwitch.render_GSwitch _cp49)
+      card_kids.push (ui.Column fill_w=true width=card_inner_w spacing=8 children=[
+        GLabel.render_GLabel _cp43,
+        GLabel.render_GLabel _cp45,
+        ui.Flow fill_w=true width=card_inner_w spacing=18 children=_rep47
+      ])
+    _cp22.children = [ui.Column fill_w=true width=body_w pad=16 spacing=14 children=card_kids]
+    _rep20.push (render_Group _cp22)
+  removing_on = (_qml_dict_get props.st "removing" "") == "true"
+  mut _cp54 = PushButton.default_PushButton_props
+  _cp54.primary = true
+  _cp54.text = if props.running then (if removing_on then "Removing…" else "Installing…") else (if active_cnt > 1 then "Install All Now" else "Install Now")
+  _cp54.enabled = (not props.running) and (plugged_cnt > 0) and (active_cnt > 0)
+  _cp54.action = "install_all"
+  _cel55 = PushButton.render_PushButton _cp54
+  mut _cp56 = PushButton.default_PushButton_props
+  _cp56.text = "Sign In to Apple…"
+  _cp56.action = "signin"
+  _cel57 = PushButton.render_PushButton _cp56
+  mut _cp58 = PushButton.default_PushButton_props
+  _cp58.text = "Logs"
+  _cp58.action = "logs"
+  _cel59 = PushButton.render_PushButton _cp58
+  mut _cp60 = default_SectionTitle_props
+  _cp60.text = "Settings"
+  _cel61 = render_SectionTitle _cp60
+  mut _cp62 = default_Group_props
+  _cp62.width = body_w
+  mut settings_rows: Array[ui.El] = []
+  for app_m in props.apps.items
+    ap_proj = (app_m.get "project").to_str
+    ap_en = (app_m.get "enabled").is_truthy
+    mut _cp65 = default_Row__props
+    _cp65.title = (app_m.get "name").to_str
+    _cp65.detail = "${(app_m.get "path").to_str}${if not ap_en then " · switched off" else ""}"
+    mut _cp66 = GSwitch.default_GSwitch_props
+    _cp66.checked = ap_en
+    _cp66.action = "proj_enable:$ap_proj"
+    mut _cp68 = PushButton.default_PushButton_props
+    _cp68.text = "Remove"
+    _cp68.action = "proj_remove:$ap_proj"
+    _cp65.children = [GSwitch.render_GSwitch _cp66, PushButton.render_PushButton _cp68]
+    settings_rows.push (render_Row_ _cp65)
+  mut _cp71 = default_Row__props
+  _cp71.title = if apps_cnt != 0 then "Add another app" else "Project"
+  _cp71.detail = "An xtool project folder (it has an xtool.yml). Each is installed on its own, one at a time."
+  mut _cp72 = PushButton.default_PushButton_props
+  _cp72.text = "Add…"
+  _cp72.action = "proj_add"
+  _cp71.children = [PushButton.render_PushButton _cp72]
+  settings_rows.push (render_Row_ _cp71)
+  mut _cp75 = default_Row__props
+  _cp75.title = "Install when plugged in"
+  _cp75.detail = "And again whenever the project changes while the phone stays plugged in."
+  mut _cp76 = GSwitch.default_GSwitch_props
+  _cp76.checked = if (props.cfg.get "automatic").is_null then true else (props.cfg.get "automatic").is_truthy
+  _cp76.action = "cfg:automatic"
+  _cp75.children = [GSwitch.render_GSwitch _cp76]
+  settings_rows.push (render_Row_ _cp75)
+  wifi_cfg = if (props.cfg.get "wifi").is_null then true else (props.cfg.get "wifi").is_truthy
+  mut _cp79 = default_Row__props
+  _cp79.title = "Install over Wi-Fi"
+  _cp79.detail = if ((_qml_dict_get props.st "netmuxd" "") == "false") and wifi_cfg then "netmuxd isn't running, so only USB works right now." else "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first."
+  mut _cp80 = GSwitch.default_GSwitch_props
+  _cp80.checked = wifi_cfg
+  _cp80.action = "cfg:wifi"
+  _cp79.children = [GSwitch.render_GSwitch _cp80]
+  settings_rows.push (render_Row_ _cp79)
+  wc_cfg = if (props.cfg.get "webclips").is_null then true else (props.cfg.get "webclips").is_truthy
+  mut _cp83 = default_Row__props
+  _cp83.title = "Home Screen web apps"
+  _cp83.detail = "Icons for each app's web version (listed in the project's .graft-webclips), in one Home Screen folder. graft sends them when the phone connects; install them once in the phone's Settings."
+  mut _cp84 = GSwitch.default_GSwitch_props
+  _cp84.checked = wc_cfg
+  _cp84.action = "cfg:webclips"
+  _cp83.children = [GSwitch.render_GSwitch _cp84]
+  settings_rows.push (render_Row_ _cp83)
+  if wc_cfg
+    mut _cp87 = default_Row__props
+    _cp87.title = "Web apps folder"
+    _cp87.detail = "The Home Screen folder's name."
+    mut _cp88 = GField.default_GField_props
+    _cp88.width = (trunc_i32 ((200.0 * Theme.pt) + 0.5)) as i64
+    _cp88.text = if not (props.cfg.get "webclipFolder").to_str.is_empty then (props.cfg.get "webclipFolder").to_str else "Web Apps"
+    _cp88.action = "cfg:webclip_folder"
+    _cp87.children = [GField.render_GField _cp88]
+    settings_rows.push (render_Row_ _cp87)
+  mut _cp91 = default_Row__props
+  _cp91.title = "Reinstall after"
+  _cp91.detail = "Signing lasts 7 days; reinstalling daily keeps a full week ahead."
+  mut _cp92 = default_Stepper_props
+  _cp92.value = if (props.cfg.get "refreshAfterHours").is_truthy then (props.cfg.get "refreshAfterHours").to_i64 else 20
+  _cp92.r_from = 1
+  _cp92.to = 160
+  _cp92.step = 1
+  _cp92.unit = "hours"
+  _cp92.action = "cfg:refresh"
+  _cp91.children = [render_Stepper _cp92]
+  settings_rows.push (render_Row_ _cp91)
+  mut _cp95 = default_Row__props
+  _cp95.title = "Remind me"
+  _cp95.detail = "When the app is this close to expiring and the phone isn't plugged in."
+  mut _cp96 = default_Stepper_props
+  _cp96.value = props.remindHours
+  _cp96.r_from = 1
+  _cp96.to = 160
+  _cp96.step = 1
+  _cp96.unit = "hours"
+  _cp96.action = "cfg:remind"
+  _cp95.children = [render_Stepper _cp96]
+  settings_rows.push (render_Row_ _cp95)
+  mut _cp99 = default_Row__props
+  _cp99.last = true
+  _cp99.title = "Build"
+  _cp99.detail = "Release runs faster on the phone; debug builds faster here."
+  mut _cp100 = GCombo.default_GCombo_props
+  _cp100.width = (trunc_i32 ((110.0 * Theme.pt) + 0.5)) as i64
+  _cp100.model = ["release", "debug"]
+  _cp100.currentIndex = if (props.cfg.get "configuration").to_str == "debug" then 1 else 0
+  _cp100.action = "cfg:build"
+  _cp99.children = [GCombo.render_GCombo _cp100]
+  settings_rows.push (render_Row_ _cp99)
+  _cp62.children = settings_rows
+  _cel103 = render_Group _cp62
+  mut _cp104 = default_SectionTitle_props
+  _cp104.text = "Activity"
+  _cel105 = render_SectionTitle _cp104
+  icon_path = if not props.icons.is_empty then "${props.icons}/graft.svg" else "/home/ben/src/graft/icons/graft.svg"
+  mut body_children: Array[ui.El] = [
+    ui.Row fill_w=true width=body_w margin_bottom=6 spacing=14 align_v="start" children=[
+      ui.Image path=icon_path width=64 height=64,
+      ui.Column fill_w=true flex=1 spacing=3 children=[_cel1, _cel3],
+      _cel5
+    ]
+  ]
+  if _cp6.visible
+    body_children.push _cel9
+  if _cp10.visible
+    body_children.push _cel15
+  if _cp16.visible
+    body_children.push _cel19
+  if not _rep20.is_empty
+    body_children.push (ui.Column fill_w=true width=body_w spacing=14 children=_rep20)
+  body_children.push (ui.Row fill_w=true width=body_w margin_top=2 spacing=8 align_v="center" children=[_cel55, _cel57, ui.Box fill_w=true flex=1, _cel59])
+  body_children.push _cel61
+  body_children.push _cel103
+  body_children.push _cel105
+  log_bg = if Theme.dark then (ui.rgba 0 0 0 ((trunc_i32 (0.22 * 255.0)) as i64)) else (ui.rgba 0 0 0 ((trunc_i32 (0.035 * 255.0)) as i64))
+  log_h = (trunc_i32 ((170.0 * Theme.pt) + 0.5)) as i64
+  mut log_lbl = GLabel.default_GLabel_props
+  log_lbl.text = if not props.logText.trim.is_empty then props.logText.trim else "Nothing yet."
+  log_lbl.size = small_sz
+  log_lbl.color = Theme.fgSecondary
+  log_lbl.wrapMode = true
+  log_lbl.elide = "none"
+  log_lbl.fill_w = true
+  body_children.push (ui.Rectangle fill_w=true width=body_w height=log_h radius=Theme.glassRadius bg=log_bg has_border=true border_width=1 border=Theme.separator children=[
+    ui.Box anchors_fill="parent" pad=12 children=[GLabel.render_GLabel log_lbl]
+  ])
+  scroll_off = trunc_i32 props.contentY
+  page = ui.ScrollView id="page" width=win_w height=win_h pad=24 spacing=10 scroll_y=(scroll_off as i64) clip=true children=[
+    ui.Column id="body" fill_w=true width=body_w spacing=12 children=body_children
+  ]
+  mut win_kids: Array[ui.El] = [page]
+  if props.shown
+    pop_w = if (win_w - 48) < 460 then (win_w - 48) else 460
+    rah_h = if (props.cfg.get "refreshAfterHours").is_truthy then (props.cfg.get "refreshAfterHours").to_i64 else 20
+    mut h_title = GLabel.default_GLabel_props
+    h_title.text = "How graft works"
+    h_title.size = title_sz
+    h_title.font = "DemiBold"
+    mut h_body = GLabel.default_GLabel_props
+    h_body.fill_w = true
+    h_body.wrapMode = true
+    h_body.elide = "none"
+    h_body.color = Theme.fgSecondary
+    h_body.text = "A free Apple ID signs apps for 7 days; after that the app won't open until it's installed again.\n\ngraft watches for your iPhone on USB and on Wi-Fi. When it's plugged in (or on this network, once it has been plugged in once), every app (${props.appName}) installed more than $rah_h hours ago is built with xtool and installed again, one at a time.\n\nWhile the phone is plugged in, any change to a project (a saved edit or a commit) installs that app a few seconds later.\n\nClosing the window keeps graft running in the tray."
+    mut h_done = PushButton.default_PushButton_props
+    h_done.primary = true
+    h_done.text = "Done"
+    h_done.action = "help:close"
+    win_kids.push (ui.Rectangle anchors_fill="parent" bg=(ui.rgba 0 0 0 120) action="help:close" children=[
+      ui.Rectangle width=pop_w anchors_center_in="parent" radius=Theme.windowRadius bg=Theme.glassMenu has_border=true border=Theme.glassEdge border_width=1 pad=20 children=[
+        ui.Column fill_w=true spacing=14 children=[
+          GLabel.render_GLabel h_title,
+          GLabel.render_GLabel h_body,
+          ui.Row fill_w=true children=[ui.Box fill_w=true flex=1, PushButton.render_PushButton h_done]
+        ]
+      ]
+    ])
+  return (ui.Rectangle id="win" width=win_w height=win_h bg=Theme.window children=win_kids)
+
+pub def render -> ui.El
+  return (render_Main default_Main_props)
+

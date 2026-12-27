@@ -8,3 +8,19 @@ backend = "llvm"
 compiler = "clang"
 
 [dependencies]
+
+[link]
+libs = ["wayland-client", "dbus-1"]
+
+# ── Apps: `ben dev` watches, builds, installs and launches these (see `ben dev help`) ──
+
+[[app]]
+id = "graft"
+name = "graft"
+comment = "Keeps your xtool-built iOS app installed: plug in the iPhone and it reinstalls before the 7-day signing runs out (dev build)"
+bin = "graft"
+entry = "src/main.ben"
+icon = "icons/graft.svg"
+categories = "Development;Utility;"
+autostart = true
+autostart_args = "--background"

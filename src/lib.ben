@@ -1,0 +1,1826 @@
+## Ported from core/src/lib.rs (`graft-core` engine: Config, Saved, Phone, AppInstall, Engine, D-Bus notifications & OpenURI portal, Linux inotify watcher, usbmuxd/netmuxd orchestration).
+import datetime
+import dbus
+import env
+import ffi
+import fs
+import json
+import libc
+import net
+import path
+import string
+import phone
+import usbmux
+import webclips
+import wifi
+import xtool
+from usbmux import Event
+from webclips import Gathered
+from xtool import FailureKind
+from xtool import Line
+
+## How long a free Apple ID's signature lasts.
+pub const SIGNING_DAYS: i64 = 7
+
+pub def now -> i64
+  datetime.now_utc.timestamp_millis / 1000
+
+pub def exit_process code:i64 -> ()
+  unsafe
+    h = ffi.dlopen ""
+    fn_ex = ffi.dlsym h "exit"
+    if fn_ex != 0
+      _ = ffi.call1 fn_ex code
+
+def _sleep_ms ms:i64 -> ()
+  if ms <= 0
+    return ()
+  unsafe
+    h = ffi.dlopen ""
+    fn_us = ffi.dlsym h "usleep"
+    if fn_us != 0
+      _ = ffi.call1 fn_us (ms * 1000)
+
+def _monotonic_ms -> i64
+  mut out: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_cg = ffi.dlsym h "clock_gettime"
+    if fn_cg != 0
+      ts = ffi.alloc 16
+      ffi.memset ts 0 16
+      if (libc.c_i32 (ffi.call2 fn_cg 1 ts)) == 0
+        sec = ffi.read_i64 ts 0
+        nsec = ffi.read_i64 ts 8
+        out = (sec * 1000) + (nsec / 1000000)
+      ffi.free ts
+  if out == 0
+    return datetime.now_utc.timestamp_millis
+  out
+
+pub def home -> Path
+  Path (env.get "HOME" ?? "/")
+
+pub def config_dir -> Path
+  if let Some(d) = env.get "GRAFT_CONFIG_DIR"
+    if not d.is_empty
+      return Path d
+  xdg = env.get "XDG_CONFIG_HOME" ?? ""
+  base = if not xdg.is_empty then Path xdg else home.join ".config"
+  base.join "graft"
+
+pub def state_dir -> Path
+  if let Some(d) = env.get "GRAFT_STATE_DIR"
+    if not d.is_empty
+      return Path d
+  xdg = env.get "XDG_STATE_HOME" ?? ""
+  base = if not xdg.is_empty then Path xdg else home.join ".local/state"
+  base.join "graft"
+
+## A folder as "~/src/acorn".
+pub def short_path p:Path -> String
+  ps = p.to_string_lossy
+  hs = home.to_string_lossy
+  mut hb = hs
+  while hb.length > 1 and (hb.ends_with "/")
+    hb = hb[0:(hb.length - 1)]
+  if ps == hb
+    return "~"
+  pref = if hb == "/" then "/" else "$hb/"
+  if ps.starts_with pref
+    return "~/${ps[pref.length:]}"
+  ps
+
+## "Mon Dec 8, 9:30 PM" in local time via libc `localtime_r` + `strftime`.
+pub def fmt_date t:i64 -> String
+  mut formatted = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_lt = ffi.dlsym h "localtime_r"
+    fn_sf = ffi.dlsym h "strftime"
+    if fn_lt != 0 and fn_sf != 0
+      t_box = ffi.alloc 8
+      tm_buf = ffi.alloc 64
+      out_buf = ffi.alloc 128
+      ffi.write_i64 t_box 0 t
+      ffi.memset tm_buf 0 64
+      ffi.memset out_buf 0 128
+      if (ffi.call2 fn_lt t_box tm_buf) != 0
+        fmt_cs = ffi.cstr "%a %b %-d, %-I:%M %p"
+        n = ffi.call4 fn_sf out_buf 127 fmt_cs tm_buf
+        ffi.free fmt_cs
+        if n > 0
+          formatted = ffi.read_cstr out_buf
+      ffi.free out_buf
+      ffi.free tm_buf
+      ffi.free t_box
+  if formatted.is_empty
+    return "$t"
+  formatted
+
+## "in 3 days", "in 5 hours", "2 hours ago"...
+pub def relative t:i64 -> String
+  d = t - now
+  a = if d < 0 then -d else d
+  mut n: i64 = 0
+  mut unit = ""
+  if a >= (2 * 86400)
+    n = a / 86400
+    unit = "day"
+  elif a >= (2 * 3600)
+    n = a / 3600
+    unit = "hour"
+  elif a >= 120
+    n = a / 60
+    unit = "minute"
+  if unit.is_empty
+    return "now"
+  s = if n == 1 then "" else "s"
+  if d > 0
+    "in $n $unit$s"
+  else
+    "$n $unit$s ago"
+
+## "Acorn", "Acorn and avistream", "a, b and c".
+pub def and_list names:Array[String] -> String
+  n = names.length
+  if n == 0
+    return ""
+  if n == 1
+    return names[0]
+  head = names[0:(n - 1)].string.join ", "
+  "$head and ${names[-1]}"
+
+## The key a project's state is saved under.
+pub def project_key project:Path -> String
+  project.to_string_lossy
+
+def _sort_strings arr:Array[String] -> Array[String]
+  mut out: Array[String] = []
+  for x in arr
+    out.push x
+  mut i: i64 = 1
+  while i < out.length
+    key = out[i]
+    mut j = i - 1
+    while j >= 0 and out[j] > key
+      out[j + 1] = out[j]
+      j -= 1
+    out[j + 1] = key
+    i += 1
+  out
+
+def _path_eq a:Path b:Path -> bool
+  a.to_string_lossy == b.to_string_lossy
+
+def _paths_contain xs:Array[Path] target:Path -> bool
+  t = target.to_string_lossy
+  for p in xs
+    if p.to_string_lossy == t
+      return true
+  false
+
+def _strings_contain xs:Array[String] target:String -> bool
+  for s in xs
+    if s == target
+      return true
+  false
+
+def _write_atomic target:Path data:String -> Result[(), String]
+  p_str = target.to_string_lossy
+  parent_str = target.parent.to_string_lossy
+  if not parent_str.is_empty
+    if let Err(e) = fs.mkdir_p parent_str
+      return Err "$e"
+  tmp_str = "$p_str.tmp"
+  if let Err(e) = fs.write_text tmp_str data
+    return Err "$e"
+  if let Err(e) = fs.move_path tmp_str p_str
+    return Err "$e"
+  Ok ()
+
+## The phones a project's `.graft-only-on` allows (None: no such file).
+pub def project_only_on project:Path -> Option[Array[String]]
+  only_file = project.join ".graft-only-on"
+  only_str = only_file.to_string_lossy
+  if not (fs.path_exists only_str)
+    return None
+  match fs.read_text only_str
+    Err(_) ->
+      mut empty: Array[String] = []
+      Some empty
+    Ok(t) ->
+      mut allowed: Array[String] = []
+      for raw_l in t.split "\n"
+        line = (raw_l.split "#")[0].trim
+        if not line.is_empty
+          allowed.push line
+      Some allowed
+
+static APP_NAMES_CACHE: Mutex[Dict[String, String]] = Mutex.new (Dict {})
+
+def _read_app_name project:Path -> String
+  info_path = (project.join "Info.plist").to_string_lossy
+  if let Ok(t) = fs.read_text info_path
+    idx = str_index_of t "<key>CFBundleDisplayName</key>"
+    if idx >= 0
+      rest = t[idx:]
+      a = str_index_of rest "<string>"
+      b = str_index_of rest "</string>"
+      if a >= 0 and b > (a + 8)
+        n = rest[(a + 8):b].trim
+        if not n.is_empty
+          return n
+  raw_ps = project.to_string_lossy
+  mut base = ""
+  for seg in raw_ps.split "/"
+    if not seg.is_empty
+      base = seg
+  if base.is_empty
+    return "the app"
+  b0 = str_byte_at base 0
+  mut step: i64 = 1
+  if (b0 & 248) == 240
+    step = 4
+  elif (b0 & 240) == 224
+    step = 3
+  elif (b0 & 224) == 192
+    step = 2
+  if step > base.length
+    step = base.length
+  base[0:step].to_upper + base[step:]
+
+## The app's name, for messages: its Info.plist's CFBundleDisplayName, else folder name capitalized.
+pub def app_name project:Path -> String
+  _read_app_name project
+
+## One app on one phone.
+pub struct AppInstall
+  installed_at: i64
+  installed_build: String
+  last_attempt: i64
+  last_attempt_build: String
+  last_error: String
+  last_error_kind: String
+  reminded_at: i64
+
+impl AppInstall
+  pub def default -> AppInstall
+    AppInstall
+      installed_at: 0
+      installed_build: ""
+      last_attempt: 0
+      last_attempt_build: ""
+      last_error: ""
+      last_error_kind: ""
+      reminded_at: 0
+
+  pub def default_val -> AppInstall = AppInstall.default
+
+  pub def expires_at self -> i64
+    if self.installed_at == 0
+      0
+    else
+      self.installed_at + (SIGNING_DAYS * 86400)
+
+  pub def from_json j:json.Json -> AppInstall
+    if not j.is_object
+      return AppInstall.default
+    AppInstall
+      installed_at: (j.get "installedAt").to_i64
+      installed_build: (j.get "installedBuild").to_str
+      last_attempt: (j.get "lastAttempt").to_i64
+      last_attempt_build: (j.get "lastAttemptBuild").to_str
+      last_error: (j.get "lastError").to_str
+      last_error_kind: (j.get "lastErrorKind").to_str
+      reminded_at: (j.get "remindedAt").to_i64
+
+  pub def to_json_val self -> json.Json
+    json.from_entries [
+      ("installedAt", json.from_i64 self.installed_at),
+      ("installedBuild", json.from_str self.installed_build),
+      ("lastAttempt", json.from_i64 self.last_attempt),
+      ("lastAttemptBuild", json.from_str self.last_attempt_build),
+      ("lastError", json.from_str self.last_error),
+      ("lastErrorKind", json.from_str self.last_error_kind),
+      ("remindedAt", json.from_i64 self.reminded_at)
+    ]
+
+## What graft knows about one phone.
+pub struct Phone
+  udid: String
+  name: String
+  apps: Dict[String, AppInstall]
+  wifi_enabled: bool
+  off: Array[String]
+  webclips_off: Array[String]
+  webclips_sent: String
+  webclips_installed: bool
+  webclips_gathered: String
+  legacy: AppInstall
+
+impl Phone
+  pub def default -> Phone
+    Phone
+      udid: ""
+      name: ""
+      apps: Dict {}
+      wifi_enabled: false
+      off: []
+      webclips_off: []
+      webclips_sent: ""
+      webclips_installed: false
+      webclips_gathered: ""
+      legacy: AppInstall.default
+
+  pub def default_val -> Phone = Phone.default
+
+  pub def app self project:Path -> AppInstall
+    (self.apps.get (project_key project)) ?? AppInstall.default
+
+  pub def from_json fallback_udid:String j:json.Json -> Phone
+    if not j.is_object
+      mut d = Phone.default
+      d.udid = fallback_udid
+      return d
+    mut apps_map: Dict[String, AppInstall] = Dict {}
+    aj = j.get "apps"
+    if aj.is_object
+      for k in aj.keys
+        apps_map[k] = AppInstall.from_json (aj.get k)
+    mut off_arr: Array[String] = []
+    oj = j.get "off"
+    if oj.is_array
+      for item in oj.items
+        s = item.to_str
+        if not s.is_empty
+          off_arr.push s
+    mut wc_off: Array[String] = []
+    wj = j.get "webclipsOff"
+    if wj.is_array
+      for item in wj.items
+        s = item.to_str
+        if not s.is_empty
+          wc_off.push s
+    u = (j.get "udid").to_str
+    Phone
+      udid: if u.is_empty then fallback_udid else u
+      name: (j.get "name").to_str
+      apps: apps_map
+      wifi_enabled: (j.get "wifiEnabled").is_truthy
+      off: off_arr
+      webclips_off: wc_off
+      webclips_sent: (j.get "webclipsSent").to_str
+      webclips_installed: (j.get "webclipsInstalled").is_truthy
+      webclips_gathered: (j.get "webclipsGathered").to_str
+      legacy: AppInstall.from_json j
+
+  pub def to_json_val self -> json.Json
+    mut app_entries: Array[(String, json.Json)] = []
+    for k in _sort_strings self.apps.keys
+      if let Some(ai) = self.apps.get k
+        app_entries.push (k, ai.to_json_val)
+    mut off_j: Array[json.Json] = []
+    for o in self.off
+      off_j.push (json.from_str o)
+    mut wcoff_j: Array[json.Json] = []
+    for w in self.webclips_off
+      wcoff_j.push (json.from_str w)
+    json.from_entries [
+      ("udid", json.from_str self.udid),
+      ("name", json.from_str self.name),
+      ("apps", json.from_entries app_entries),
+      ("wifiEnabled", json.from_bool self.wifi_enabled),
+      ("off", json.from_array off_j),
+      ("webclipsOff", json.from_array wcoff_j),
+      ("webclipsSent", json.from_str self.webclips_sent),
+      ("webclipsInstalled", json.from_bool self.webclips_installed),
+      ("webclipsGathered", json.from_str self.webclips_gathered)
+    ]
+
+pub struct Config
+  projects: Array[Path]
+  disabled: Array[Path]
+  project: Option[Path]
+  refresh_after_hours: i64
+  configuration: String
+  automatic: bool
+  remind_hours: i64
+  wifi: bool
+  only_on: Dict[String, Array[String]]
+  webclips: bool
+  webclip_folder: String
+
+impl Config
+  pub def default -> Config
+    Config
+      ## ~/src/acorn is the BenLang-port checkout (no ios/ trees); the iPhone
+      ## build lives in ~/src/acorn-ios (scripts/ios-tree), side by side with
+      ## the app repos it links.
+      projects: [home.join "src/acorn-ios/acorn"]
+      disabled: []
+      project: None
+      refresh_after_hours: 20
+      configuration: "release"
+      automatic: true
+      remind_hours: 36
+      wifi: true
+      only_on: Dict {}
+      webclips: true
+      webclip_folder: "Web Apps"
+
+  pub def default_val -> Config = Config.default
+
+  pub def path -> Path
+    config_dir.join "config.json"
+
+  pub def load -> Config
+    match fs.read_text Config.path.to_string_lossy
+      Ok(t) -> Config.parse t
+      Err(_) -> Config.default
+
+  pub def normalize inout self -> ()
+    mut out: Array[Path] = []
+    if let Some(single) = self.project
+      if not single.to_string_lossy.is_empty
+        out.push single
+      self.project = None
+    for p in self.projects
+      if (not p.to_string_lossy.is_empty) and (not (_paths_contain out p))
+        out.push p
+    self.projects = out
+    mut kept_dis: Array[Path] = []
+    for d in self.disabled
+      if (_paths_contain self.projects d) and (not (_paths_contain kept_dis d))
+        kept_dis.push d
+    self.disabled = kept_dis
+
+  pub def parse text:String -> Config
+    def_c = Config.default
+    j = json.parse text
+    if not j.is_object
+      return def_c
+    mut projs: Array[Path] = []
+    has_projects = not (j.get "projects").is_null
+    if (j.get "projects").is_array
+      for item in (j.get "projects").items
+        s = item.to_str
+        if not s.is_empty
+          projs.push (Path s)
+    mut single_proj: Option[Path] = None
+    if not (j.get "project").is_null
+      ps = (j.get "project").to_str
+      if not ps.is_empty
+        single_proj = Some (Path ps)
+    if (not has_projects) and single_proj.is_none
+      projs = def_c.projects
+    mut dis: Array[Path] = []
+    if (j.get "disabled").is_array
+      for item in (j.get "disabled").items
+        s = item.to_str
+        if not s.is_empty
+          dis.push (Path s)
+    mut only_map: Dict[String, Array[String]] = Dict {}
+    oo = j.get "onlyOn"
+    if oo.is_object
+      for k in oo.keys
+        arr_j = oo.get k
+        if arr_j.is_array
+          mut us: Array[String] = []
+          for u in arr_j.items
+            us_s = u.to_str
+            if not us_s.is_empty
+              us.push us_s
+          only_map[k] = us
+    rah = if (j.get "refreshAfterHours").is_null then def_c.refresh_after_hours else (j.get "refreshAfterHours").to_i64
+    rem = if (j.get "remindHours").is_null then def_c.remind_hours else (j.get "remindHours").to_i64
+    cfg_s = if (j.get "configuration").is_null or (j.get "configuration").to_str.is_empty then def_c.configuration else (j.get "configuration").to_str
+    auto_b = if (j.get "automatic").is_null then def_c.automatic else (j.get "automatic").is_truthy
+    wifi_b = if (j.get "wifi").is_null then def_c.wifi else (j.get "wifi").is_truthy
+    wc_b = if (j.get "webclips").is_null then def_c.webclips else (j.get "webclips").is_truthy
+    wcf = if (j.get "webclipFolder").is_null or (j.get "webclipFolder").to_str.is_empty then def_c.webclip_folder else (j.get "webclipFolder").to_str
+    mut c = Config
+      projects: projs
+      disabled: dis
+      project: single_proj
+      refresh_after_hours: if rah > 0 then rah else def_c.refresh_after_hours
+      configuration: cfg_s
+      automatic: auto_b
+      remind_hours: if rem > 0 then rem else def_c.remind_hours
+      wifi: wifi_b
+      only_on: only_map
+      webclips: wc_b
+      webclip_folder: wcf
+    c.normalize
+    c
+
+  pub def set_only_on inout self project:Path udids:Array[String] -> ()
+    self.only_on[project_key project] = udids
+
+  pub def enabled self project:Path -> bool
+    not (_paths_contain self.disabled project)
+
+  pub def allowed_on self project:Path udid:String -> bool
+    mut config_ok = true
+    if let Some(phones) = self.only_on.get (project_key project)
+      config_ok = _strings_contain phones udid
+    if not config_ok
+      return false
+    match project_only_on project
+      None -> true
+      Some(phones) -> _strings_contain phones udid
+
+  pub def wanted self project:Path ph:Phone -> bool
+    (self.enabled project) and (self.allowed_on project ph.udid) and (not (_strings_contain ph.off (project_key project)))
+
+  pub def enabled_projects self -> Array[Path]
+    mut out: Array[Path] = []
+    for p in self.projects
+      if self.enabled p
+        out.push p
+    out
+
+  pub def to_json_val self -> json.Json
+    mut proj_j: Array[json.Json] = []
+    for p in self.projects
+      proj_j.push (json.from_str p.to_string_lossy)
+    mut dis_j: Array[json.Json] = []
+    for d in self.disabled
+      dis_j.push (json.from_str d.to_string_lossy)
+    mut oo_entries: Array[(String, json.Json)] = []
+    for k in _sort_strings self.only_on.keys
+      if let Some(us) = self.only_on.get k
+        mut uj: Array[json.Json] = []
+        for u in us
+          uj.push (json.from_str u)
+        oo_entries.push (k, json.from_array uj)
+    json.from_entries [
+      ("projects", json.from_array proj_j),
+      ("disabled", json.from_array dis_j),
+      ("refreshAfterHours", json.from_i64 self.refresh_after_hours),
+      ("configuration", json.from_str self.configuration),
+      ("automatic", json.from_bool self.automatic),
+      ("remindHours", json.from_i64 self.remind_hours),
+      ("wifi", json.from_bool self.wifi),
+      ("onlyOn", json.from_entries oo_entries),
+      ("webclips", json.from_bool self.webclips),
+      ("webclipFolder", json.from_str self.webclip_folder)
+    ]
+
+  pub def to_json_str self -> String
+    self.to_json_val.stringify
+
+  pub def save self -> Result[(), String]
+    _write_atomic Config.path self.to_json_str
+
+pub struct Saved
+  phones: Dict[String, Phone]
+
+impl Saved
+  pub def default -> Saved
+    Saved
+      phones: Dict {}
+
+  pub def default_val -> Saved = Saved.default
+
+  pub def path -> Path
+    state_dir.join "state.json"
+
+  pub def parse text:String -> Saved
+    j = json.parse text
+    if not j.is_object
+      return Saved.default
+    mut map: Dict[String, Phone] = Dict {}
+    pj = j.get "phones"
+    if pj.is_object
+      for k in pj.keys
+        map[k] = Phone.from_json k (pj.get k)
+    Saved
+      phones: map
+
+  pub def migrate inout self first:Option[Path] -> ()
+    if let Some(first_proj) = first
+      fk = project_key first_proj
+      for k in self.phones.keys
+        if let Some(ph) = self.phones.get k
+          mut p = ph
+          old = p.legacy
+          if (old.installed_at != 0 or old.last_attempt != 0) and (p.apps.get fk).is_none
+            mut apps_copy = p.apps
+            apps_copy[fk] = old
+            p.apps = apps_copy
+            self.phones[k] = p
+
+  pub def load first:Option[Path] -> Saved
+    mut s = match fs.read_text Saved.path.to_string_lossy
+      Ok(t) -> Saved.parse t
+      Err(_) -> Saved.default
+    s.migrate first
+    s
+
+  pub def sorted_phones self -> Array[Phone]
+    mut out: Array[Phone] = []
+    for k in _sort_strings self.phones.keys
+      if let Some(ph) = self.phones.get k
+        out.push ph
+    out
+
+  pub def to_json_val self -> json.Json
+    mut entries: Array[(String, json.Json)] = []
+    for k in _sort_strings self.phones.keys
+      if let Some(ph) = self.phones.get k
+        entries.push (k, ph.to_json_val)
+    json.from_entries [("phones", json.from_entries entries)]
+
+  pub def to_json_str self -> String
+    self.to_json_val.stringify
+
+  pub def save self -> ()
+    _ = _write_atomic Saved.path self.to_json_str
+
+## Desktop notification over D-Bus (off the caller's thread).
+pub def notify summary:String body:String urgent:bool -> ()
+  if not (env.get "GRAFT_NO_NOTIFY" ?? "").is_empty
+    return ()
+  urg: i64 = if urgent then 2 else 1
+  _ = spawn fn () -> ()
+    _ = dbus.dbus_notify "graft" summary body urg
+
+## Shows `dir` in the file manager through D-Bus FileManager1 / OpenURI portal (zero xdg-open).
+pub def open_folder dir:Path -> ()
+  d_str = dir.to_string_lossy
+  if not (dbus.dbus_open_file_in_manager d_str)
+    _ = dbus.dbus_portal_open_uri "file://$d_str"
+
+## What the engine tells its window or terminal.
+pub enum Update
+  Changed(json.Json)
+  Log(String)
+
+pub struct Job
+  udid: String
+  project: Path
+  force: bool
+  quiet: bool
+
+pub struct AttachedEntry
+  id: u64
+  udid: String
+  usb: bool
+
+pub struct Inner
+  config: Config
+  saved: Saved
+  attached: Array[AttachedEntry]
+  usbmuxd_ok: bool
+  build_ids: Dict[String, String]
+  running: Option[(String, Path)]
+  removing: bool
+  queue: Array[Job]
+  webclips_busy: Array[String]
+  stage: String
+  percent: i64
+  log: Array[String]
+
+pub struct Engine
+  inner: Mutex[Inner]
+  sink: fn (Update) -> ()
+
+def _fnv1a_hex16 s:String -> String
+  digits = "0123456789abcdef"
+  mut h: i64 = -3750763034362895579
+  prime: i64 = 1099511628211
+  mut i: i64 = 0
+  while i < s.length
+    h = (h ^ (str_byte_at s i)) * prime
+    i += 1
+  mut out = ""
+  mut k: i64 = 0
+  while k < 16
+    shift = (15 - k) * 4
+    nib = (h >> shift) & 15
+    out += digits[nib:(nib + 1)]
+    k += 1
+  out
+
+def _slug_alnum s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+      out += s[i:(i + 1)].to_lower
+    else
+      out += "-"
+    i += 1
+  out
+
+def _add_inotify_recursive ifd:i64 fn_addw:i64 root_dir:String wd_map:inout Dict[i64, String] depth:i64 -> ()
+  if depth > 6 or root_dir.is_empty
+    return ()
+  unsafe
+    p_cs = ffi.cstr root_dir
+    ## IN_MODIFY(2) | IN_ATTRIB(4) | IN_CLOSE_WRITE(8) | IN_MOVED_FROM(64) | IN_MOVED_TO(128) | IN_CREATE(256) | IN_DELETE(512) = 982
+    wd = libc.c_i32 (ffi.call3 fn_addw ifd p_cs 982)
+    ffi.free p_cs
+    if wd >= 0
+      wd_map[wd] = root_dir
+  if let Ok(entries) = fs.read_dir root_dir
+    for name in entries
+      if name == "." or name == ".." or name == "target" or name == "build" or name == ".build" or name == "node_modules" or name == ".ben-cache"
+        continue
+      sub = "$root_dir/$name"
+      if (Path sub).is_dir
+        if name == ".git"
+          ## Watch .git itself and .git/refs/heads for commits & branch switches without watching objects/
+          unsafe
+            g_cs = ffi.cstr sub
+            gwd = libc.c_i32 (ffi.call3 fn_addw ifd g_cs 982)
+            ffi.free g_cs
+            if gwd >= 0
+              wd_map[gwd] = sub
+          heads = "$sub/refs/heads"
+          if (Path heads).is_dir
+            _add_inotify_recursive ifd fn_addw heads wd_map (depth + 1)
+        else
+          _add_inotify_recursive ifd fn_addw sub wd_map (depth + 1)
+
+impl Engine
+  pub def new sink:fn (Update) -> () -> Engine
+    cfg = Config.load
+    first_proj = if cfg.projects.is_empty then None else Some cfg.projects[0]
+    saved = Saved.load first_proj
+    mut bids: Dict[String, String] = Dict {}
+    if (env.get "GRAFT_TEST" ?? "").is_empty
+      for p in cfg.projects
+        bids[project_key p] = (xtool.build_id p) ?? ""
+    init = Inner
+      config: cfg
+      saved
+      attached: []
+      usbmuxd_ok: false
+      build_ids: bids
+      running: None
+      removing: false
+      queue: []
+      webclips_busy: []
+      stage: ""
+      percent: 0
+      log: []
+    Engine
+      inner: Mutex.new init
+      sink
+
+  pub def start self -> ()
+    e1 = self
+    _ = spawn fn () -> ()
+      e1.run_netmuxd
+      e1.watch_usb
+    e2 = self
+    _ = spawn fn () -> ()
+      e2.watch_projects
+    e3 = self
+    _ = spawn fn () -> ()
+      while true
+        e3.tick
+        _sleep_ms (600 * 1000)
+
+  pub def changed self -> ()
+    cb = self.sink
+    cb (Update.Changed self.snapshot)
+
+  pub def log self line:String -> ()
+    self.inner.with_lock fn (inout st)
+      mut logs = st.log
+      logs.push line
+      if logs.length > 500
+        logs = logs[(logs.length - 500):]
+      st.log = logs
+    cb = self.sink
+    cb (Update.Log line)
+
+  ## `Mutex.get` is a raw memcpy under lock with the deep clone done after
+  ## unlock, so reading Inner that way races `with_lock` mutations. Every
+  ## read below extracts its copy inside `with_lock` instead.
+  pub def projects self -> Array[Path]
+    self.inner.with_lock fn (inout st) -> Array[Path]
+      st.config.projects
+
+  pub def config self -> Config
+    self.inner.with_lock fn (inout st) -> Config
+      st.config
+
+  def _saved_phone self udid:String -> Phone
+    self.inner.with_lock fn (inout st) -> Phone
+      (st.saved.phones.get udid) ?? Phone.default
+
+  pub def set_config self c_in:Config -> ()
+    mut c = c_in
+    c.normalize
+    _ = c.save
+    self.inner.with_lock fn (inout st)
+      st.config = c
+    e = self
+    _ = spawn fn () -> ()
+      e.tick
+
+  pub def attached self -> Array[String]
+    self.inner.with_lock fn (inout st) -> Array[String]
+      mut out: Array[String] = []
+      for ent in st.attached
+        if (ent.usb or st.config.wifi) and (not (_strings_contain out ent.udid))
+          out.push ent.udid
+      out
+
+  ## How to reach `udid`: Some(true) USB, Some(false) Wi-Fi only, None disconnected.
+  pub def connection self udid:String -> Option[bool]
+    self.inner.with_lock fn (inout st) -> Option[bool]
+      mut found: Option[bool] = None
+      for ent in st.attached
+        if ent.udid == udid and (ent.usb or st.config.wifi)
+          prev = found ?? false
+          found = Some (prev or ent.usb)
+      found
+
+  pub def busy self -> bool
+    self.inner.with_lock fn (inout st) -> bool
+      st.running.is_some or (not st.queue.is_empty)
+
+  def run_netmuxd self -> ()
+    bin_opt = wifi.netmuxd
+    if bin_opt.is_none
+      self.log "netmuxd isn't installed, so graft only sees phones on USB"
+      return ()
+    bin = bin_opt.unwrap
+    ready_ch: Channel[String] = channel ()
+    e = self
+    _ = spawn fn () -> ()
+      mut sent_ready = false
+      mut failures: i64 = 0
+      while true
+        started = _monotonic_ms
+        match wifi.spawn_netmuxd bin
+          Ok(child) ->
+            sock = wifi.socket.to_string_lossy
+            mut up = false
+            mut tries: i64 = 0
+            while tries < 50
+              fd = net.unix_connect sock 100
+              if fd >= 0
+                net.unix_close fd
+                up = true
+                break
+              if (wifi.try_wait_netmuxd child).is_some
+                break
+              _sleep_ms 100
+              tries += 1
+            if up
+              usbmux.use_netmuxd (Some sock)
+              failures = 0
+            if not sent_ready
+              ready_ch.send "ok"
+              sent_ready = true
+            res = wifi.wait_netmuxd child
+            usbmux.use_netmuxd None
+            mut last_err = ""
+            for ln in res.1.split "\n"
+              if not ln.trim.is_empty
+                last_err = ln.trim
+            note = if last_err.is_empty then "" else ": $last_err"
+            e.log "netmuxd stopped (exit ${res.0}$note); USB only until it's back"
+          Err(err) ->
+            if not sent_ready
+              ready_ch.send "err"
+              sent_ready = true
+            e.log "Couldn't start netmuxd ($err); USB only"
+        if (_monotonic_ms - started) < 60000
+          failures += 1
+        shift = if failures < 6 then failures else 6
+        backoff = 5 << shift
+        wait_s = if backoff < 300 then backoff else 300
+        _sleep_ms (wait_s * 1000)
+    mut waited: i64 = 0
+    while waited < 10000
+      if not (ready_ch.try_recv ?? "").is_empty
+        break
+      _sleep_ms 50
+      waited += 50
+
+  def enable_wifi self udid:String ph_name:String -> ()
+    wifi_on = self.inner.with_lock fn (inout st) -> bool
+      st.config.wifi
+    if (not wifi_on) or (not usbmux.via_netmuxd)
+      return ()
+    if self._saved_phone udid .wifi_enabled
+      return ()
+    match wifi.enable_wifi_connections udid
+      Ok(changed_flag) ->
+        self.inner.with_lock fn (inout st)
+          if let Some(ph0) = st.saved.phones.get udid
+            mut ph = ph0
+            ph.wifi_enabled = true
+            st.saved.phones[udid] = ph
+            st.saved.save
+        if changed_flag
+          self.log "Turned on Wi-Fi installs on $ph_name: from now on graft also installs while it's on this network"
+        self.changed
+      Err(err) ->
+        self.log "Couldn't turn on Wi-Fi installs on $ph_name yet ($err); trying again next time it's plugged in"
+
+  def watch_usb self -> ()
+    mut said_down = false
+    while true
+      e = self
+      r = usbmux.listen (fn (ev) = e.on_usb ev)
+      self.inner.with_lock fn (inout st)
+        st.usbmuxd_ok = false
+        st.attached = []
+      self.changed
+      if not said_down
+        err_note = match r
+          Err(msg) -> msg
+          Ok(_) -> "closed"
+        self.log "Can't reach usbmuxd at ${usbmux.socket_path} ($err_note); retrying every 5 seconds"
+        said_down = true
+      _sleep_ms 5000
+
+  pub def on_usb self ev:usbmux.Event -> ()
+    match ev
+      Event.Listening ->
+        was_down = self.inner.with_lock fn (inout st) -> bool
+          old = st.usbmuxd_ok
+          st.usbmuxd_ok = true
+          not old
+        if was_down
+          self.changed
+      Event.Attached(id, udid, usb) ->
+        mut before: Array[bool] = []
+        mut wifi_on = false
+        self.inner.with_lock fn (inout st)
+          st.usbmuxd_ok = true
+          wifi_on = st.config.wifi
+          mut before_l: Array[bool] = []
+          mut next_att: Array[AttachedEntry] = []
+          for ent in st.attached
+            if ent.udid == udid
+              before_l.push ent.usb
+            if ent.id != id
+              next_att.push ent
+          next_att.push AttachedEntry
+            id
+            udid
+            usb
+          st.attached = next_att
+          before = before_l
+        if (not usb) and (not wifi_on)
+          self.changed
+          return ()
+        mut had_usb = false
+        mut all_non_usb = true
+        for b in before
+          if b
+            had_usb = true
+            all_non_usb = false
+        new_usb = usb and (not had_usb)
+        new_any = before.is_empty or (all_non_usb and (not wifi_on))
+        if new_usb or new_any
+          dev_name = (phone.name udid usb) ?? "iPhone"
+          mut ph_name = "iPhone"
+          self.inner.with_lock fn (inout st2)
+            mut ph = (st2.saved.phones.get udid) ?? Phone.default
+            ph.udid = udid
+            if not dev_name.is_empty
+              ph.name = dev_name
+            elif ph.name.is_empty
+              ph.name = "iPhone"
+            if not usb
+              ph.wifi_enabled = true
+            ph_name = ph.name
+            st2.saved.phones[udid] = ph
+            st2.saved.save
+          self.log (if usb then "$ph_name plugged in" else "$ph_name is on Wi-Fi")
+          self.changed
+          if usb
+            e = self
+            u_copy = udid
+            n_copy = ph_name
+            _ = spawn fn () -> ()
+              e.enable_wifi u_copy n_copy
+          if new_any
+            for proj in self.projects
+              self.consider udid proj false false
+            self.sync_webclips udid false
+        else
+          self.changed
+      Event.Detached(id) ->
+        mut do_log = false
+        mut log_line = ""
+        self.inner.with_lock fn (inout st)
+          st.usbmuxd_ok = true
+          mut removed: Option[AttachedEntry] = None
+          mut kept: Array[AttachedEntry] = []
+          for ent in st.attached
+            if ent.id == id
+              removed = Some ent
+            else
+              kept.push ent
+          st.attached = kept
+          if let Some(gone) = removed
+            mut still_gone = false
+            for ent in st.attached
+              if ent.udid == gone.udid and (ent.usb or st.config.wifi)
+                still_gone = true
+            if not still_gone
+              mut kept_q: Array[Job] = []
+              for j in st.queue
+                if j.udid != gone.udid
+                  kept_q.push j
+              st.queue = kept_q
+            ph_name0 = match st.saved.phones.get gone.udid
+              Some(p) -> p.name
+              None -> ""
+            ph_name = if ph_name0.is_empty then "iPhone" else ph_name0
+            if gone.usb
+              log_line = if still_gone then "$ph_name unplugged; still reachable on Wi-Fi" else "$ph_name unplugged"
+              do_log = true
+            elif st.config.wifi and (not still_gone)
+              log_line = "$ph_name left Wi-Fi"
+              do_log = true
+        if do_log
+          self.log log_line
+        self.changed
+
+  def watch_projects self -> ()
+    mut ifd: i64 = -1
+    mut fn_addw: i64 = 0
+    unsafe
+      h = ffi.dlopen ""
+      fn_init1 = ffi.dlsym h "inotify_init1"
+      fn_addw = ffi.dlsym h "inotify_add_watch"
+      if fn_init1 != 0 and fn_addw != 0
+        ## IN_NONBLOCK(2048) | IN_CLOEXEC(524288) = 526336
+        ifd = libc.c_i32 (ffi.call1 fn_init1 526336)
+    if ifd < 0 or fn_addw == 0
+      self.log "Can't watch the projects for changes (inotify unavailable); checking every 10 minutes instead"
+      return ()
+    mut wd_to_dir: Dict[i64, String] = Dict {}
+    mut dir_to_projects: Dict[String, Array[Path]] = Dict {}
+    mut last_refresh: i64 = 0
+    mut pending: Array[Path] = []
+    mut committed: Array[Path] = []
+    mut last_event_ms: i64 = 0
+    debug = not (env.get "GRAFT_DEBUG_WATCH" ?? "").is_empty
+    while true
+      now_ms = _monotonic_ms
+      if last_refresh == 0 or (now_ms - last_refresh) > 60000
+        last_refresh = now_ms
+        mut want: Dict[String, Array[Path]] = Dict {}
+        for proj in self.projects
+          for d in xtool.sources proj
+            ds = d.to_string_lossy
+            mut cur = (want.get ds) ?? []
+            if not (_paths_contain cur proj)
+              cur.push proj
+            want[ds] = cur
+        for ds in want.keys
+          if (dir_to_projects.get ds).is_none
+            _add_inotify_recursive ifd fn_addw ds wd_to_dir 0
+        dir_to_projects = want
+      pfd = libc.poll_one ifd (libc.POLLIN) 2000
+      if (pfd.revents & (libc.POLLIN)) != 0
+        raw = libc.read_bytes ifd 8192
+        mut off: i64 = 0
+        while (off + 16) <= raw.length
+          wd = (raw[off] as i64) | ((raw[off + 1] as i64) << 8) | ((raw[off + 2] as i64) << 16) | ((raw[off + 3] as i64) << 24)
+          name_len = (raw[off + 12] as i64) | ((raw[off + 13] as i64) << 8) | ((raw[off + 14] as i64) << 16) | ((raw[off + 15] as i64) << 24)
+          mut fname = ""
+          if name_len > 0 and (off + 16 + name_len) <= raw.length
+            mut ni: i64 = 0
+            while ni < name_len
+              b = raw[off + 16 + ni] as i64
+              if b == 0
+                break
+              fname += str_from_byte b
+              ni += 1
+          off += 16 + name_len
+          if let Some(base_dir) = wd_to_dir.get wd
+            full_s = if fname.is_empty then base_dir else "$base_dir/$fname"
+            ev_path = Path full_s
+            if debug
+              eprint "watch: $full_s"
+            last_event_ms = _monotonic_ms
+            match xtool.git_internal ev_path
+              Some(is_commit) ->
+                if is_commit
+                  for rds in dir_to_projects.keys
+                    if full_s.starts_with rds
+                      if let Some(ps) = dir_to_projects.get rds
+                        for pr in ps
+                          if not (_paths_contain committed pr)
+                            committed.push pr
+              None ->
+                if pending.length < 5000 and (not (_paths_contain pending ev_path))
+                  pending.push ev_path
+      elif ((not pending.is_empty) or (not committed.is_empty)) and (_monotonic_ms - last_event_ms) >= 1800
+        mut changed_projs: Array[Path] = []
+        for cp in committed
+          if not (_paths_contain changed_projs cp)
+            changed_projs.push cp
+        for rds in dir_to_projects.keys
+          projs = (dir_to_projects.get rds) ?? []
+          mut all_done = true
+          for pr in projs
+            if not (_paths_contain changed_projs pr)
+              all_done = false
+          if all_done
+            continue
+          mut mine: Array[Path] = []
+          for pp in pending
+            if pp.to_string_lossy.starts_with rds
+              mine.push pp
+          if (not mine.is_empty) and (not (xtool.not_ignored (Path rds) mine).is_empty)
+            for pr in projs
+              if not (_paths_contain changed_projs pr)
+                changed_projs.push pr
+        pending = []
+        committed = []
+        for pr in changed_projs
+          self.project_changed pr
+
+  pub def project_changed self project:Path -> ()
+    build = (xtool.build_id project) ?? ""
+    pk = project_key project
+    changed = self.inner.with_lock fn (inout st) -> bool
+      before = (st.build_ids.get pk) ?? ""
+      if before == build
+        false
+      else
+        st.build_ids[pk] = build
+        true
+    if not changed
+      return ()
+    self.changed
+    att = self.attached
+    if not att.is_empty
+      self.log "${app_name project} changed ($build)"
+    for udid in att
+      self.consider udid project false true
+
+  pub def tick self -> ()
+    projs = self.projects
+    for proj in projs
+      build = (xtool.build_id proj) ?? ""
+      pk = project_key proj
+      self.inner.with_lock fn (inout st0)
+        st0.build_ids[pk] = build
+    self.changed
+    att = self.attached
+    for udid in att
+      for proj in projs
+        self.consider udid proj false false
+      self.sync_webclips udid false
+    (phones_c, cfg) = self.inner.with_lock fn (inout st) -> (Array[Phone], Config)
+      (st.saved.sorted_phones, st.config)
+    t = now
+    for ph in phones_c
+      if _strings_contain att ph.udid
+        continue
+      for proj in projs
+        a = ph.app proj
+        if a.installed_at == 0 or (not (cfg.wanted proj ph))
+          continue
+        left = a.expires_at - t
+        due = left < (cfg.remind_hours * 3600)
+        if (not due) or ((t - a.reminded_at) <= (12 * 3600))
+          continue
+        aname = app_name proj
+        if left <= 0
+          msg = if ph.wifi_enabled and cfg.wifi then "Plug the phone into this computer, or bring it onto this Wi-Fi, and graft will reinstall it." else "Plug the phone into this computer and graft will reinstall it."
+          notify "$aname has expired on ${ph.name}" msg true
+        else
+          notify "Plug in ${ph.name} tonight" "$aname's 7-day signing runs out ${relative a.expires_at}. Plug the phone into this computer and graft will reinstall it." false
+        pk = project_key proj
+        self.inner.with_lock fn (inout st_u)
+          if let Some(p0) = st_u.saved.phones.get ph.udid
+            mut p_mut = p0
+            mut ai = (p_mut.apps.get pk) ?? AppInstall.default
+            ai.reminded_at = t
+            p_mut.apps[pk] = ai
+            st_u.saved.phones[ph.udid] = p_mut
+            st_u.saved.save
+
+  pub def sync_webclips self udid:String force:bool -> ()
+    cfg = self.config
+    if not cfg.webclips
+      return ()
+    conn = self.connection udid
+    if conn.is_none
+      return ()
+    usb = conn.unwrap
+    ph = self._saved_phone udid
+    mut clips: Array[webclips.WebClip] = []
+    for proj in cfg.projects
+      if cfg.allowed_on proj udid
+        for c in webclips.listed proj
+          if not (_strings_contain ph.webclips_off c.label)
+            clips.push c
+    if clips.is_empty and ph.webclips_sent.is_empty
+      return ()
+    started = self.inner.with_lock fn (inout st1) -> bool
+      if _strings_contain st1.webclips_busy udid
+        false
+      else
+        mut busy_list = st1.webclips_busy
+        busy_list.push udid
+        st1.webclips_busy = busy_list
+        true
+    if not started
+      return ()
+    e = self
+    u_copy = udid
+    clips_cap = clips
+    _ = spawn fn () -> ()
+      r = e.webclips_step u_copy usb cfg clips_cap force
+      e.inner.with_lock fn (inout st_done)
+        mut kept_b: Array[String] = []
+        for bu in st_done.webclips_busy
+          if bu != u_copy
+            kept_b.push bu
+        st_done.webclips_busy = kept_b
+      if let Err(err) = r
+        e.log "Home Screen web apps: $err"
+      e.changed
+
+  def webclips_step self udid:String usb:bool cfg:Config clips:Array[webclips.WebClip] force:bool -> Result[(), String]
+    if clips.is_empty
+      (webclips.remove udid usb)?
+      self.inner.with_lock fn (inout st)
+        if let Some(p0) = st.saved.phones.get udid
+          mut p = p0
+          p.webclips_sent = ""
+          p.webclips_installed = false
+          p.webclips_gathered = ""
+          st.saved.phones[udid] = p
+          st.saved.save
+      self.log "Removed the web apps from the phone"
+      return Ok ()
+    folder = if cfg.webclip_folder.trim.is_empty then "Web Apps" else cfg.webclip_folder.trim
+    prof_xml = (webclips.profile folder clips)?
+    key = _fnv1a_hex16 prof_xml
+    ph0 = self._saved_phone udid
+    ph_name = if ph0.name.is_empty then "iPhone" else ph0.name
+    if force or ph0.webclips_sent != key
+      (webclips.send udid usb prof_xml)?
+      self.inner.with_lock fn (inout st)
+        if let Some(p0) = st.saved.phones.get udid
+          mut p = p0
+          p.webclips_sent = key
+          p.webclips_installed = false
+          st.saved.phones[udid] = p
+          st.saved.save
+      mut labels: Array[String] = []
+      for c in clips
+        labels.push c.label
+      self.log "Sent the web apps (${labels.string.join ", "}) to $ph_name; install them in Settings"
+      notify "Add the web apps to $ph_name" "On the phone open Settings: tap \"Profile Downloaded\" near the top (or General › VPN & Device Management), then Install. graft then puts the icons in a folder." false
+      return Ok ()
+    mut is_inst = ph0.webclips_installed
+    if not is_inst
+      if not (webclips.is_installed udid usb)?
+        return Ok ()
+      is_inst = true
+      self.inner.with_lock fn (inout st)
+        if let Some(p0) = st.saved.phones.get udid
+          mut p = p0
+          p.webclips_installed = true
+          st.saved.phones[udid] = p
+          st.saved.save
+      self.log "The web apps are installed on $ph_name"
+    if ph0.webclips_gathered != key
+      g = (webclips.gather udid usb folder clips)?
+      match g
+        Gathered.Moved ->
+          self.inner.with_lock fn (inout st)
+            if let Some(p0) = st.saved.phones.get udid
+              mut p = p0
+              p.webclips_gathered = key
+              st.saved.phones[udid] = p
+              st.saved.save
+          self.log "Put the web apps in the \"$folder\" folder on $ph_name's Home Screen"
+        Gathered.AlreadyInFolder ->
+          self.inner.with_lock fn (inout st)
+            if let Some(p0) = st.saved.phones.get udid
+              mut p = p0
+              p.webclips_gathered = key
+              st.saved.phones[udid] = p
+              st.saved.save
+        Gathered.NotFound ->
+          ()
+    Ok ()
+
+  pub def consider self udid:String project:Path force:bool quiet:bool -> ()
+    cfg = self.config
+    mut ph = self._saved_phone udid
+    ph.udid = udid
+    remove_mode = not (cfg.wanted project ph)
+    if remove_mode
+      a = ph.app project
+      failed_recently = a.last_error_kind == "remove" and (now - a.last_attempt) < 3600
+      if (not force) and (a.installed_at == 0 or failed_recently)
+        return ()
+    elif not force
+      if not cfg.automatic
+        return ()
+      a = ph.app project
+      build = (xtool.build_id project) ?? ""
+      old = (now - a.installed_at) >= (cfg.refresh_after_hours * 3600)
+      changed_b = (not build.is_empty) and (build != a.installed_build)
+      failed_recently = (not a.last_error.is_empty) and (a.last_error_kind != "device") and (a.last_attempt_build == build) and ((now - a.last_attempt) < 3600)
+      if (not (old or changed_b)) or failed_recently
+        return ()
+    queued = self.inner.with_lock fn (inout st) -> bool
+      if st.running.is_some
+        mut found_q = false
+        mut next_q: Array[Job] = []
+        for j in st.queue
+          if j.udid == udid and (_path_eq j.project project)
+            found_q = true
+            next_q.push Job
+              udid: j.udid
+              project: j.project
+              force: j.force or force
+              quiet: j.quiet and quiet
+          else
+            next_q.push j
+        if not found_q
+          next_q.push Job
+            udid
+            project
+            force
+            quiet
+        st.queue = next_q
+        true
+      else
+        st.running = Some (udid, project)
+        st.removing = remove_mode
+        false
+    if queued
+      self.changed
+      return ()
+    e = self
+    u_copy = udid
+    p_copy = project
+    n_copy = if ph.name.is_empty then "iPhone" else ph.name
+    if remove_mode
+      _ = spawn fn () -> ()
+        e.run_remove u_copy p_copy n_copy quiet
+    else
+      _ = spawn fn () -> ()
+        e.run_install u_copy p_copy cfg n_copy quiet
+
+  pub def set_enabled self project:Path on:bool -> ()
+    mut cfg_copy = Config.default_val
+    did = self.inner.with_lock fn (inout st) -> bool
+      if (st.config.enabled project) == on
+        false
+      else
+        if on
+          mut kept: Array[Path] = []
+          for p in st.config.disabled
+            if not (_path_eq p project)
+              kept.push p
+          st.config.disabled = kept
+        else
+          mut dis = st.config.disabled
+          dis.push project
+          st.config.disabled = dis
+        st.config.normalize
+        cfg_copy = st.config
+        true
+    if not did
+      return ()
+    _ = cfg_copy.save
+    aname = app_name project
+    self.log (if on then "$aname switched on" else "$aname switched off")
+    self.changed
+    for udid in self.attached
+      self.consider udid project true false
+
+  def run_remove self udid:String project:Path ph_name:String quiet:bool -> ()
+    aname = app_name project
+    self.inner.with_lock fn (inout st0)
+      st0.stage = "Removing"
+      st0.percent = 0
+    self.changed
+    self.log "Removing $aname from $ph_name…"
+    usb = (self.connection udid) ?? true
+    result = match xtool.bundle_id project
+      Some(b) -> xtool.uninstall udid b usb
+      None -> Err "no bundleID in ${short_path (project.join "xtool.yml")}"
+    t = now
+    pk = project_key project
+    self.inner.with_lock fn (inout st)
+      st.running = None
+      st.removing = false
+      st.stage = ""
+      mut ph = (st.saved.phones.get udid) ?? Phone.default
+      ph.udid = udid
+      mut ai = (ph.apps.get pk) ?? AppInstall.default
+      match result
+        Ok(_) ->
+          ai = AppInstall.default
+        Err(e) ->
+          ai.last_attempt = t
+          ai.last_error = "Couldn't remove it: $e"
+          ai.last_error_kind = "remove"
+      ph.apps[pk] = ai
+      st.saved.phones[udid] = ph
+      st.saved.save
+    match result
+      Ok(_) ->
+        self.log "Removed $aname from $ph_name"
+      Err(e) ->
+        self.log "Removing $aname from $ph_name failed: $e"
+        if not quiet
+          notify "Couldn't remove $aname from $ph_name" "Unlock the phone and keep it plugged in; graft tries again when it's plugged in. ($e)" true
+    self.next_job false
+
+  pub def install_now self project:Option[Path] -> bool
+    self.install_now_on None project
+
+  pub def install_now_on self udid:Option[String] project:Option[Path] -> bool
+    cfg = self.config
+    mut phones: Array[String] = []
+    for u in self.attached
+      match udid
+        None -> phones.push u
+        Some(target) ->
+          if target == u
+            phones.push u
+    mut any = false
+    for u in phones
+      mut ph = self._saved_phone u
+      ph.udid = u
+      projs: Array[Path] = match project
+        Some(p) -> [p]
+        None -> cfg.projects
+      for p in projs
+        if cfg.wanted p ph
+          self.consider u p true false
+          any = true
+    any
+
+  pub def set_phone_app self udid:String project:Path on:bool -> ()
+    cfg = self.config
+    if on and (not (cfg.allowed_on project udid))
+      self.log "${app_name project} is only for other phones"
+      return ()
+    key = project_key project
+    mut found = false
+    mut ph_name = "iPhone"
+    self.inner.with_lock fn (inout st)
+      if let Some(ph0) = st.saved.phones.get udid
+        mut ph = ph0
+        mut next_off: Array[String] = []
+        for k in ph.off
+          if k != key
+            next_off.push k
+        if not on
+          next_off.push key
+        ph.off = next_off
+        ph_name = if ph.name.is_empty then "iPhone" else ph.name
+        st.saved.phones[udid] = ph
+        st.saved.save
+        found = true
+    if not found
+      return ()
+    aname = app_name project
+    self.log (if on then "$aname switched on for $ph_name" else "$aname switched off for $ph_name")
+    self.changed
+    if (self.connection udid).is_some
+      self.consider udid project true false
+
+  pub def set_phone_webclip self udid:String label:String on:bool -> ()
+    found = self.inner.with_lock fn (inout st) -> bool
+      if let Some(ph0) = st.saved.phones.get udid
+        mut ph = ph0
+        mut next_off: Array[String] = []
+        for l in ph.webclips_off
+          if l != label
+            next_off.push l
+        if not on
+          next_off.push label
+        ph.webclips_off = next_off
+        st.saved.phones[udid] = ph
+        st.saved.save
+        true
+      else
+        false
+    if not found
+      return ()
+    self.changed
+    self.sync_webclips udid false
+
+  def run_install self udid:String project:Path cfg:Config ph_name:String quiet:bool -> ()
+    aname = app_name project
+    if (not (self.config.allowed_on project udid)) or (not (cfg.allowed_on project udid))
+      self.log "Not installing $aname on $ph_name: it's only for other phones"
+      self.inner.with_lock fn (inout st0)
+        st0.running = None
+        st0.stage = ""
+      self.next_job false
+      return ()
+    build = (xtool.build_id project) ?? ""
+    pk = project_key project
+    self.inner.with_lock fn (inout st1)
+      st1.stage = "Starting"
+      st1.percent = 0
+      st1.build_ids[pk] = build
+    self.changed
+    conn = self.connection udid
+    if conn.is_none
+      self.log "$ph_name went away before $aname could install; it installs when the phone is back"
+      self.inner.with_lock fn (inout st_gone)
+        st_gone.running = None
+        st_gone.stage = ""
+        st_gone.percent = 0
+      self.next_job false
+      return ()
+    usb = conn.unwrap
+    via_note = if usb then "" else " over Wi-Fi"
+    self.log "Installing $aname ($build) on $ph_name$via_note…"
+    log_dir = state_dir.join "logs"
+    _ = fs.mkdir_p log_dir.to_string_lossy
+    log_file = (log_dir.join "$now-${_slug_alnum aname}.log").to_string_lossy
+    mut log_buf = ""
+    e = self
+    result = xtool.install project cfg.configuration udid usb fn (line) -> ()
+      match line
+        Line.Progress(stage, pct) ->
+          e.inner.with_lock fn (inout st_p)
+            st_p.stage = stage
+            st_p.percent = pct
+          e.changed
+        Line.Text(txt) ->
+          log_buf += "$txt\n"
+          e.log txt
+    if not log_buf.is_empty
+      _ = fs.write_text log_file log_buf
+    t = now
+    mut sign_in = false
+    self.inner.with_lock fn (inout st)
+      st.running = None
+      st.stage = ""
+      st.percent = 0
+      mut ph = (st.saved.phones.get udid) ?? Phone.default
+      ph.udid = udid
+      mut ai = (ph.apps.get pk) ?? AppInstall.default
+      ai.last_attempt = t
+      ai.last_attempt_build = build
+      match result
+        Ok(_) ->
+          ai.installed_at = t
+          ai.installed_build = build
+          ai.last_error = ""
+          ai.last_error_kind = ""
+        Err(f) ->
+          ai.last_error = f.message
+          ai.last_error_kind = f.kind.to_camel
+          if f.kind == xtool.FailureKind.SignIn
+            sign_in = true
+      ph.apps[pk] = ai
+      st.saved.phones[udid] = ph
+      st.saved.save
+    match result
+      Ok(inst) ->
+        if inst == xtool.Installed.WhenClosed
+          self.log "$aname is open on $ph_name, so iOS will finish updating it when it's closed (swipe it away in the app switcher). It then runs until ${fmt_date (t + (SIGNING_DAYS * 86400))}."
+          if not quiet
+            notify "Close $aname to finish updating it" "The new version is on $ph_name; iOS applies it once $aname is closed. Swipe it away in the app switcher." false
+        else
+          self.log "Installed $aname on $ph_name. It runs until ${fmt_date (t + (SIGNING_DAYS * 86400))}."
+          if not quiet
+            notify "$aname installed on $ph_name" "Signed for 7 days, until ${fmt_date (t + (SIGNING_DAYS * 86400))}." false
+      Err(f) ->
+        self.log "Installing $aname failed: ${f.message}"
+        pair = match f.kind
+          FailureKind.SignIn -> ("Sign in to Apple again to install $aname", "Apple wants your Apple ID password and code again. Open graft and choose \"Sign In to Apple…\".")
+          FailureKind.Question -> ("$aname needs you before it can install", f.message)
+          FailureKind.Device -> ("Couldn't reach $ph_name", "Unlock the phone and keep it plugged in (or on this Wi-Fi), then choose Install Now. (${f.message})")
+          FailureKind.Build -> ("$aname didn't build", "The project has a compile error; graft tries again when it changes. (${f.message})")
+          FailureKind.Other -> ("Couldn't install $aname", f.message)
+        suppress = quiet and (f.kind == xtool.FailureKind.Build or f.kind == xtool.FailureKind.Device)
+        if not suppress
+          notify pair.0 pair.1 true
+    self.next_job sign_in
+
+  def next_job self sign_in:bool -> ()
+    while true
+      mut job_opt: Option[Job] = None
+      self.inner.with_lock fn (inout st)
+        if st.running.is_none and (not st.queue.is_empty)
+          job_opt = Some (st.queue[0])
+          st.queue = st.queue[1:]
+      if job_opt.is_none
+        break
+      job = job_opt.unwrap
+      if sign_in and (not job.force) and (self.config.enabled job.project)
+        continue
+      self.consider job.udid job.project job.force job.quiet
+    self.changed
+
+  ## Everything the window shows (`Engine::snapshot()`).
+  pub def snapshot self -> json.Json
+    self.inner.with_lock fn (inout st) -> json.Json
+      t = now
+      projs = st.config.projects
+      mut apps_j: Array[json.Json] = []
+      for p in projs
+        pk = project_key p
+        bid = (st.build_ids.get pk) ?? ""
+        is_run = match st.running
+          Some(rp) -> _path_eq rp.1 p
+          None -> false
+        mut is_q = false
+        for j in st.queue
+          if _path_eq j.project p
+            is_q = true
+            break
+        apps_j.push (json.from_entries [
+          ("project", json.from_str pk),
+          ("path", json.from_str (short_path p)),
+          ("name", json.from_str (app_name p)),
+          ("buildId", json.from_str bid),
+          ("enabled", json.from_bool (st.config.enabled p)),
+          ("running", json.from_bool is_run),
+          ("queued", json.from_bool is_q)
+        ])
+      mut phones_j: Array[json.Json] = []
+      for ph in st.saved.sorted_phones
+        mut via = ""
+        for ent in st.attached
+          if ent.udid == ph.udid
+            if ent.usb
+              via = "usb"
+              break
+            elif st.config.wifi
+              via = "wifi"
+        mut papps_j: Array[json.Json] = []
+        for proj in projs
+          pk = project_key proj
+          a = ph.app proj
+          build = (st.build_ids.get pk) ?? ""
+          is_this_run = match st.running
+            Some(rp) -> rp.0 == ph.udid and (_path_eq rp.1 proj)
+            None -> false
+          mut is_this_q = false
+          for j in st.queue
+            if j.udid == ph.udid and (_path_eq j.project proj)
+              is_this_q = true
+              break
+          papps_j.push (json.from_entries [
+            ("project", json.from_str pk),
+            ("app", json.from_str (app_name proj)),
+            ("installedAt", json.from_i64 a.installed_at),
+            ("installedText", json.from_str (if a.installed_at == 0 then "never" else (relative a.installed_at))),
+            ("expiresAt", json.from_i64 a.expires_at),
+            ("expiresText", json.from_str (if a.installed_at == 0 then "" else (relative a.expires_at))),
+            ("expiresDate", json.from_str (if a.installed_at == 0 then "" else (fmt_date a.expires_at))),
+            ("expired", json.from_bool (a.installed_at != 0 and a.expires_at <= t)),
+            ("hoursLeft", json.from_i64 (if a.installed_at == 0 then -1 else ((a.expires_at - t) / 3600))),
+            ("installedBuild", json.from_str a.installed_build),
+            ("buildId", json.from_str build),
+            ("upToDate", json.from_bool ((not build.is_empty) and a.installed_build == build)),
+            ("lastError", json.from_str a.last_error),
+            ("lastErrorKind", json.from_str a.last_error_kind),
+            ("lastAttemptText", json.from_str (if a.last_attempt == 0 then "" else (relative a.last_attempt))),
+            ("enabled", json.from_bool (st.config.wanted proj ph)),
+            ("globallyEnabled", json.from_bool (st.config.enabled proj)),
+            ("allowed", json.from_bool (st.config.allowed_on proj ph.udid)),
+            ("phoneOn", json.from_bool (not (_strings_contain ph.off pk))),
+            ("removing", json.from_bool (st.removing and is_this_run)),
+            ("installing", json.from_bool ((not st.removing) and is_this_run)),
+            ("queued", json.from_bool is_this_q)
+          ])
+        mut wclips_j: Array[json.Json] = []
+        for proj in projs
+          if st.config.allowed_on proj ph.udid
+            for wc in webclips.listed proj
+              wclips_j.push (json.from_entries [
+                ("label", json.from_str wc.label),
+                ("on", json.from_bool (not (_strings_contain ph.webclips_off wc.label)))
+              ])
+        phones_j.push (json.from_entries [
+          ("udid", json.from_str ph.udid),
+          ("name", json.from_str (if ph.name.is_empty then "iPhone" else ph.name)),
+          ("attached", json.from_bool (not via.is_empty)),
+          ("via", json.from_str via),
+          ("wifiEnabled", json.from_bool ph.wifi_enabled),
+          ("webclips", json.from_array wclips_j),
+          ("webclipsInstalled", json.from_bool ph.webclips_installed),
+          ("webclipsSent", json.from_bool (not ph.webclips_sent.is_empty)),
+          ("apps", json.from_array papps_j)
+        ])
+      mut enabled_names: Array[String] = []
+      for p in projs
+        if st.config.enabled p
+          enabled_names.push (app_name p)
+      sign_cmd_bin = if projs.is_empty then "xtool" else (xtool.xtool_command projs[0])
+      running_udid_j = match st.running
+        Some(rp) -> json.from_str rp.0
+        None -> json.null_val
+      running_proj_j = match st.running
+        Some(rp) -> json.from_str (project_key rp.1)
+        None -> json.null_val
+      running_app_j = match st.running
+        Some(rp) -> json.from_str (app_name rp.1)
+        None -> json.null_val
+      mut log_j: Array[json.Json] = []
+      for l in st.log
+        log_j.push (json.from_str l)
+      json.from_entries [
+        ("app", json.from_str (if enabled_names.is_empty then "your apps" else (and_list enabled_names))),
+        ("apps", json.from_array apps_j),
+        ("config", st.config.to_json_val),
+        ("phones", json.from_array phones_j),
+        ("usbmuxd", json.from_bool st.usbmuxd_ok),
+        ("socket", json.from_str usbmux.socket_path),
+        ("netmuxd", json.from_bool usbmux.via_netmuxd),
+        ("running", running_udid_j),
+        ("runningProject", running_proj_j),
+        ("runningApp", running_app_j),
+        ("removing", json.from_bool st.removing),
+        ("queued", json.from_i64 st.queue.length),
+        ("stage", json.from_str st.stage),
+        ("percent", json.from_i64 st.percent),
+        ("log", json.from_array log_j),
+        ("signInCommand", json.from_str "$sign_cmd_bin auth login")
+      ]
+
+test "project_file_blocks_other_phones_without_config"
+  dir = (Path "/tmp").join "graft-only-on-benlang"
+  _ = fs.remove_dir_all dir.to_string_lossy
+  _ = fs.mkdir_p dir.to_string_lossy
+  _ = fs.write_text (dir.join ".graft-only-on").to_string_lossy "# x\nBEN  # Ben\n"
+  mut c = Config.default_val
+  c.projects = [dir]
+  assert (c.allowed_on dir "BEN")
+  assert (not (c.allowed_on dir "WIFE"))
+  mut wife = Phone.default_val
+  wife.udid = "WIFE"
+  assert (not (c.wanted dir wife))
+  _ = fs.remove_dir_all dir.to_string_lossy
+
+test "only_on_is_a_hard_rule"
+  mut c = Config.default_val
+  avi = Path "/home/x/src/avistream-ios"
+  acorn = Path "/home/x/src/acorn"
+  c.projects = [acorn, avi]
+  c.set_only_on avi ["BEN"]
+  mut ben = Phone.default_val
+  ben.udid = "BEN"
+  mut wife = Phone.default_val
+  wife.udid = "WIFE"
+  assert (c.wanted avi ben)
+  assert (not (c.wanted avi wife))
+  assert (c.wanted acorn wife)
+  mut ben_off = Phone.default_val
+  ben_off.udid = "BEN"
+  ben_off.off = [project_key acorn]
+  assert (not (c.wanted acorn ben_off))
+  assert (c.wanted acorn wife)
+  again = Config.parse c.to_json_str
+  assert (not (again.wanted avi wife))
+
+test "old_single_project_config"
+  c1 = Config.parse "{\"project\": \"/x/acorn\", \"automatic\": false}"
+  assert_eq c1.projects.length 1
+  assert_eq c1.projects[0].to_string_lossy "/x/acorn"
+  assert (not c1.automatic)
+  assert (not (c1.to_json_str.contains "\"project\""))
+  c2 = Config.parse "{\"projects\": [\"/a\", \"/b\", \"/a\"], \"project\": \"/b\"}"
+  assert_eq c2.projects.length 2
+  assert_eq c2.projects[0].to_string_lossy "/b"
+  assert_eq c2.projects[1].to_string_lossy "/a"
+  c3 = Config.parse "{\"automatic\": true}"
+  assert_eq c3.projects.length Config.default_val.projects.length
+
+test "switched_off_projects"
+  c = Config.parse "{\"projects\": [\"/a\", \"/b\"], \"disabled\": [\"/b\", \"/gone\", \"/b\"]}"
+  assert_eq c.disabled.length 1
+  assert_eq c.disabled[0].to_string_lossy "/b"
+  assert ((c.enabled (Path "/a")) and (not (c.enabled (Path "/b"))))
+  assert_eq c.enabled_projects.length 1
+  assert_eq c.enabled_projects[0].to_string_lossy "/a"
+  assert ((Config.parse "{\"projects\": [\"/a\"]}").enabled (Path "/a"))
+
+test "old_single_app_state"
+  mut s = Saved.parse "{\"phones\":{\"u\":{\"udid\":\"u\",\"name\":\"iPhone\",\"installedAt\":100,\"installedBuild\":\"abc\"}}}"
+  s.migrate (Some (Path "/x/acorn"))
+  u_ph = (s.phones.get "u").unwrap
+  a = u_ph.app (Path "/x/acorn")
+  assert_eq a.installed_at 100
+  assert_eq a.installed_build "abc"
+  out = json.parse s.to_json_str
+  assert ((((out.get "phones").get "u").get "installedAt").is_null)
+  assert_eq (((((out.get "phones").get "u").get "apps").get "/x/acorn").get "installedAt").to_i64 100

@@ -1,0 +1,724 @@
+## Ported from core/src/xtool.rs (in-process libgit2 tree fingerprinting & ignore rules, controlling-PTY xtool runner, progress parser, failure classifier).
+import datetime
+import env
+import ffi
+import fs
+import libc
+import path
+import pty
+import string
+import usbmux
+import phone
+
+@derive(Debug, Eq)
+pub enum Line
+  ## A step and how far along it is: ("Installing", 40).
+  Progress(String, i64)
+  Text(String)
+
+@derive(Debug, Eq)
+pub enum FailureKind
+  ## Apple wants the password (and 2FA code) again.
+  SignIn
+  ## xtool asked a question (revoking certificates...); we answered no.
+  Question
+  ## The phone went away or is locked.
+  Device
+  ## The app didn't compile.
+  Build
+  Other
+
+impl FailureKind
+  pub def to_camel self -> String
+    match self
+      FailureKind.SignIn -> "signIn"
+      FailureKind.Question -> "question"
+      FailureKind.Device -> "device"
+      FailureKind.Build -> "build"
+      FailureKind.Other -> "other"
+
+## How an install ended well.
+@derive(Debug, Eq)
+pub enum Installed
+  ## The new version is on the phone.
+  Now
+  ## The app was open, so iOS staged the new version and applies it once closed.
+  WhenClosed
+
+@derive(Debug)
+pub struct Failure
+  kind: FailureKind
+  message: String
+
+## Seconds without any output before an install counts as stuck.
+const STALL_SECS: i64 = 300
+## Once the copy to the phone is past 90%: quiet this long means iOS staged the update.
+const STAGED_SECS: i64 = 45
+## How long xtool may sit at "Waiting for device to be connected".
+const DEVICE_WAIT_SECS: i64 = 30
+
+def _now_secs -> i64
+  datetime.now_utc.timestamp_millis / 1000
+
+def _sleep_ms ms:i64 -> ()
+  if ms <= 0
+    return ()
+  unsafe
+    h = ffi.dlopen ""
+    fn_us = ffi.dlsym h "usleep"
+    if fn_us != 0
+      _ = ffi.call1 fn_us (ms * 1000)
+
+def _fmt_dec val:i64 width:i64 -> String
+  mut neg = false
+  mut v = val
+  if v < 0
+    neg = true
+    v = -v
+  mut s = "$v"
+  target_w = if neg then (width - 1) else width
+  while s.length < target_w
+    s = "0$s"
+  if neg
+    return "-$s"
+  s
+
+def _fmt_hex64_lower h:i64 -> String
+  digits = "0123456789abcdef"
+  mut out = ""
+  mut k: i64 = 0
+  while k < 16
+    shift = (15 - k) * 4
+    nib = (h >> shift) & 15
+    out += digits[nib:(nib + 1)]
+    k += 1
+  out
+
+def _realpath_c p:String -> Option[String]
+  if p.is_empty
+    return None
+  mut out = ""
+  unsafe
+    h = ffi.dlopen ""
+    fn_rp = ffi.dlsym h "realpath"
+    if fn_rp != 0
+      p_cs = ffi.cstr p
+      res = ffi.call2 fn_rp p_cs 0
+      ffi.free p_cs
+      if res != 0
+        out = ffi.read_cstr res
+        ffi.free res
+  if out.is_empty
+    return None
+  Some out
+
+## The project's xtool wrapper (`scripts/xtool`), else `xtool` on PATH.
+pub def xtool_command project:Path -> String
+  wrapper = project.join "scripts/xtool"
+  if wrapper.is_file
+    shell_quote wrapper.to_string_lossy
+  else
+    "xtool"
+
+pub def shell_quote s:String -> String
+  escaped = s.replace "'" "'\\''"
+  "'$escaped'"
+
+## Strips terminal colour codes.
+def plain s:String -> String
+  mut out = ""
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    if b == 27
+      i += 1
+      if i < n and (str_byte_at s i) == 91
+        i += 1
+        while i < n
+          c = str_byte_at s i
+          i += 1
+          if (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+            break
+      continue
+    mut step: i64 = 1
+    if (b & 248) == 240
+      step = 4
+    elif (b & 240) == 224
+      step = 3
+    elif (b & 224) == 192
+      step = 2
+    mut end = i + step
+    if end > n
+      end = n
+    out += s[i:end]
+    i = end
+  out
+
+pub def parse_line raw:String -> Option[Line]
+  s = (plain raw).trim
+  if s.is_empty
+    return None
+  if (s.starts_with "[") and (s.ends_with "%")
+    rest = s[1:]
+    idx = str_index_of rest "]"
+    if idx >= 0
+      stage = rest[0:idx].trim
+      pct_raw = rest[(idx + 1):(rest.length - 1)].trim
+      if let Some(p) = pct_raw.parse[i64]
+        if p >= 0
+          clamped = if p < 100 then p else 100
+          return Some (Line.Progress stage clamped)
+  Some (Line.Text s)
+
+## What a failed run's output says went wrong.
+pub def classify output:Array[String] asked:Option[String] -> Failure
+  if let Some(q) = asked
+    return Failure
+      kind: FailureKind.Question
+      message: "xtool asked something graft won't answer for you: $q"
+  all = output.string.join "\n"
+  lower = all.to_lower
+  mut last_error = ""
+  mut idx = output.length - 1
+  while idx >= 0
+    ln = output[idx]
+    if (ln.contains "Error") or (ln.contains "error:")
+      last_error = ln
+      break
+    idx -= 1
+  if last_error.is_empty and (not output.is_empty)
+    last_error = output[-1]
+  kind = if (lower.contains "xtool auth") or (lower.contains "not logged in") or (lower.contains "log in again") or (lower.contains "unauthorized") or (lower.contains "401") or (lower.contains "session has expired") then FailureKind.SignIn else (if (lower.contains "error: build failed") or ((lower.contains "compiling") and (lower.contains "error:")) then FailureKind.Build else (if (lower.contains "device is locked") or (lower.contains "passcode") or (lower.contains "no device") or (lower.contains "device not found") or (lower.contains "muxerror") or (lower.contains "disconnected") then FailureKind.Device else FailureKind.Other))
+  Failure
+    kind
+    message: last_error
+
+def _first_newline_pos s:String -> i64
+  n = s.length
+  mut i: i64 = 0
+  while i < n
+    b = str_byte_at s i
+    if b == 10 or b == 13
+      return i
+    i += 1
+  -1
+
+## Builds the project and installs it on the phone `udid` over USB, or
+## over Wi-Fi when `usb` is false. `on_line` sees every line as it comes.
+pub def install project:Path configuration:String udid:String usb:bool on_line:fn (Line) -> () -> Result[Installed, Failure]
+  via_flag = if usb then "--usb" else "--network"
+  proj_str = project.to_string_lossy
+  mut env_prefix = "TERM=dumb PWD=${shell_quote proj_str}"
+  if let Some(kv) = usbmux.set_env_vars
+    env_prefix += " ${kv.0}=${shell_quote kv.1}"
+  inner = "$env_prefix ${xtool_command project} dev run --configuration ${shell_quote configuration} $via_flag --udid ${shell_quote udid}"
+  sz = pty.pty_size 50 200
+  child_res = pty.spawn_command "/bin/sh" ["-c", inner] sz proj_str
+  if let Err(e) = child_res
+    return Err (Failure { kind: FailureKind.Other, message: "couldn't start xtool: $e" })
+  mut child = child_res.unwrap
+  mut last_output = _now_secs
+  mut install_pct: i64 = 0
+  mut timed_out = false
+  mut waiting_since: i64 = 0
+  mut output: Array[String] = []
+  mut asked: Option[String] = None
+  mut pending = ""
+  mut installed = false
+  while true
+    readable = child.poll_readable 250
+    if readable
+      chunk = child.read_str 4096
+      if not chunk.is_empty
+        last_output = _now_secs
+        pending += chunk
+        while true
+          pos = _first_newline_pos pending
+          if pos < 0
+            break
+          line = pending[0:(pos + 1)]
+          pending = pending[(pos + 1):]
+          if line.contains "is dirty"
+            continue
+          if let Some(parsed) = parse_line line
+            match parsed
+              Line.Text(t) ->
+                output.push t
+                if t.contains "Waiting for device"
+                  if waiting_since == 0
+                    waiting_since = _now_secs
+                else
+                  waiting_since = 0
+              Line.Progress(stage, pct) ->
+                waiting_since = 0
+                if stage == "Installing" and pct > install_pct
+                  install_pct = pct
+                if pct == 100 and (stage == "Installing" or stage == "Verifying")
+                  installed = true
+            on_line parsed
+        tail = plain pending
+        if asked.is_none and ((tail.contains "(yes/no)") or (tail.trim.ends_with "?"))
+          q = tail.trim
+          on_line (Line.Text "$q → answered no")
+          output.push q
+          asked = Some q
+          pending = ""
+          _ = child.write_str "no\n"
+    if child.try_wait.is_some
+      ## Drain any final buffered PTY bytes
+      rem = child.read_str 8192
+      if not rem.is_empty
+        pending += rem
+      for fl in (pending.replace "\r" "\n").split "\n"
+        if not (fl.contains "is dirty")
+          if let Some(parsed) = parse_line fl
+            match parsed
+              Line.Text(t) -> output.push t
+              Line.Progress(stage, pct) ->
+                if stage == "Installing" and pct > install_pct
+                  install_pct = pct
+                if pct == 100 and (stage == "Installing" or stage == "Verifying")
+                  installed = true
+            on_line parsed
+      break
+    now_s = _now_secs
+    limit = if install_pct >= 90 then STAGED_SECS else STALL_SECS
+    no_phone = waiting_since != 0 and (now_s - waiting_since) > DEVICE_WAIT_SECS
+    stalled = (now_s - last_output) > limit
+    if no_phone or stalled
+      timed_out = true
+      _ = libc.kill (-child.pid) (libc.SIGTERM)
+      _ = child.kill (libc.SIGTERM)
+      _sleep_ms 200
+      break
+  status = child.wait
+  child.close
+  if timed_out and install_pct >= 90
+    return Ok Installed.WhenClosed
+  if timed_out and waiting_since != 0
+    via_desc = if usb then "over USB" else "over Wi-Fi"
+    return Err (Failure { kind: FailureKind.Device, message: "the phone wasn't reachable $via_desc for $DEVICE_WAIT_SECS s, so graft stopped xtool; it tries again when the phone shows up" })
+  if timed_out
+    last_l = if output.is_empty then "" else output[-1]
+    return Err (Failure { kind: FailureKind.Device, message: "xtool stopped responding for ${STALL_SECS / 60} minutes (last: $last_l), so graft stopped it" })
+  ok_exit = status.exited and status.code == 0
+  if ok_exit and asked.is_none and installed
+    return Ok Installed.Now
+  if ok_exit and asked.is_none
+    return Err (Failure { kind: FailureKind.Other, message: "xtool finished without the phone confirming the install" })
+  Err (classify output asked)
+
+## The app's bundle ID (xtool.yml's `bundleID`).
+pub def bundle_id project:Path -> Option[String]
+  yml = project.join "xtool.yml"
+  match fs.read_text yml.to_string_lossy
+    Err(_) -> None
+    Ok(t) ->
+      for raw_l in t.split "\n"
+        lt = raw_l.trim
+        if lt.starts_with "bundleID:"
+          v0 = lt[9:].trim
+          v1 = (v0.replace "\"" "").replace "'" ""
+          v = v1.trim
+          if not v.is_empty
+            return Some v
+      None
+
+## The IDs the app is installed under on the phone (None when the phone can't be asked).
+pub def installed_ids udid:String bundle:String usb:bool -> Option[Array[String]]
+  match phone.user_apps udid usb
+    Ok(ids) -> Some (matching ids bundle)
+    Err(_) -> None
+
+## The IDs that are `bundle` or end in ".`bundle`", sorted.
+pub def matching ids:Array[String] bundle:String -> Array[String]
+  suffix = ".$bundle"
+  mut m: Array[String] = []
+  for id in ids
+    if id == bundle or (id.ends_with suffix)
+      m.push id
+  ## Simple insertion sort for lexicographical order
+  mut i: i64 = 1
+  while i < m.length
+    key = m[i]
+    mut j = i - 1
+    while j >= 0 and m[j] > key
+      m[j + 1] = m[j]
+      j -= 1
+    m[j + 1] = key
+    i += 1
+  m
+
+def _last_line t:String -> Option[String]
+  mut last = ""
+  for ln in t.split "\n"
+    tr = ln.trim
+    if not tr.is_empty
+      last = tr
+  if last.is_empty
+    return None
+  Some last
+
+def _unreachable_msg detail:String -> String
+  if detail.is_empty
+    "couldn't reach the phone; unlock it and keep it plugged in"
+  else
+    "couldn't reach the phone ($detail)"
+
+## Takes the app off the phone (with its data). Ok when it's gone, also when it wasn't there.
+pub def uninstall udid:String bundle:String usb:bool -> Result[(), String]
+  ids_opt = installed_ids udid bundle usb
+  if ids_opt.is_none
+    return Err (_unreachable_msg "")
+  ids = ids_opt.unwrap
+  mut text = ""
+  for id in ids
+    if let Err(e) = phone.uninstall udid usb id
+      text = e
+  after_opt = installed_ids udid bundle usb
+  match after_opt
+    Some(left) ->
+      if left.is_empty
+        Ok ()
+      else
+        Err ((_last_line text) ?? "the phone kept it")
+    None ->
+      Err (_unreachable_msg ((_last_line text) ?? ""))
+
+## The folders a build reads: the project, plus each folder listed in its `.graft-watch`.
+pub def sources project:Path -> Array[Path]
+  mut out: Array[Path] = [project]
+  gw = project.join ".graft-watch"
+  if let Ok(t) = fs.read_text gw.to_string_lossy
+    for raw_l in t.split "\n"
+      line = raw_l.trim
+      if (not line.is_empty) and (not (line.starts_with "#"))
+        cand = project.join line
+        if let Some(real_str) = _realpath_c cand.to_string_lossy
+          p = Path real_str
+          if p.is_dir
+            mut seen = false
+            for ex in out
+              if ex.to_string_lossy == real_str
+                seen = true
+                break
+            if not seen
+              out.push p
+  out
+
+## Cached libgit2 handle & symbols (`ffi.global_get 42`).
+def _git2_handle -> i64
+  mut h: i64 = 0
+  unsafe
+    h = ffi.global_get 42
+    if h == 0
+      h = ffi.dlopen "libgit2.so.1.9"
+      if h == 0
+        h = ffi.dlopen "libgit2.so"
+      if h != 0
+        fn_init = ffi.dlsym h "git_libgit2_init"
+        if fn_init != 0
+          _ = ffi.call0 fn_init
+        ffi.global_set 42 h
+  h
+
+pub def git_init_repo dir:Path -> Result[(), String]
+  h = _git2_handle
+  if h == 0
+    return Err "libgit2 unavailable"
+  mut rc: i64 = -1
+  unsafe
+    fn_init = ffi.dlsym h "git_repository_init"
+    fn_free = ffi.dlsym h "git_repository_free"
+    if fn_init != 0
+      repo_box = ffi.alloc 8
+      ffi.write_i64 repo_box 0 0
+      p_cs = ffi.cstr dir.to_string_lossy
+      rc = libc.c_i32 (ffi.call3 fn_init repo_box p_cs 0)
+      ffi.free p_cs
+      repo = ffi.read_i64 repo_box 0
+      if repo != 0 and fn_free != 0
+        _ = ffi.call1 fn_free repo
+      ffi.free repo_box
+  if rc != 0
+    return Err "git_repository_init failed ($rc)"
+  Ok ()
+
+def _strip_path_prefix full:String base:String -> Option[String]
+  mut b = base
+  while (b.length > 1) and (b.ends_with "/")
+    b = b[0:(b.length - 1)]
+  mut f = full
+  while (f.length > 1) and (f.ends_with "/")
+    f = f[0:(f.length - 1)]
+  if f == b
+    return Some ""
+  pref = if b == "/" then "/" else "$b/"
+  if f.starts_with pref
+    return Some f[pref.length:]
+  None
+
+## One folder's content as a git tree id via libgit2 in-memory index (`git_index_add_all` + `git_index_update_all` + `git_index_write_tree`).
+pub def tree_id dir:Path -> Option[String]
+  if not dir.is_dir
+    return None
+  h = _git2_handle
+  if h == 0
+    return None
+  real_dir = (_realpath_c dir.to_string_lossy) ?? dir.to_string_lossy
+  mut out_sha = ""
+  unsafe
+    fn_disc = ffi.dlsym h "git_repository_discover"
+    fn_bdisp = ffi.dlsym h "git_buf_dispose"
+    fn_open = ffi.dlsym h "git_repository_open"
+    fn_wdir = ffi.dlsym h "git_repository_workdir"
+    fn_rfree = ffi.dlsym h "git_repository_free"
+    fn_ridx = ffi.dlsym h "git_repository_index"
+    fn_ifree = ffi.dlsym h "git_index_free"
+    fn_add = ffi.dlsym h "git_index_add_all"
+    fn_upd = ffi.dlsym h "git_index_update_all"
+    fn_wtree = ffi.dlsym h "git_index_write_tree"
+    fn_tostr = ffi.dlsym h "git_oid_tostr"
+    fn_tlook = ffi.dlsym h "git_tree_lookup"
+    fn_tfree = ffi.dlsym h "git_tree_free"
+    fn_ebyp = ffi.dlsym h "git_tree_entry_bypath"
+    fn_eid = ffi.dlsym h "git_tree_entry_id"
+    fn_efree = ffi.dlsym h "git_tree_entry_free"
+    if fn_disc != 0 and fn_open != 0 and fn_wdir != 0 and fn_ridx != 0 and fn_add != 0 and fn_upd != 0 and fn_wtree != 0 and fn_tostr != 0
+      gbuf = ffi.alloc 24
+      ffi.memset gbuf 0 24
+      dir_cs = ffi.cstr real_dir
+      rc_d = libc.c_i32 (ffi.call4 fn_disc gbuf dir_cs 0 0)
+      ffi.free dir_cs
+      if rc_d == 0
+        rpath_ptr = ffi.read_i64 gbuf 0
+        if rpath_ptr != 0
+          repo_box = ffi.alloc 8
+          ffi.write_i64 repo_box 0 0
+          rc_o = libc.c_i32 (ffi.call2 fn_open repo_box rpath_ptr)
+          repo = ffi.read_i64 repo_box 0
+          if rc_o == 0 and repo != 0
+            wd_ptr = ffi.call1 fn_wdir repo
+            if wd_ptr != 0
+              wd_raw = ffi.read_cstr wd_ptr
+              wd_real = (_realpath_c wd_raw) ?? wd_raw
+              if let Some(rel) = _strip_path_prefix real_dir wd_real
+                idx_box = ffi.alloc 8
+                ffi.write_i64 idx_box 0 0
+                if (libc.c_i32 (ffi.call2 fn_ridx idx_box repo)) == 0
+                  idx = ffi.read_i64 idx_box 0
+                  if idx != 0
+                    spec = if rel.is_empty then "." else rel
+                    spec_cs = ffi.cstr spec
+                    str_arr_ptrs = ffi.alloc 8
+                    ffi.write_i64 str_arr_ptrs 0 spec_cs
+                    git_strarr = ffi.alloc 16
+                    ffi.write_i64 git_strarr 0 str_arr_ptrs
+                    ffi.write_i64 git_strarr 8 1
+                    rc_a = libc.c_i32 (ffi.call5 fn_add idx git_strarr 0 0 0)
+                    rc_u = libc.c_i32 (ffi.call4 fn_upd idx git_strarr 0 0)
+                    if rc_a == 0 and rc_u == 0
+                      oid_buf = ffi.alloc 32
+                      ffi.memset oid_buf 0 32
+                      if (libc.c_i32 (ffi.call2 fn_wtree oid_buf idx)) == 0
+                        hex_buf = ffi.alloc 48
+                        ffi.memset hex_buf 0 48
+                        if rel.is_empty
+                          _ = ffi.call3 fn_tostr hex_buf 41 oid_buf
+                          out_sha = ffi.read_cstr hex_buf
+                        elif fn_tlook != 0 and fn_ebyp != 0 and fn_eid != 0
+                          tree_box = ffi.alloc 8
+                          ffi.write_i64 tree_box 0 0
+                          if (libc.c_i32 (ffi.call3 fn_tlook tree_box repo oid_buf)) == 0
+                            tree_ptr = ffi.read_i64 tree_box 0
+                            if tree_ptr != 0
+                              ent_box = ffi.alloc 8
+                              ffi.write_i64 ent_box 0 0
+                              rel_cs = ffi.cstr rel
+                              if (libc.c_i32 (ffi.call3 fn_ebyp ent_box tree_ptr rel_cs)) == 0
+                                ent_ptr = ffi.read_i64 ent_box 0
+                                if ent_ptr != 0
+                                  eoid = ffi.call1 fn_eid ent_ptr
+                                  if eoid != 0
+                                    _ = ffi.call3 fn_tostr hex_buf 41 eoid
+                                    out_sha = ffi.read_cstr hex_buf
+                                  if fn_efree != 0
+                                    _ = ffi.call1 fn_efree ent_ptr
+                              ffi.free rel_cs
+                              ffi.free ent_box
+                              if fn_tfree != 0
+                                _ = ffi.call1 fn_tfree tree_ptr
+                          ffi.free tree_box
+                        ffi.free hex_buf
+                      ffi.free oid_buf
+                    ffi.free git_strarr
+                    ffi.free str_arr_ptrs
+                    ffi.free spec_cs
+                    if fn_ifree != 0
+                      _ = ffi.call1 fn_ifree idx
+                ffi.free idx_box
+            if fn_rfree != 0
+              _ = ffi.call1 fn_rfree repo
+          ffi.free repo_box
+      if fn_bdisp != 0
+        _ = ffi.call1 fn_bdisp gbuf
+      ffi.free gbuf
+  if out_sha.is_empty
+    return None
+  Some out_sha
+
+## A fingerprint of what would be built: the content of the project and of every folder in `.graft-watch`.
+pub def build_id project:Path -> Option[String]
+  mut ids: Array[String] = []
+  for d in sources project
+    match tree_id d
+      Some(tid) -> ids.push tid
+      None -> return None
+  if ids.is_empty
+    return None
+  if ids.length == 1
+    return Some ids[0][0:12]
+  joined = ids.string.join "+"
+  ## 0xcbf29ce484222325 as two's-complement i64
+  mut h: i64 = -3750763034362895579
+  prime: i64 = 1099511628211
+  mut bi: i64 = 0
+  while bi < joined.length
+    b = str_byte_at joined bi
+    h = (h ^ b) * prime
+    bi += 1
+  hex = _fmt_hex64_lower h
+  Some hex[0:12]
+
+## Which of `paths` (all inside `dir`'s repository) git doesn't ignore.
+pub def not_ignored dir:Path paths:Array[Path] -> Array[Path]
+  h = _git2_handle
+  if h == 0 or paths.is_empty
+    return paths
+  real_dir = (_realpath_c dir.to_string_lossy) ?? dir.to_string_lossy
+  mut out: Array[Path] = []
+  mut opened = false
+  unsafe
+    fn_disc = ffi.dlsym h "git_repository_discover"
+    fn_bdisp = ffi.dlsym h "git_buf_dispose"
+    fn_open = ffi.dlsym h "git_repository_open"
+    fn_wdir = ffi.dlsym h "git_repository_workdir"
+    fn_rfree = ffi.dlsym h "git_repository_free"
+    fn_ign = ffi.dlsym h "git_status_should_ignore"
+    if fn_disc != 0 and fn_open != 0 and fn_wdir != 0 and fn_ign != 0
+      gbuf = ffi.alloc 24
+      ffi.memset gbuf 0 24
+      dir_cs = ffi.cstr real_dir
+      rc_d = libc.c_i32 (ffi.call4 fn_disc gbuf dir_cs 0 0)
+      ffi.free dir_cs
+      if rc_d == 0
+        rpath_ptr = ffi.read_i64 gbuf 0
+        if rpath_ptr != 0
+          repo_box = ffi.alloc 8
+          ffi.write_i64 repo_box 0 0
+          rc_o = libc.c_i32 (ffi.call2 fn_open repo_box rpath_ptr)
+          repo = ffi.read_i64 repo_box 0
+          if rc_o == 0 and repo != 0
+            wd_ptr = ffi.call1 fn_wdir repo
+            if wd_ptr != 0
+              opened = true
+              wd_raw = ffi.read_cstr wd_ptr
+              wd_real = (_realpath_c wd_raw) ?? wd_raw
+              ign_box = ffi.alloc 8
+              for p in paths
+                p_str = p.to_string_lossy
+                mut rel_opt = _strip_path_prefix p_str wd_real
+                if rel_opt.is_none
+                  rel_opt = _strip_path_prefix p_str wd_raw
+                rel = rel_opt ?? p_str
+                ffi.write_i32 ign_box 0 0
+                rel_cs = ffi.cstr rel
+                rc_i = libc.c_i32 (ffi.call3 fn_ign ign_box repo rel_cs)
+                ffi.free rel_cs
+                is_ign = rc_i == 0 and (ffi.read_i32 ign_box 0) != 0
+                if not is_ign
+                  out.push p
+              ffi.free ign_box
+            if fn_rfree != 0
+              _ = ffi.call1 fn_rfree repo
+          ffi.free repo_box
+      if fn_bdisp != 0
+        _ = ffi.call1 fn_bdisp gbuf
+      ffi.free gbuf
+  if not opened
+    return paths
+  out
+
+## For a path inside a `.git` folder: Some(true) when HEAD or a ref, Some(false) for other `.git` files, None otherwise.
+pub def git_internal p:Path -> Option[bool]
+  raw = p.to_string_lossy
+  mut comps: Array[String] = []
+  for seg in raw.split "/"
+    if not seg.is_empty
+      comps.push seg
+  mut git_idx: i64 = -1
+  mut idx: i64 = 0
+  while idx < comps.length
+    if comps[idx] == ".git"
+      git_idx = idx
+      break
+    idx += 1
+  if git_idx < 0
+    return None
+  next = if (git_idx + 1) < comps.length then comps[git_idx + 1] else ""
+  last = if comps.is_empty then "" else comps[-1]
+  is_ref = (next == "HEAD" or next == "refs" or next == "packed-refs") and (not (last.ends_with ".lock"))
+  Some is_ref
+
+test "installed_ids_on_the_phone"
+  sample: Array[String] = ["XTL-7H5623WC2Z.com.benwbooth.acorn", "XTL-7H5623WC2Z.com.benwbooth.avistream", "com.benwbooth.avistreamer"]
+  assert_eq (matching sample "com.benwbooth.avistream") ["XTL-7H5623WC2Z.com.benwbooth.avistream"]
+  empty_str: Array[String] = []
+  assert_eq (matching sample "com.benwbooth.nope") empty_str
+
+test "progress_and_text"
+  assert_eq (parse_line "[Installing]  40%\r") (Some (Line.Progress "Installing" 40))
+  esc = "${str_from_byte 27}[0;36m[Signing] 100%"
+  assert_eq (parse_line esc) (Some (Line.Progress "Signing" 100))
+  assert_eq (parse_line "Build complete! (2.01 secs)\n") (Some (Line.Text "Build complete! (2.01 secs)"))
+  assert_eq (parse_line "[1 / 2] Acorn-App-product") (Some (Line.Text "[1 / 2] Acorn-App-product"))
+  assert (parse_line "  \r").is_none
+
+test "failures"
+  out1: Array[String] = ["Building...", "Error: Unexpected response, expected status code: created, response: unauthorized"]
+  assert_eq (classify out1 None).kind FailureKind.SignIn
+  empty_out: Array[String] = []
+  assert_eq (classify empty_out (Some "Continue? (yes/no):")).kind FailureKind.Question
+  out2: Array[String] = ["/x/ContentView.swift:6:17: error: 'buildBlock' is only available", "error: Build failed"]
+  assert_eq (classify out2 None).kind FailureKind.Build
+
+test "git_internal_paths"
+  assert_eq (git_internal (Path "/r/.git/HEAD")) (Some true)
+  assert_eq (git_internal (Path "/r/.git/refs/heads/feature/x")) (Some true)
+  assert_eq (git_internal (Path "/r/.git/refs/heads/main.lock")) (Some false)
+  assert_eq (git_internal (Path "/r/.git/index")) (Some false)
+  assert (git_internal (Path "/r/src/main.swift")).is_none
+
+test "many_ignored_paths_dont_hang"
+  dir = (Path "/tmp").join "graft-ignore-test-benlang"
+  _ = fs.remove_dir_all dir.to_string_lossy
+  _ = fs.mkdir_p (dir.join "build").to_string_lossy
+  (git_init_repo dir).unwrap
+  _ = fs.write_text (dir.join ".gitignore").to_string_lossy "build/\n"
+  mut paths: Array[Path] = []
+  mut i: i64 = 0
+  while i < 20000
+    paths.push (dir.join "build/some/long/intermediate/path/object-${_fmt_dec i 5}.o")
+    i += 1
+  paths.push (dir.join "src.swift")
+  kept = not_ignored dir paths
+  assert_eq kept.length 1
+  assert_eq kept[0].to_string_lossy (dir.join "src.swift").to_string_lossy
+  _ = fs.remove_dir_all dir.to_string_lossy
+
+test "tree_id_matches_real_repos"
+  if (Path "/home/ben/src/avistream-ios").is_dir
+    bid = (build_id (Path "/home/ben/src/avistream-ios")).unwrap
+    assert_eq bid.length 12
+    assert_eq bid "55823bc65c02"

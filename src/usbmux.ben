@@ -1,0 +1,212 @@
+## Ported from core/src/usbmux.rs (Apple usbmuxd v1 length-prefixed XML plist protocol over AF_UNIX sockets).
+import env
+import net
+import string
+
+pub enum Event
+  ## A device appeared. `usb` is false for one usbmuxd found on the network.
+  Attached(u64, String, bool)
+  Detached(u64)
+  ## usbmuxd took the connection and is reporting devices (sent once, before any device).
+  Listening
+
+pub struct AttachedDevice
+  udid: String
+  usb: bool
+
+static NETMUXD_LOCK: Mutex[String] = Mutex.new ""
+
+## Points graft (and the tools it runs) at netmuxd's socket, which also has
+## the phones on Wi-Fi; None goes back to the system usbmuxd.
+pub def use_netmuxd socket:Option[String] -> ()
+  val = socket ?? ""
+  NETMUXD_LOCK.set val
+
+## Whether graft talks through its netmuxd (Wi-Fi phones visible).
+pub def via_netmuxd -> bool
+  not NETMUXD_LOCK.get.is_empty
+
+## usbmuxd's socket: graft's netmuxd when it runs, else
+## $USBMUXD_SOCKET_ADDRESS if it's a path, else the system one.
+pub def socket_path -> String
+  nm = NETMUXD_LOCK.get
+  if not nm.is_empty
+    return nm
+  raw = env.get "USBMUXD_SOCKET_ADDRESS" ?? ""
+  if raw.starts_with "/"
+    return raw
+  if raw.starts_with "UNIX:"
+    return raw[5:]
+  "/var/run/usbmuxd"
+
+## Sends a tool (xtool, ideviceinstaller...) to the same usbmuxd as graft.
+pub def set_env_vars -> Option[(String, String)]
+  nm = NETMUXD_LOCK.get
+  if nm.is_empty
+    return None
+  Some ("USBMUXD_SOCKET_ADDRESS", "UNIX:$nm")
+
+def _send_plist fd:i64 body:String tag:i64 -> Result[(), String]
+  total_len = 16 + body.length
+  ok1 = net.unix_write_u32_le fd total_len
+  ok2 = net.unix_write_u32_le fd 1
+  ok3 = net.unix_write_u32_le fd 8
+  ok4 = net.unix_write_u32_le fd tag
+  nw = net.unix_write fd body
+  if ok1 and ok2 and ok3 and ok4 and nw >= 0
+    return Ok ()
+  Err "failed to write plist message to usbmuxd"
+
+def _receive_plist fd:i64 -> Result[String, String]
+  rlen = net.unix_read_u32_le fd
+  if rlen < 16 or rlen > 1048576
+    return Err "usbmuxd sent invalid message length ($rlen)"
+  _ = net.unix_read_u32_le fd
+  _ = net.unix_read_u32_le fd
+  _ = net.unix_read_u32_le fd
+  if rlen == 16
+    return Ok ""
+  body = net.unix_read_n fd (rlen - 16)
+  if body.is_empty
+    return Err "usbmuxd connection closed"
+  Ok body
+
+pub def extract_plist_tag seg:String key:String tag:String -> String
+  needle = "<key>$key</key>"
+  if not (seg.contains needle)
+    return ""
+  parts = seg.split needle
+  if parts.length < 2
+    return ""
+  open_t = "<$tag>"
+  close_t = "</$tag>"
+  s1 = parts[1].split open_t
+  if s1.length < 2
+    return ""
+  s2 = s1[1].split close_t
+  if s2.length < 1
+    return ""
+  s2[0].trim
+
+pub def parse_device_list xml:String -> Array[AttachedDevice]
+  mut out: Array[AttachedDevice] = []
+  if xml.is_empty
+    return out
+  blocks = xml.split "<key>Properties</key>"
+  mut i: i64 = 1
+  while i < blocks.length
+    blk = blocks[i]
+    dparts = blk.split "</dict>"
+    prop_dict = if dparts.length >= 1 then dparts[0] else blk
+    udid = extract_plist_tag prop_dict "SerialNumber" "string"
+    if not udid.is_empty
+      conn = extract_plist_tag prop_dict "ConnectionType" "string"
+      out.push AttachedDevice
+        udid
+        usb: conn == "USB"
+    i += 1
+  out
+
+pub def list_devices -> Result[Array[AttachedDevice], String]
+  fd = net.unix_connect socket_path 1000
+  if fd < 0
+    return Err "could not connect to usbmuxd at $socket_path"
+  body = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0"><dict>
+      <key>MessageType</key><string>ListDevices</string>
+      <key>ClientVersionString</key><string>graft</string>
+      <key>ProgName</key><string>graft</string>
+      <key>kLibUSBMuxVersion</key><integer>3</integer>
+    </dict></plist>
+  """
+  if let Err(e) = _send_plist fd body 1
+    net.unix_close fd
+    return Err e
+  resp = _receive_plist fd
+  net.unix_close fd
+  match resp
+    Ok(xml) -> Ok (parse_device_list xml)
+    Err(e) -> Err e
+
+pub def parse_event xml:String -> Option[Event]
+  kind = extract_plist_tag xml "MessageType" "string"
+  id_i64 = (extract_plist_tag xml "DeviceID" "integer").parse[i64] ?? 0
+  id = id_i64 as u64
+  match kind
+    "Result" ->
+      n = (extract_plist_tag xml "Number" "integer").parse[i64] ?? 0
+      if n == 0
+        return Some Event.Listening
+      None
+    "Attached" ->
+      blocks = xml.split "<key>Properties</key>"
+      prop_xml = if blocks.length >= 2 then blocks[1] else xml
+      udid = extract_plist_tag prop_xml "SerialNumber" "string"
+      conn = extract_plist_tag prop_xml "ConnectionType" "string"
+      if udid.is_empty
+        return None
+      Some (Event.Attached id udid (conn == "USB"))
+    "Detached" ->
+      Some (Event.Detached id)
+    _ ->
+      None
+
+## Blocks, calling `on_event` for every device event, until the connection
+## to usbmuxd fails (usbmuxd restarted, or isn't running).
+pub def listen on_event:fn (Event) -> () -> Result[(), String]
+  sock = socket_path
+  fd = net.unix_connect sock 0
+  if fd < 0
+    return Err "could not connect to usbmuxd at $sock"
+  body = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0"><dict>
+      <key>MessageType</key><string>Listen</string>
+      <key>ClientVersionString</key><string>graft</string>
+      <key>ProgName</key><string>graft</string>
+      <key>kLibUSBMuxVersion</key><integer>3</integer>
+    </dict></plist>
+  """
+  if let Err(e) = _send_plist fd body 1
+    net.unix_close fd
+    return Err e
+  while true
+    msg_res = _receive_plist fd
+    match msg_res
+      Err(e) ->
+        net.unix_close fd
+        return Err e
+      Ok(xml) ->
+        kind = extract_plist_tag xml "MessageType" "string"
+        if kind == "Result"
+          n = (extract_plist_tag xml "Number" "integer").parse[i64] ?? 0
+          if n != 0
+            net.unix_close fd
+            return Err "usbmuxd refused to report devices (error $n)"
+          on_event Event.Listening
+        elif let Some(ev) = parse_event xml
+          on_event ev
+  net.unix_close fd
+  Ok ()
+
+test "usbmux_plist_parsing_and_socket_resolution"
+  use_netmuxd (Some "/tmp/test-netmuxd")
+  assert via_netmuxd
+  assert_eq socket_path "/tmp/test-netmuxd"
+  use_netmuxd None
+  assert (not via_netmuxd)
+  sample_list = """
+    <plist version="1.0"><dict><key>DeviceList</key><array>
+      <dict><key>DeviceID</key><integer>4</integer><key>Properties</key><dict><key>ConnectionType</key><string>USB</string><key>SerialNumber</key><string>00008150-001C3DC12292401C</string></dict></dict>
+      <dict><key>DeviceID</key><integer>7</integer><key>Properties</key><dict><key>ConnectionType</key><string>Network</string><key>SerialNumber</key><string>00008140-001654490A03801C</string></dict></dict>
+    </array></dict></plist>
+  """
+  devs = parse_device_list sample_list
+  assert_eq devs.length 2
+  assert_eq devs[0].udid "00008150-001C3DC12292401C"
+  assert devs[0].usb
+  assert_eq devs[1].udid "00008140-001654490A03801C"
+  assert (not devs[1].usb)

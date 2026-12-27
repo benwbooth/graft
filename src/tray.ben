@@ -18,11 +18,11 @@ def _i32_sext v:i64 -> i64
 
 ## ---- Single-Instance Unix Socket Server (graft.sock) ----
 
-struct IpcHandle
+pub struct IpcHandle
   ok: bool
   task: Task[()]
 
-def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[String] max_requests:i64=0 -> IpcHandle
+pub def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[String] max_requests:i64=0 -> IpcHandle
   mut listen_fd: i64 = -1
   unsafe
     fn_socket = _libc "socket"
@@ -60,6 +60,7 @@ def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[Stri
       ()
     return IpcHandle { ok: false, task: noop_t }
 
+  sfd = listen_fd
   t = spawn fn () -> ()
     unsafe
       fn_accept = _libc "accept"
@@ -69,7 +70,7 @@ def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[Stri
       fn_close = _libc "close"
       mut handled: i64 = 0
       while max_requests <= 0 or handled < max_requests
-        cfd = _i32_sext (ffi.call3 fn_accept listen_fd 0 0)
+        cfd = _i32_sext (ffi.call3 fn_accept sfd 0 0)
         if cfd < 0
           break
         handled += 1
@@ -106,7 +107,7 @@ def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[Stri
           cmd_tx.send "action:show"
           ui.wake_ui
         _ = ffi.call1 fn_close cfd
-      _ = ffi.call1 fn_close listen_fd
+      _ = ffi.call1 fn_close sfd
   IpcHandle { ok: true, task: t }
 
 ## ---- StatusNotifierItem + DBusMenu System Tray via libdbus-1.so.3 ----
@@ -314,11 +315,11 @@ def _append_menu_layout syms:DBusSyms parent_it:i64 items:Array[TrayMenuItem] ->
     ffi.free pr_it
     ffi.free st_it
 
-struct TrayHandle
+pub struct TrayHandle
   ok: bool
   task: Task[()]
 
-def start_sni_tray icons_dir:String summary_init:String cmd_tx:Channel[String] update_rx:Channel[String] -> TrayHandle
+pub def start_sni_tray icons_dir:String summary_init:String cmd_tx:Channel[String] update_rx:Channel[String] -> TrayHandle
   ready_ch: Channel[bool] = channel ()
   t = spawn fn () -> ()
     syms = _load_dbus_syms

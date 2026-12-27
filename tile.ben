@@ -1,0 +1,3 @@
+# benOS native dependency manifest for graft
+name = "graft"
+inputs = ["wayland", "dbus", "cairo", "librsvg", "libimobiledevice", "libplist", "sqlite"]

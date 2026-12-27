@@ -1,170 +1,357 @@
-## Direct 1-to-1 port of graft/src/bridge.rs
-import fs
-import process
+## Ported from src/bridge.rs (`Graft` <-> `Main` BenUI bridge, screenshot capture, event loop, and StatusNotifierItem system tray).
+import env
+import ffi
+import json
 import string
-import core_lib
-import core_xtool
+import ui
 import controller
+import lib as graft_core
+import Main
+import Theme
+import tray
+from controller import Graft
+from lib import Update
 
-def _launch_sign_in ctl:GraftController -> ()
-  mut xcmd = "xtool"
-  if ctl.config.projects.length > 0
-    xcmd = core_xtool.xtool_command ctl.config.projects[0]
-  cmd = "${xcmd} auth login"
-  script = "echo 'Sign in with your Apple ID (graft installs with it). Choose 1: Password.'; echo; ${cmd}; rc=\$?; exec </dev/tty; stty sane 2>/dev/null; echo; if [ \$rc = 0 ]; then echo 'Signed in.'; else echo \"Sign-in failed (exit \$rc).\"; fi; read -rp 'Press Enter to close this window. ' _"
-  sh = "for t in \"\$TERMINAL\" tessera xterm xfce4-terminal foot kitty alacritty; do [ -n \"\$t\" ] && command -v \"\$t\" >/dev/null 2>&1 && exec \"\$t\" -e bash -c '${script}' </dev/null >/dev/null 2>&1 & done"
-  _ = process.run_sh sh
+def _sleep_ms ms:i64 -> ()
+  if ms <= 0
+    return ()
+  unsafe
+    h = ffi.dlopen ""
+    fn_us = ffi.dlsym h "usleep"
+    if fn_us != 0
+      _ = ffi.call1 fn_us (ms * 1000)
 
-def _pick_folder -> String
-  core_lib.pick_folder "Add an xtool project"
+pub def graft_create_app -> ()
+  ()
 
-def dispatch inout ctl:GraftController act:String -> ()
+pub def graft_set_icon_theme dark:bool -> ()
+  _ = dark
+
+def _apply_snapshot inout props:Main.MainProps snap:json.Json -> ()
+  mut d: Dict[String, String] = Dict {}
+  d["app"] = (snap.get "app").to_str
+  d["apps"] = (snap.get "apps").stringify
+  d["config"] = (snap.get "config").stringify
+  d["phones"] = (snap.get "phones").stringify
+  d["usbmuxd"] = if (snap.get "usbmuxd").is_truthy then "true" else "false"
+  d["socket"] = (snap.get "socket").to_str
+  d["netmuxd"] = if (snap.get "netmuxd").is_truthy then "true" else "false"
+  d["running"] = if (snap.get "running").is_null then "" else (snap.get "running").to_str
+  d["runningProject"] = if (snap.get "runningProject").is_null then "" else (snap.get "runningProject").to_str
+  d["runningApp"] = if (snap.get "runningApp").is_null then "" else (snap.get "runningApp").to_str
+  d["removing"] = if (snap.get "removing").is_truthy then "true" else ""
+  q_cnt = (snap.get "queued").to_i64
+  d["queued"] = if q_cnt > 0 then "$q_cnt" else ""
+  d["stage"] = (snap.get "stage").to_str
+  pct = (snap.get "percent").to_i64
+  d["percent"] = if pct > 0 then "$pct" else ""
+  d["log"] = (snap.get "log").stringify
+  d["signInCommand"] = (snap.get "signInCommand").to_str
+  props.st = d
+  if props.logText.is_empty
+    mut lines: Array[String] = []
+    for item in (snap.get "log").items
+      lines.push item.to_str
+    if not lines.is_empty
+      props.logText = (lines.string.join "\n") + "\n"
+
+def _render_frame props:Main.MainProps win_w:i64 win_h:i64 hovered:String -> (i64, ui.UiTree)
+  mut p = props
+  p.width = win_w
+  p.height = win_h
+  root_el = Main.render_Main p
+  tree = ui.build root_el win_w win_h
+  cid = ui.canvas_new win_w win_h
+  ui.render_tree_hovered cid tree hovered
+  (cid, tree)
+
+pub def graft_grab_windows props:Main.MainProps path:String -> ()
+  w = if props.width > 0 then props.width else 560
+  h = if props.height > 0 then props.height else 760
+  fr = _render_frame props w h ""
+  cid = fr.0
+  if path.ends_with ".png"
+    _ = ui.canvas_save_png cid path
+  else
+    _ = ui.save_ppm cid path
+  ui.canvas_free cid
+
+def _push_tray_state snap:json.Json tray_upd_tx:Channel[String] -> ()
+  running = not (snap.get "running").is_null
+  remind_h = if (snap.get "config").is_object and ((snap.get "config").get "remindHours").to_i64 > 0 then ((snap.get "config").get "remindHours").to_i64 else 36
+  mut sign_in = false
+  mut warn = false
+  mut attached_cnt: i64 = 0
+  for ph in (snap.get "phones").items
+    if (ph.get "attached").is_truthy
+      attached_cnt += 1
+    for a in (ph.get "apps").items
+      if (a.get "enabled").is_truthy
+        if (a.get "lastErrorKind").to_str == "signIn"
+          sign_in = true
+        hl = (a.get "hoursLeft").to_i64
+        if (a.get "expired").is_truthy or (hl >= 0 and hl < remind_h)
+          warn = true
+  mut active_cnt: i64 = 0
+  for ap in (snap.get "apps").items
+    if (ap.get "enabled").is_truthy
+      active_cnt += 1
+  icon = if running then "graft-tray-busy-symbolic" else (if sign_in or warn then "graft-tray-warning-symbolic" else "graft-tray-symbolic")
+  run_f = if running then "1" else "0"
+  can_i = if (not running) and attached_cnt > 0 and active_cnt > 0 then "1" else "0"
+  app_nm = (snap.get "app").to_str
+  sum_raw = if running then "Installing ${(snap.get "runningApp").to_str}…" else "graft: keeping $app_nm installed"
+  sum_clean = sum_raw.replace "|" " "
+  tray_upd_tx.send "$sum_clean|$icon|$run_f|$can_i"
+
+def _handle_action act:String inout props:Main.MainProps ctl:Graft inout snap:json.Json -> ()
   if act.is_empty
-    ctl.focus_folder = false
-    ctl.build_menu_open = false
-    return
-  if act != "focus:folder"
-    if ctl.focus_folder
-      trimmed = ctl.config.webclip_folder.trim
-      if not trimmed.is_empty
-        ctl.config.webclip_folder = trimmed
-        controller.save_config ctl
-      ctl.focus_folder = false
-  if act != "cfg:build_menu"
-    ctl.build_menu_open = false
-  if act == "menu:close" or act == "popup:close"
-    ctl.build_menu_open = false
-  elif act == "sheet:backdrop"
-    ctl.show_help = false
-  elif act == "window:close"
-    if ctl.tray_mode
-      ctl.window_visible = false
-    else
-      ctl.should_quit = true
-  elif act == "tray:toggle"
-    ctl.window_visible = not ctl.window_visible
-  elif act == "action:quit"
-    ctl.should_quit = true
-  elif act == "action:show"
-    ctl.window_visible = true
-  elif act == "action:help"
-    ctl.show_help = true
-  elif act == "action:help_close"
-    ctl.show_help = false
-  elif act == "focus:folder"
-    ctl.focus_folder = true
-  elif act == "cfg:auto"
-    ctl.config.automatic = not ctl.config.automatic
-    controller.save_config ctl
-    if ctl.config.automatic and (not ctl.is_testing)
-      _ = controller.auto_sync_connected_sync ctl ""
-  elif act == "cfg:wifi"
-    ctl.config.wifi = not ctl.config.wifi
-    controller.save_config ctl
-  elif act == "cfg:webclips"
-    ctl.config.webclips = not ctl.config.webclips
-    controller.save_config ctl
-  elif act == "cfg:build_menu"
-    ctl.build_menu_open = not ctl.build_menu_open
-  elif act == "cfg:build_set:release"
-    ctl.build_config = "release"
-    ctl.build_menu_open = false
-    controller.save_config ctl
-  elif act == "cfg:build_set:debug"
-    ctl.build_config = "debug"
-    ctl.build_menu_open = false
-    controller.save_config ctl
-  elif act == "cfg:build_mode"
-    if ctl.build_config == "release"
-      ctl.build_config = "debug"
-    else
-      ctl.build_config = "release"
-    controller.save_config ctl
-  elif act == "cfg:refresh_minus"
-    if ctl.config.refresh_after_hours > 1
-      ctl.config.refresh_after_hours = ctl.config.refresh_after_hours - 1
-      controller.save_config ctl
-  elif act == "cfg:refresh_plus"
-    if ctl.config.refresh_after_hours < 160
-      ctl.config.refresh_after_hours += 1
-      controller.save_config ctl
-  elif act == "cfg:remind_minus"
-    if ctl.config.remind_hours > 1
-      ctl.config.remind_hours = ctl.config.remind_hours - 1
-      controller.save_config ctl
-  elif act == "cfg:remind_plus"
-    if ctl.config.remind_hours < 160
-      ctl.config.remind_hours += 1
-      controller.save_config ctl
-  elif act == "action:install_all"
-    _ = controller.install_now ctl ""
-  elif act == "action:sign_in"
-    _launch_sign_in ctl
-    controller.append_log ctl "Opened terminal for `xtool auth login`."
-  elif act == "action:logs"
-    logs_dir = path_join core_lib.graft_state_dir "logs"
-    core_lib.open_folder logs_dir
-    controller.append_log ctl "Logs folder: ${logs_dir}"
-  elif act == "action:add_project"
-    picked = _pick_folder
-    if not picked.is_empty
-      controller.add_project ctl picked
-    else
-      controller.append_log ctl "Add project: select a folder containing xtool.yml"
-  elif act.starts_with "proj_toggle:"
-    parts = act.split ":"
-    if parts.length == 2
-      controller.toggle_project_enabled ctl (parts[1].to_i64 ?? -1)
-  elif act.starts_with "proj_remove:"
-    parts = act.split ":"
-    if parts.length == 2
-      controller.remove_project ctl (parts[1].to_i64 ?? -1)
-  elif act.starts_with "install_on:"
-    parts = act.split ":"
-    if parts.length == 3
-      _ = controller.install_on ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1)
-  elif act.starts_with "toggle:"
-    parts = act.split ":"
-    if parts.length == 3
-      controller.toggle_app ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1)
-  elif act.starts_with "wc:"
-    parts = act.split ":"
-    if parts.length == 3
-      controller.toggle_webclip ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1)
-
-def dispatch_async inout ctl:GraftController act:String work_tx:Channel[String] -> ()
-  if act == "cfg:auto"
-    ctl.config.automatic = not ctl.config.automatic
-    controller.save_config ctl
-    if ctl.config.automatic
-      _ = controller.sync_auto_connected_existing ctl work_tx
     return ()
-  if act == "cfg:webclips"
-    ctl.config.webclips = not ctl.config.webclips
-    controller.save_config ctl
-    controller.sync_all_webclips_with_jobs ctl work_tx
+  if act == "help:open"
+    props.shown = true
     return ()
-  if act == "action:install_all"
-    _ = controller.start_install_async ctl "" "" work_tx
+  if act == "help:close"
+    props.shown = false
+    return ()
+  if act == "signin"
+    ctl.sign_in
+    return ()
+  if act == "logs"
+    ctl.open_logs
+    return ()
+  if act == "install_all"
+    _ = ctl.install_now ""
     return ()
   if act.starts_with "install_on:"
-    parts = act.split ":"
-    if parts.length == 3
-      _ = controller.install_on_async ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1) work_tx
+    rest = act[11:]
+    parts = rest.split "|"
+    if parts.length >= 2
+      _ = ctl.install_on parts[0] parts[1]
     return ()
-  if act.starts_with "toggle:"
-    parts = act.split ":"
-    if parts.length == 3
-      controller.toggle_app_with_jobs ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1) work_tx
+  if act.starts_with "phone_app:"
+    rest = act[10:]
+    parts = rest.split "|"
+    if parts.length >= 2
+      udid = parts[0]
+      proj = parts[1]
+      mut cur_on = true
+      for ph in (snap.get "phones").items
+        if (ph.get "udid").to_str == udid
+          for a in (ph.get "apps").items
+            if (a.get "project").to_str == proj
+              cur_on = (a.get "phoneOn").is_truthy
+      ctl.set_phone_app udid proj (not cur_on)
     return ()
-  if act.starts_with "proj_toggle:"
-    parts = act.split ":"
-    if parts.length == 2
-      controller.toggle_project_enabled_with_jobs ctl (parts[1].to_i64 ?? -1) work_tx
+  if act.starts_with "phone_webclip:"
+    rest = act[14:]
+    parts = rest.split "|"
+    if parts.length >= 2
+      udid = parts[0]
+      lbl = parts[1]
+      mut cur_on = true
+      for ph in (snap.get "phones").items
+        if (ph.get "udid").to_str == udid
+          for wc in (ph.get "webclips").items
+            if (wc.get "label").to_str == lbl
+              cur_on = (wc.get "on").is_truthy
+      ctl.set_phone_webclip udid lbl (not cur_on)
     return ()
-  if act.starts_with "wc:"
-    parts = act.split ":"
-    if parts.length == 3
-      controller.toggle_webclip_with_jobs ctl (parts[1].to_i64 ?? -1) (parts[2].to_i64 ?? -1) work_tx
+  if act.starts_with "proj_enable:"
+    proj = act[12:]
+    mut cur_en = true
+    for ap in (snap.get "apps").items
+      if (ap.get "project").to_str == proj
+        cur_en = (ap.get "enabled").is_truthy
+    ctl.set_enabled proj (not cur_en)
     return ()
-  dispatch ctl act
+  if act.starts_with "proj_remove:"
+    proj = act[12:]
+    mut cfg = graft_core.Config.parse (snap.get "config").stringify
+    mut kept: Array[Path] = []
+    for p in cfg.projects
+      if p.to_string_lossy != proj
+        kept.push p
+    cfg.projects = kept
+    ctl.save_config cfg.to_json_str
+    return ()
+  if act == "cfg:automatic"
+    mut cfg = graft_core.Config.parse (snap.get "config").stringify
+    cfg.automatic = not cfg.automatic
+    ctl.save_config cfg.to_json_str
+    return ()
+  if act == "cfg:wifi"
+    mut cfg = graft_core.Config.parse (snap.get "config").stringify
+    cfg.wifi = not cfg.wifi
+    ctl.save_config cfg.to_json_str
+    return ()
+  if act == "cfg:webclips"
+    mut cfg = graft_core.Config.parse (snap.get "config").stringify
+    cfg.webclips = not cfg.webclips
+    ctl.save_config cfg.to_json_str
+    return ()
+  if act == "cfg:refresh:minus" or act == "cfg:refresh:plus"
+    mut cfg = graft_core.Config.parse (snap.get "config").stringify
+    delta = if act.ends_with ":plus" then 1 else -1
+    mut next_v = cfg.refresh_after_hours + delta
+    if next_v < 1
+      next_v = 1
+    if next_v > 160
+      next_v = 160
+    cfg.refresh_after_hours = next_v
+    ctl.save_config cfg.to_json_str
+    return ()
+  if act == "cfg:remind:minus" or act == "cfg:remind:plus"
+    mut cfg = graft_core.Config.parse (snap.get "config").stringify
+    delta = if act.ends_with ":plus" then 1 else -1
+    mut next_v = cfg.remind_hours + delta
+    if next_v < 1
+      next_v = 1
+    if next_v > 160
+      next_v = 160
+    cfg.remind_hours = next_v
+    ctl.save_config cfg.to_json_str
+    return ()
+  if act == "cfg:build"
+    mut cfg = graft_core.Config.parse (snap.get "config").stringify
+    cfg.configuration = if cfg.configuration == "debug" then "release" else "debug"
+    ctl.save_config cfg.to_json_str
+
+pub def graft_run url:String import_path:String -> i32
+  _ = url
+  _ = import_path
+  mut props = Main.default_Main_props
+  props.width = 560
+  props.height = 760
+  benui_shot = (env.get "BENUI_SCREENSHOT") ?? ""
+  graft_shot = (env.get "GRAFT_SCREENSHOT") ?? ""
+  shot = if not benui_shot.is_empty then benui_shot else graft_shot
+  is_shot = not shot.is_empty
+  mut ctl = Graft.new
+  mut snap = ctl.start (not is_shot)
+  _apply_snapshot props snap
+  graft_set_icon_theme Theme.dark
+  if is_shot
+    graft_grab_windows props shot
+    return 0
+  icons_dir = (env.get "GRAFT_ICONS") ?? "/home/ben/src/graft/icons"
+  tray_upd_ch: Channel[String] = channel ()
+  _ = tray.start_sni_tray icons_dir "graft" ctl.ipc_cmds tray_upd_ch
+  _push_tray_state snap tray_upd_ch
+  bg_only = not (env.get "GRAFT_BACKGROUND" ?? "").is_empty
+  mut win_open = false
+  if not bg_only
+    if ui.window_open_app "graft" "graft" false
+      win_open = true
+  mut hovered = ""
+  ## Only repaint when something changed: BenLang frees nothing a frame
+  ## allocates, so repainting every 16 ms while idle leaked ~200 MB/s.
+  mut dirty = true
+  mut last_w: i64 = 0
+  mut last_h: i64 = 0
+  mut last_scroll: f64 = -1.0
+  mut tree = ui.build (Main.render_Main props) props.width props.height
+  while true
+    ## Drain engine state & log updates
+    while true
+      u_opt = ctl.updates.try_recv
+      if u_opt.is_none
+        break
+      dirty = true
+      match u_opt.unwrap
+        Update.Changed(new_snap) ->
+          snap = new_snap
+          _apply_snapshot props snap
+          ctl.update_live_file snap.stringify
+          _push_tray_state snap tray_upd_ch
+        Update.Log(line) ->
+          mut combined = "${props.logText}$line\n"
+          if combined.length > 60000
+            combined = combined[(combined.length - 60000):]
+          props.logText = combined
+    ## Drain IPC / tray commands
+    mut should_quit = false
+    while true
+      cmd_s = ctl.ipc_cmds.try_recv ?? ""
+      if cmd_s.is_empty
+        break
+      if cmd_s == "quit"
+        should_quit = true
+        break
+      elif cmd_s == "show" or cmd_s == "open" or cmd_s == "toggle"
+        if not win_open
+          if ui.window_open_app "graft" "graft" false
+            win_open = true
+            dirty = true
+      elif cmd_s == "install"
+        _ = ctl.install_now ""
+      elif cmd_s == "signin"
+        ctl.sign_in
+    if should_quit
+      break
+    if not win_open
+      ## Background tray-only mode: sleep gently waiting for IPC/engine notifications
+      if let Some(u) = ctl.updates.try_recv
+        match u
+          Update.Changed(new_snap) ->
+            snap = new_snap
+            _apply_snapshot props snap
+            ctl.update_live_file snap.stringify
+            _push_tray_state snap tray_upd_ch
+          Update.Log(line) ->
+            mut combined = "${props.logText}$line\n"
+            if combined.length > 60000
+              combined = combined[(combined.length - 60000):]
+            props.logText = combined
+      else
+        _sleep_ms 50
+      continue
+    win_w = ui.window_width
+    win_h = ui.window_height
+    w = if win_w > 0 then win_w else props.width
+    h = if win_h > 0 then win_h else props.height
+    scroll_y = (ui.scroll_get_y "page") as f64
+    if w != last_w or h != last_h or scroll_y != last_scroll
+      dirty = true
+    if dirty
+      props.contentY = scroll_y
+      fr = _render_frame props w h hovered
+      cid = fr.0
+      tree = fr.1
+      if not (ui.window_present cid)
+        ui.canvas_free cid
+        win_open = false
+        if props.testing
+          break
+        continue
+      ui.canvas_free cid
+      dirty = false
+      last_w = w
+      last_h = h
+      last_scroll = scroll_y
+    ev = ui.window_wait_event_timeout 16
+    if ev < 0
+      win_open = false
+      if props.testing
+        break
+      continue
+    if ev == 0
+      ## Timeout: repaint only while an animation has a frame due.
+      if ui.press_active
+        dirty = true
+      continue
+    dirty = true
+    if ev == 1
+      new_hover = ui.hit_test tree ui.mouse_x ui.mouse_y
+      if new_hover == hovered
+        dirty = false
+      hovered = new_hover
+    elif ev == 2
+      act = ui.hit_test tree ui.mouse_x ui.mouse_y
+      _handle_action act props ctl snap
+    elif ev == 3
+      k = ui.key_sym
+      if k == 65470
+        props.shown = not props.shown
+      elif k == 65307 and props.shown
+        props.shown = false
+  0

@@ -1,0 +1,179 @@
+## Auto-ported QML Component `GLabel` from GLabel.qml via ben-port v3 (QML -> BenUI).
+import ui
+import json
+import Theme
+
+pub struct GLabelProps
+  id: String
+  text: String
+  title: String
+  name: String
+  source: String
+  placeholderText: String
+  displayText: String
+  currentText: String
+  iconUrl: String
+  macStyle: String
+  elide: String
+  font: String
+  visible: bool
+  shown: bool
+  enabled: bool
+  checked: bool
+  highlighted: bool
+  monoIcon: bool
+  down: bool
+  pressed: bool
+  hovered: bool
+  containsMouse: bool
+  active: bool
+  moving: bool
+  canToggle: bool
+  restored: bool
+  focus: bool
+  activeFocus: bool
+  clip: bool
+  wrapMode: bool
+  vertical: bool
+  horizontal: bool
+  dark: bool
+  echoMode: i64
+  currentIndex: i64
+  count: i64
+  flags: i64
+  visibility: i64
+  x: i64
+  y: i64
+  position: f64
+  contentX: f64
+  contentY: f64
+  width: i64
+  height: i64
+  contentWidth: i64
+  contentHeight: i64
+  implicitWidth: i64
+  implicitHeight: i64
+  implicitContentWidth: i64
+  implicitContentHeight: i64
+  indicator_width: i64
+  spacing: i64
+  padding: i64
+  leftPadding: i64
+  rightPadding: i64
+  topPadding: i64
+  bottomPadding: i64
+  radius: i64
+  size: i64
+  z: i64
+  opacity: f64
+  color: ui.Color
+  accent: ui.Color
+  menu: json.Json
+  subMenu: json.Json
+  popup: json.Json
+  parent: json.Json
+  contentItem: json.Json
+  modelData: json.Json
+  fill_w: bool
+  fill_h: bool
+  anchors_fill: String
+  anchors_center_in: String
+  action: String
+  children: Array[ui.El]
+
+pub def default_GLabel_props -> GLabelProps
+  mut p = GLabelProps
+    id: ""
+    text: ""
+    title: ""
+    name: ""
+    source: ""
+    placeholderText: ""
+    displayText: ""
+    currentText: ""
+    iconUrl: ""
+    macStyle: ""
+    elide: ""
+    font: ""
+    visible: true
+    shown: false
+    enabled: true
+    checked: false
+    highlighted: false
+    monoIcon: false
+    down: false
+    pressed: false
+    hovered: false
+    containsMouse: false
+    active: false
+    moving: false
+    canToggle: false
+    restored: false
+    focus: false
+    activeFocus: false
+    clip: false
+    wrapMode: false
+    vertical: false
+    horizontal: false
+    dark: false
+    echoMode: 0
+    currentIndex: 0
+    count: 0
+    flags: 0
+    visibility: 0
+    x: 0
+    y: 0
+    position: 0.0
+    contentX: 0.0
+    contentY: 0.0
+    width: 0
+    height: 0
+    contentWidth: 0
+    contentHeight: 0
+    implicitWidth: 0
+    implicitHeight: 0
+    implicitContentWidth: 0
+    implicitContentHeight: 0
+    indicator_width: 20
+    spacing: 0
+    padding: 0
+    leftPadding: 0
+    rightPadding: 0
+    topPadding: 0
+    bottomPadding: 0
+    radius: 0
+    size: 13
+    z: 0
+    opacity: 1.0
+    color: ui.color_none
+    accent: ui.color_none
+    menu: json.null_val
+    subMenu: json.null_val
+    popup: json.null_val
+    parent: json.null_val
+    contentItem: json.null_val
+    modelData: json.null_val
+    fill_w: false
+    fill_h: false
+    anchors_fill: ""
+    anchors_center_in: ""
+    action: ""
+    children: []
+  p
+
+pub def render_GLabel props_in:GLabelProps -> ui.El
+  mut props = props_in
+  if not props.visible
+    return (ui.Box width=0 height=0)
+  fg_c = if props.color.a > 0 then props.color else Theme.fg
+  f_sz = if props.size > 0 and props.size != 13 then props.size else ((trunc_i32 (Theme.body as f64)) as i64)
+  f_wt = if props.font == "Bold" or props.font == "bold" or props.font == "700" then 700 else (if props.font == "DemiBold" or props.font == "600" then 600 else (if props.font == "Medium" or props.font == "500" then 500 else 400))
+  is_bold = f_wt >= 600
+  el_mode = if props.wrapMode or props.elide == "none" then "" else "right"
+  if props.wrapMode
+    return (ui.Text text=props.text fg=fg_c font_family=Theme.family size=f_sz font_weight=f_wt wrap=true elide="" width=props.width height=props.height fill_w=props.fill_w)
+  return (ui.Label text=props.text fg=fg_c font_family=Theme.family size=f_sz bold=is_bold font_weight=f_wt width=props.width height=props.height fill_w=props.fill_w elide=el_mode align_v="AlignVCenter" anchors_fill=props.anchors_fill anchors_center_in=props.anchors_center_in action=props.action)
+
+pub def render -> ui.El
+  return (render_GLabel default_GLabel_props)
+

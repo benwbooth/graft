@@ -1,0 +1,262 @@
+## Ported from core/src/wifi.rs (netmuxd daemon management + lockdown EnableWifiConnections via libimobiledevice FFI).
+import env
+import ffi
+import fs
+import libc
+import net
+import path
+import string
+
+const DOMAIN: String = "com.apple.mobile.wireless_lockdown"
+const KEY: String = "EnableWifiConnections"
+
+## The system usbmuxd (where USB phones are).
+pub const SYSTEM_SOCKET: String = "/var/run/usbmuxd"
+
+## The socket graft's netmuxd listens on.
+pub def socket -> Path
+  rt = env.get "XDG_RUNTIME_DIR" ?? "/tmp"
+  (Path rt).join "graft-usbmuxd"
+
+## The netmuxd to run: $GRAFT_NETMUXD, else `netmuxd` on PATH.
+pub def netmuxd -> Option[Path]
+  if let Some(p) = env.get "GRAFT_NETMUXD"
+    if not p.is_empty
+      return Some (Path p)
+  raw_path = env.get "PATH" ?? ""
+  for d in raw_path.split ":"
+    if not d.is_empty
+      cand = (Path d).join "netmuxd"
+      if cand.is_file
+        return Some cand
+  None
+
+pub struct NetmuxdChild
+  pid: i64
+  stderr_fd: i64
+
+## Starts netmuxd on `socket` in front of the system usbmuxd.
+## Dies automatically with graft via `prctl(PR_SET_PDEATHSIG, SIGKILL)`.
+pub def spawn_netmuxd bin:Path -> Result[NetmuxdChild, String]
+  sock = socket
+  sock_str = sock.to_string_lossy
+  probe = net.unix_connect sock_str 100
+  if probe >= 0
+    net.unix_close probe
+  else
+    _ = fs.remove_file sock_str
+  bin_str = bin.to_string_lossy
+  mut pid: i64 = -1
+  mut rfd: i64 = -1
+  unsafe
+    h = ffi.dlopen ""
+    fn_pipe = ffi.dlsym h "pipe"
+    fn_fork = ffi.dlsym h "fork"
+    fn_prctl = ffi.dlsym h "prctl"
+    fn_unsetenv = ffi.dlsym h "unsetenv"
+    fn_setenv = ffi.dlsym h "setenv"
+    fn_execv = ffi.dlsym h "execv"
+    fn_exit = ffi.dlsym h "_exit"
+    if fn_pipe == 0 or fn_fork == 0 or fn_execv == 0
+      return Err "missing libc fork/pipe/execv"
+    pfds = ffi.alloc 8
+    ffi.write_i32 pfds 0 -1
+    ffi.write_i32 pfds 4 -1
+    if (libc.c_i32 (ffi.call1 fn_pipe pfds)) != 0
+      ffi.free pfds
+      return Err "pipe failed"
+    rfd = ffi.read_i32 pfds 0
+    wfd = ffi.read_i32 pfds 4
+    ffi.free pfds
+    a0 = ffi.cstr bin_str
+    a1 = ffi.cstr "--upstream-usbmuxd"
+    a2 = ffi.cstr SYSTEM_SOCKET
+    a3 = ffi.cstr "--socket-path"
+    a4 = ffi.cstr sock_str
+    a5 = ffi.cstr "--plist-storage"
+    a6 = ffi.cstr "/var/lib/lockdown"
+    argv = ffi.alloc (8 * 8)
+    ffi.write_i64 argv 0 a0
+    ffi.write_i64 argv 8 a1
+    ffi.write_i64 argv 16 a2
+    ffi.write_i64 argv 24 a3
+    ffi.write_i64 argv 32 a4
+    ffi.write_i64 argv 40 a5
+    ffi.write_i64 argv 48 a6
+    ffi.write_i64 argv 56 0
+    k_mux = ffi.cstr "USBMUXD_SOCKET_ADDRESS"
+    k_log = ffi.cstr "RUST_LOG"
+    v_warn = ffi.cstr "warn"
+    devnull = ffi.cstr "/dev/null"
+    pid = libc.c_i32 (ffi.call0 fn_fork)
+    if pid == 0
+      ## Child: die when parent exits, redirect stdin/stdout -> /dev/null, stderr -> pipe
+      if fn_prctl != 0
+        _ = ffi.call2 fn_prctl 1 9
+      _ = libc.close rfd
+      dn_fd = libc.open "/dev/null" (libc.O_RDWR) 0
+      if dn_fd >= 0
+        _ = libc.dup2 dn_fd 0
+        _ = libc.dup2 dn_fd 1
+        if dn_fd > 2
+          _ = libc.close dn_fd
+      _ = libc.dup2 wfd 2
+      if wfd > 2
+        _ = libc.close wfd
+      if fn_unsetenv != 0
+        _ = ffi.call1 fn_unsetenv k_mux
+      if fn_setenv != 0
+        _ = ffi.call3 fn_setenv k_log v_warn 1
+      _ = ffi.call2 fn_execv a0 argv
+      _ = ffi.call1 fn_exit 127
+    _ = libc.close wfd
+    ffi.free devnull
+    ffi.free v_warn
+    ffi.free k_log
+    ffi.free k_mux
+    ffi.free argv
+    ffi.free a6
+    ffi.free a5
+    ffi.free a4
+    ffi.free a3
+    ffi.free a2
+    ffi.free a1
+    ffi.free a0
+  if pid < 0
+    if rfd >= 0
+      _ = libc.close rfd
+    return Err "fork failed"
+  Ok NetmuxdChild
+    pid
+    stderr_fd: rfd
+
+pub def try_wait_netmuxd child:NetmuxdChild -> Option[i64]
+  if child.pid <= 0
+    return Some -1
+  mut rc: i64 = 0
+  mut raw_st: i64 = 0
+  unsafe
+    h = ffi.dlopen ""
+    fn_wp = ffi.dlsym h "waitpid"
+    if fn_wp != 0
+      st_box = ffi.alloc 8
+      ffi.write_i32 st_box 0 0
+      rc = libc.c_i32 (ffi.call3 fn_wp child.pid st_box 1)
+      raw_st = ffi.read_i32 st_box 0
+      ffi.free st_box
+  if rc == child.pid
+    return Some ((raw_st >> 8) & 255)
+  None
+
+pub def wait_netmuxd child:NetmuxdChild -> (i64, String)
+  mut err_out = ""
+  if child.stderr_fd >= 0
+    while true
+      chunk = libc.read_bytes child.stderr_fd 4096
+      if chunk.is_empty
+        break
+      err_out += libc.bytes_to_string chunk
+    _ = libc.close child.stderr_fd
+  mut code: i64 = -1
+  if child.pid > 0
+    unsafe
+      h = ffi.dlopen ""
+      fn_wp = ffi.dlsym h "waitpid"
+      if fn_wp != 0
+        st_box = ffi.alloc 8
+        ffi.write_i32 st_box 0 0
+        rc = libc.c_i32 (ffi.call3 fn_wp child.pid st_box 0)
+        raw_st = ffi.read_i32 st_box 0
+        ffi.free st_box
+        if rc == child.pid
+          code = (raw_st >> 8) & 255
+  (code, err_out)
+
+## Turns on the phone's Wi-Fi connections (it must be on USB, unlocked and
+## trusting this computer). Ok(true) when it was off and is now on.
+pub def enable_wifi_connections udid:String -> Result[bool, String]
+  if udid.is_empty
+    return Err "empty udid"
+  mut err_msg = ""
+  mut changed = false
+  unsafe
+    h_imob = ffi.dlopen "libimobiledevice-1.0.so.6"
+    h_plist = ffi.dlopen "libplist-2.0.so.4"
+    if h_imob == 0 or h_plist == 0
+      err_msg = "libimobiledevice/libplist unavailable"
+    else
+      fn_dev_new = ffi.dlsym h_imob "idevice_new_with_options"
+      fn_dev_free = ffi.dlsym h_imob "idevice_free"
+      fn_ld_new = ffi.dlsym h_imob "lockdownd_client_new_with_handshake"
+      fn_ld_free = ffi.dlsym h_imob "lockdownd_client_free"
+      fn_ld_get = ffi.dlsym h_imob "lockdownd_get_value"
+      fn_ld_set = ffi.dlsym h_imob "lockdownd_set_value"
+      fn_pl_bool = ffi.dlsym h_plist "plist_new_bool"
+      fn_pl_get_bool = ffi.dlsym h_plist "plist_get_bool_val"
+      fn_pl_free = ffi.dlsym h_plist "plist_free"
+      if fn_dev_new == 0 or fn_ld_new == 0 or fn_ld_set == 0 or fn_pl_bool == 0
+        err_msg = "lockdown symbols unavailable"
+      else
+        dev_box = ffi.alloc 8
+        ffi.write_i64 dev_box 0 0
+        ## IDEVICE_LOOKUP_USBMUX = 1 (phone must be on USB)
+        udid_cs = ffi.cstr udid
+        rc1 = ffi.call3 fn_dev_new dev_box udid_cs 1
+        ffi.free udid_cs
+        dev = ffi.read_i64 dev_box 0
+        if rc1 != 0 or dev == 0
+          err_msg = "the phone isn't on USB"
+        else
+          ld_box = ffi.alloc 8
+          ffi.write_i64 ld_box 0 0
+          lbl_cs = ffi.cstr "graft"
+          rc2 = ffi.call3 fn_ld_new dev ld_box lbl_cs
+          ffi.free lbl_cs
+          ld = ffi.read_i64 ld_box 0
+          if rc2 != 0 or ld == 0
+            err_msg = "lockdown session failed ($rc2)"
+          else
+            dom_cs = ffi.cstr DOMAIN
+            key_cs = ffi.cstr KEY
+            mut already_on = false
+            if fn_ld_get != 0 and fn_pl_get_bool != 0
+              val_box = ffi.alloc 8
+              ffi.write_i64 val_box 0 0
+              rc_g = ffi.call4 fn_ld_get ld dom_cs key_cs val_box
+              val_pl = ffi.read_i64 val_box 0
+              if rc_g == 0 and val_pl != 0
+                b_box = ffi.alloc 8
+                ffi.write_i64 b_box 0 0
+                _ = ffi.call2 fn_pl_get_bool val_pl b_box
+                if (ffi.read_u8 b_box 0) != 0
+                  already_on = true
+                ffi.free b_box
+                if fn_pl_free != 0
+                  _ = ffi.call1 fn_pl_free val_pl
+              ffi.free val_box
+            if not already_on
+              pl_true = ffi.call1 fn_pl_bool 1
+              if pl_true == 0
+                err_msg = "plist_new_bool failed"
+              else
+                rc3 = ffi.call4 fn_ld_set ld dom_cs key_cs pl_true
+                if rc3 != 0
+                  err_msg = "lockdown set_value failed ($rc3)"
+                else
+                  changed = true
+            ffi.free key_cs
+            ffi.free dom_cs
+            if fn_ld_free != 0
+              _ = ffi.call1 fn_ld_free ld
+          ffi.free ld_box
+          if fn_dev_free != 0
+            _ = ffi.call1 fn_dev_free dev
+        ffi.free dev_box
+  if not err_msg.is_empty
+    return Err err_msg
+  Ok changed
+
+test "wifi_socket_and_discovery"
+  s = socket.to_string_lossy
+  assert (s.ends_with "/graft-usbmuxd")
+  assert_eq SYSTEM_SOCKET "/var/run/usbmuxd"

@@ -1,0 +1,245 @@
+## Ported from core/src/phone.rs (in-process iPhone lockdown & installation_proxy via libimobiledevice + libplist FFI).
+import env
+import ffi
+import string
+import usbmux
+
+def _sync_usbmux_env -> ()
+  if let Some(kv) = usbmux.set_env_vars
+    env.set_var kv.0 kv.1
+
+## Verifies libimobiledevice-1.0.so.6 and libplist-2.0.so.4 load in-process.
+pub def libs_available -> bool
+  mut ok = false
+  unsafe
+    h_imob = ffi.dlopen "libimobiledevice-1.0.so.6"
+    h_plist = ffi.dlopen "libplist-2.0.so.4"
+    if h_imob != 0 and h_plist != 0
+      f1 = ffi.dlsym h_imob "idevice_new_with_options"
+      f2 = ffi.dlsym h_imob "instproxy_client_start_service"
+      f3 = ffi.dlsym h_plist "plist_new_dict"
+      ok = f1 != 0 and f2 != 0 and f3 != 0
+  ok
+
+## The bundle IDs of the user's apps on `udid`.
+pub def user_apps udid:String usb:bool -> Result[Array[String], String]
+  if udid.is_empty
+    return Err "empty udid"
+  _sync_usbmux_env
+  mut ids: Array[String] = []
+  mut err_msg = ""
+  unsafe
+    h_imob = ffi.dlopen "libimobiledevice-1.0.so.6"
+    h_plist = ffi.dlopen "libplist-2.0.so.4"
+    if h_imob == 0 or h_plist == 0
+      err_msg = "installation proxy: libimobiledevice/libplist unavailable"
+    else
+      fn_dev_new = ffi.dlsym h_imob "idevice_new_with_options"
+      fn_dev_free = ffi.dlsym h_imob "idevice_free"
+      fn_ip_start = ffi.dlsym h_imob "instproxy_client_start_service"
+      fn_ip_free = ffi.dlsym h_imob "instproxy_client_free"
+      fn_ip_browse = ffi.dlsym h_imob "instproxy_browse"
+      fn_pl_dict = ffi.dlsym h_plist "plist_new_dict"
+      fn_pl_new_str = ffi.dlsym h_plist "plist_new_string"
+      fn_pl_dict_set = ffi.dlsym h_plist "plist_dict_set_item"
+      fn_pl_dict_get = ffi.dlsym h_plist "plist_dict_get_item"
+      fn_pl_arr_len = ffi.dlsym h_plist "plist_array_get_size"
+      fn_pl_arr_get = ffi.dlsym h_plist "plist_array_get_item"
+      fn_pl_str = ffi.dlsym h_plist "plist_get_string_val"
+      fn_pl_free = ffi.dlsym h_plist "plist_free"
+      if fn_dev_new == 0 or fn_ip_start == 0 or fn_ip_browse == 0 or fn_pl_dict == 0
+        err_msg = "installation proxy: missing symbols"
+      else
+        dev_box = ffi.alloc 8
+        ffi.write_i64 dev_box 0 0
+        opts = if usb then 1 else 2
+        udid_cs = ffi.cstr udid
+        rc1 = ffi.call3 fn_dev_new dev_box udid_cs opts
+        ffi.free udid_cs
+        dev = ffi.read_i64 dev_box 0
+        if rc1 != 0 or dev == 0
+          err_msg = "installation proxy: phone not reachable ($rc1)"
+        else
+          ip_box = ffi.alloc 8
+          ffi.write_i64 ip_box 0 0
+          lbl_cs = ffi.cstr "graft"
+          rc2 = ffi.call3 fn_ip_start dev ip_box lbl_cs
+          ffi.free lbl_cs
+          ipc = ffi.read_i64 ip_box 0
+          if rc2 != 0 or ipc == 0
+            err_msg = "installation proxy: service start failed ($rc2)"
+          else
+            c_opts = ffi.call0 fn_pl_dict
+            if c_opts != 0
+              u_cs = ffi.cstr "User"
+              user_str = ffi.call1 fn_pl_new_str u_cs
+              ffi.free u_cs
+              if user_str != 0
+                k_cs = ffi.cstr "ApplicationType"
+                _ = ffi.call3 fn_pl_dict_set c_opts k_cs user_str
+                ffi.free k_cs
+              res_box = ffi.alloc 8
+              ffi.write_i64 res_box 0 0
+              rc3 = ffi.call3 fn_ip_browse ipc c_opts res_box
+              res_pl = ffi.read_i64 res_box 0
+              if rc3 != 0 or res_pl == 0
+                err_msg = "installation proxy: browse failed ($rc3)"
+              else
+                cnt = (ffi.call1 fn_pl_arr_len res_pl) & 4294967295
+                s_box = ffi.alloc 8
+                bid_cs = ffi.cstr "CFBundleIdentifier"
+                mut i: i64 = 0
+                while i < cnt
+                  item = ffi.call2 fn_pl_arr_get res_pl i
+                  if item != 0
+                    bid_node = ffi.call2 fn_pl_dict_get item bid_cs
+                    if bid_node != 0
+                      ffi.write_i64 s_box 0 0
+                      _ = ffi.call2 fn_pl_str bid_node s_box
+                      s_ptr = ffi.read_i64 s_box 0
+                      if s_ptr != 0
+                        bid = (ffi.read_cstr s_ptr).trim
+                        if not bid.is_empty
+                          ids.push bid
+                        ffi.free s_ptr
+                  i += 1
+                ffi.free bid_cs
+                ffi.free s_box
+                if fn_pl_free != 0
+                  _ = ffi.call1 fn_pl_free res_pl
+              ffi.free res_box
+              if fn_pl_free != 0
+                _ = ffi.call1 fn_pl_free c_opts
+            if fn_ip_free != 0
+              _ = ffi.call1 fn_ip_free ipc
+          ffi.free ip_box
+          if fn_dev_free != 0
+            _ = ffi.call1 fn_dev_free dev
+        ffi.free dev_box
+  if not err_msg.is_empty
+    return Err err_msg
+  Ok ids
+
+## Takes the app `id` off the phone (with its data).
+pub def uninstall udid:String usb:bool id:String -> Result[(), String]
+  if udid.is_empty or id.is_empty
+    return Err "missing udid or bundle id"
+  _sync_usbmux_env
+  mut err_msg = ""
+  unsafe
+    h_imob = ffi.dlopen "libimobiledevice-1.0.so.6"
+    if h_imob == 0
+      err_msg = "libimobiledevice unavailable"
+    else
+      fn_dev_new = ffi.dlsym h_imob "idevice_new_with_options"
+      fn_dev_free = ffi.dlsym h_imob "idevice_free"
+      fn_ip_start = ffi.dlsym h_imob "instproxy_client_start_service"
+      fn_ip_free = ffi.dlsym h_imob "instproxy_client_free"
+      fn_ip_uninst = ffi.dlsym h_imob "instproxy_uninstall"
+      if fn_dev_new == 0 or fn_ip_start == 0 or fn_ip_uninst == 0
+        err_msg = "instproxy_uninstall unavailable"
+      else
+        dev_box = ffi.alloc 8
+        ffi.write_i64 dev_box 0 0
+        opts = if usb then 1 else 2
+        udid_cs = ffi.cstr udid
+        rc1 = ffi.call3 fn_dev_new dev_box udid_cs opts
+        ffi.free udid_cs
+        dev = ffi.read_i64 dev_box 0
+        if rc1 != 0 or dev == 0
+          err_msg = "phone not reachable ($rc1)"
+        else
+          ip_box = ffi.alloc 8
+          ffi.write_i64 ip_box 0 0
+          lbl_cs = ffi.cstr "graft"
+          rc2 = ffi.call3 fn_ip_start dev ip_box lbl_cs
+          ffi.free lbl_cs
+          ipc = ffi.read_i64 ip_box 0
+          if rc2 != 0 or ipc == 0
+            err_msg = "instproxy service failed ($rc2)"
+          else
+            id_cs = ffi.cstr id
+            rc3 = ffi.call4 fn_ip_uninst ipc id_cs 0 0
+            ffi.free id_cs
+            if rc3 != 0
+              err_msg = "uninstall failed ($rc3)"
+            if fn_ip_free != 0
+              _ = ffi.call1 fn_ip_free ipc
+          ffi.free ip_box
+          if fn_dev_free != 0
+            _ = ffi.call1 fn_dev_free dev
+        ffi.free dev_box
+  if not err_msg.is_empty
+    return Err err_msg
+  Ok ()
+
+## The phone's name ("Ben's iPhone").
+pub def name udid:String usb:bool -> Option[String]
+  if udid.is_empty
+    return None
+  _sync_usbmux_env
+  mut result = ""
+  unsafe
+    h_imob = ffi.dlopen "libimobiledevice-1.0.so.6"
+    h_plist = ffi.dlopen "libplist-2.0.so.4"
+    if h_imob != 0 and h_plist != 0
+      fn_dev_new = ffi.dlsym h_imob "idevice_new_with_options"
+      fn_dev_free = ffi.dlsym h_imob "idevice_free"
+      fn_ld_hs = ffi.dlsym h_imob "lockdownd_client_new_with_handshake"
+      fn_ld_new = ffi.dlsym h_imob "lockdownd_client_new"
+      fn_ld_free = ffi.dlsym h_imob "lockdownd_client_free"
+      fn_ld_get = ffi.dlsym h_imob "lockdownd_get_value"
+      fn_pl_str = ffi.dlsym h_plist "plist_get_string_val"
+      fn_pl_free = ffi.dlsym h_plist "plist_free"
+      if fn_dev_new != 0 and fn_ld_get != 0 and fn_pl_str != 0
+        dev_box = ffi.alloc 8
+        ffi.write_i64 dev_box 0 0
+        opts = if usb then 1 else 2
+        udid_cs = ffi.cstr udid
+        rc1 = ffi.call3 fn_dev_new dev_box udid_cs opts
+        ffi.free udid_cs
+        dev = ffi.read_i64 dev_box 0
+        if rc1 == 0 and dev != 0
+          ld_box = ffi.alloc 8
+          ffi.write_i64 ld_box 0 0
+          lbl_cs = ffi.cstr "graft"
+          mut rc2: i64 = -1
+          if fn_ld_hs != 0
+            rc2 = ffi.call3 fn_ld_hs dev ld_box lbl_cs
+          if (rc2 != 0 or (ffi.read_i64 ld_box 0) == 0) and fn_ld_new != 0
+            ffi.write_i64 ld_box 0 0
+            rc2 = ffi.call3 fn_ld_new dev ld_box lbl_cs
+          ffi.free lbl_cs
+          ld = ffi.read_i64 ld_box 0
+          if rc2 == 0 and ld != 0
+            val_box = ffi.alloc 8
+            ffi.write_i64 val_box 0 0
+            dn_cs = ffi.cstr "DeviceName"
+            rc3 = ffi.call4 fn_ld_get ld 0 dn_cs val_box
+            ffi.free dn_cs
+            val_pl = ffi.read_i64 val_box 0
+            if rc3 == 0 and val_pl != 0
+              s_box = ffi.alloc 8
+              ffi.write_i64 s_box 0 0
+              _ = ffi.call2 fn_pl_str val_pl s_box
+              s_ptr = ffi.read_i64 s_box 0
+              if s_ptr != 0
+                result = (ffi.read_cstr s_ptr).trim
+                ffi.free s_ptr
+              ffi.free s_box
+              if fn_pl_free != 0
+                _ = ffi.call1 fn_pl_free val_pl
+            ffi.free val_box
+            if fn_ld_free != 0
+              _ = ffi.call1 fn_ld_free ld
+          ffi.free ld_box
+          if fn_dev_free != 0
+            _ = ffi.call1 fn_dev_free dev
+        ffi.free dev_box
+  if result.is_empty
+    return None
+  Some result
+
+test "phone_ffi_libs_load_cleanly"
+  assert libs_available
+  assert (name "" true).is_none
