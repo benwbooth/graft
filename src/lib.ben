@@ -1033,7 +1033,7 @@ impl Engine
       Event.Detached(id) ->
         mut do_log = false
         mut log_line = ""
-        self.inner.with_lock fn (inout st)
+        self.inner.with_lock fn (inout st:Inner)
           st.usbmuxd_ok = true
           mut removed: Option[AttachedEntry] = None
           mut kept: Array[AttachedEntry] = []
@@ -1669,7 +1669,7 @@ impl Engine
 
   ## Everything the window shows (`Engine::snapshot()`).
   pub def snapshot self -> json.Json
-    self.inner.with_lock fn (inout st) -> json.Json
+    self.inner.with_lock fn (inout st:Inner) -> json.Json
       t = now
       projs = st.config.projects
       mut apps_j: Array[json.Json] = []
