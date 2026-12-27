@@ -81,7 +81,6 @@ def g_start r:ui_js.HostReq -> ui_js.Val
     src_port = if src_port_s.is_empty then source.DEFAULT_PORT else (src_port_s.string.parse_i64 source.DEFAULT_PORT)
     serve_pair = (env.get "GRAFT_SERVE_PAIRING" ?? "") == "1"
     source.start_server_thread src_port serve_pair
-    source.start_auto_sync_thread
   ui_js.Val.Undef
 
 def g_install_now r:ui_js.HostReq -> ui_js.Val

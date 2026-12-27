@@ -1382,21 +1382,30 @@ impl Engine
     Ok ()
 
   pub def consider self udid:String project:Path force:bool quiet:bool -> ()
-    cfg = self.config
-    mut ph = self._saved_phone udid
-    ph.udid = udid
-    remove_mode = not (cfg.wanted project ph)
+    mut remove_mode = false
+    mut automatic = true
+    mut refresh_h: i64 = 20
+    mut ph_name = "iPhone"
+    mut a = AppInstall.default
+    self.inner.with_lock fn (inout st:Inner)
+      automatic = st.config.automatic
+      refresh_h = st.config.refresh_after_hours
+      if st.saved.phones.contains udid
+        remove_mode = not (st.config.wanted project st.saved.phones[udid])
+        a = st.saved.phones[udid].app project
+        if not st.saved.phones[udid].name.is_empty
+          ph_name = "${st.saved.phones[udid].name}"
+      else
+        remove_mode = not (st.config.enabled project and (st.config.allowed_on project udid))
     if remove_mode
-      a = ph.app project
       failed_recently = a.last_error_kind == "remove" and (now - a.last_attempt) < 3600
       if (not force) and (a.installed_at == 0 or failed_recently)
         return ()
     elif not force
-      if not cfg.automatic
+      if not automatic
         return ()
-      a = ph.app project
       build = (xtool.build_id project) ?? ""
-      old = (now - a.installed_at) >= (cfg.refresh_after_hours * 3600)
+      old = (now - a.installed_at) >= (refresh_h * 3600)
       changed_b = (not build.is_empty) and (build != a.installed_build)
       failed_recently = (not a.last_error.is_empty) and (a.last_error_kind != "device") and (a.last_attempt_build == build) and ((now - a.last_attempt) < 3600)
       if (not (old or changed_b)) or failed_recently
@@ -1433,13 +1442,13 @@ impl Engine
     e = self
     u_copy = udid
     p_copy = project
-    n_copy = if ph.name.is_empty then "iPhone" else ph.name
+    n_copy = ph_name
     if remove_mode
       _ = spawn fn () -> ()
         e.run_remove u_copy p_copy n_copy quiet
     else
       _ = spawn fn () -> ()
-        e.run_install u_copy p_copy cfg n_copy quiet
+        e.run_install u_copy p_copy Config.load n_copy quiet
 
   pub def set_enabled self project:Path on:bool -> ()
     mut cfg_copy = Config.default_val
@@ -1696,14 +1705,23 @@ impl Engine
   pub def snapshot self -> json.Json
     self.inner.with_lock fn (inout st:Inner) -> json.Json
       t = now
+      mut has_run = false
+      mut run_udid = ""
+      mut run_pk = ""
+      mut run_app = ""
+      match st.running
+        Some(rp) ->
+          has_run = true
+          run_udid = "${rp.0}"
+          run_pk = project_key rp.1
+          run_app = app_name rp.1
+        None -> ()
       projs = st.config.projects
       mut apps_j: Array[json.Json] = []
       for p in projs
         pk = project_key p
         bid = (st.build_ids.get pk) ?? ""
-        is_run = match st.running
-          Some(rp) -> _path_eq rp.1 p
-          None -> false
+        is_run = has_run and run_pk == pk
         mut is_q = false
         for j in st.queue
           if _path_eq j.project p
@@ -1733,9 +1751,7 @@ impl Engine
           pk = project_key proj
           a = ph.app proj
           build = (st.build_ids.get pk) ?? ""
-          is_this_run = match st.running
-            Some(rp) -> rp.0 == ph.udid and (_path_eq rp.1 proj)
-            None -> false
+          is_this_run = has_run and run_udid == ph.udid and run_pk == pk
           mut is_this_q = false
           for j in st.queue
             if j.udid == ph.udid and (_path_eq j.project proj)
@@ -1789,15 +1805,9 @@ impl Engine
         if st.config.enabled p
           enabled_names.push (app_name p)
       sign_cmd_bin = if projs.is_empty then "xtool" else (xtool.xtool_command projs[0])
-      running_udid_j = match st.running
-        Some(rp) -> json.from_str rp.0
-        None -> json.null_val
-      running_proj_j = match st.running
-        Some(rp) -> json.from_str (project_key rp.1)
-        None -> json.null_val
-      running_app_j = match st.running
-        Some(rp) -> json.from_str (app_name rp.1)
-        None -> json.null_val
+      running_udid_j = if has_run then json.from_str run_udid else json.null_val
+      running_proj_j = if has_run then json.from_str run_pk else json.null_val
+      running_app_j = if has_run then json.from_str run_app else json.null_val
       mut log_j: Array[json.Json] = []
       for l in st.log
         log_j.push (json.from_str l)
