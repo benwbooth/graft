@@ -3,7 +3,6 @@
 import ffi
 import fs
 import string
-import ui
 
 def _libc sym:String -> i64
   unsafe
@@ -105,7 +104,6 @@ pub def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[
           mut _noop = 0
         else
           cmd_tx.send "action:show"
-          ui.wake_ui
         _ = ffi.call1 fn_close cfd
       _ = ffi.call1 fn_close sfd
   IpcHandle { ok: true, task: t }
@@ -414,7 +412,6 @@ pub def start_sni_tray icons_dir:String summary_init:String cmd_tx:Channel[Strin
                 if path == "/StatusNotifierItem"
                   if iface == "org.kde.StatusNotifierItem" and (memb == "Activate" or memb == "SecondaryActivate")
                     cmd_tx.send "tray:toggle"
-                    ui.wake_ui
                     rep = ffi.call1 syms.msg_new_return msg
                     if rep != 0
                       _ = ffi.call3 syms.conn_send conn rep 0
@@ -527,7 +524,6 @@ pub def start_sni_tray icons_dir:String summary_init:String cmd_tx:Channel[Strin
                       for it in items
                         if it.id == item_id and (not it.action.is_empty)
                           cmd_tx.send it.action
-                          ui.wake_ui
                           break
                     rep = ffi.call1 syms.msg_new_return msg
                     if rep != 0

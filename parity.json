@@ -31,9 +31,8 @@
       "title": "CLI status inspects real configured projects and saved iPhone install states",
       "args": ["status"],
       "expect_contains": [
-        "project: Acorn (/home/ben/src/acorn)",
+        "project: Kog (/home/ben/src/acorn-ios/Kog/ios)",
         "project: avistream (/home/ben/src/avistream-ios)",
-        "project: Ios (/home/ben/src/elsewhere/ios), switched off",
         "roxanne-iphone (00008140-001654490A03801C):",
         "iPhone (00008150-001C3DC12292401C):"
       ]

@@ -1,81 +1,36 @@
-## Ported from src/bridge.rs (`Graft` <-> `Main` BenUI bridge, screenshot capture, event loop, and StatusNotifierItem system tray).
-import env
-import ffi
-import json
-import string
-import ui
+## BenUI QObject bridge for `Graft` (replaces cxx-qt `src/bridge.rs`).
 import controller
-import lib as graft_core
-import Main
+import env
+import json
+import math
+import process
 import source
-import Theme
+import string
 import tray
+import ui_canvas
+import ui_core
+import ui_items
+import ui_js
+import ui_scene
 from controller import Graft
 from lib import Update
 
-def _sleep_ms ms:i64 -> ()
-  if ms <= 0
-    return ()
-  unsafe
-    h = ffi.dlopen ""
-    fn_us = ffi.dlsym h "usleep"
-    if fn_us != 0
-      _ = ffi.call1 fn_us (ms * 1000)
+static mut G_CTRLS: Array[Graft] = []
+static mut G_OBJS: Array[i64] = []
+static mut G_OBJ_TO_IDX: Dict[i64, i64] = Dict.new ()
+static mut G_TRAY_CHS: Array[Option[Channel[String]]] = []
+static mut G_REGISTERED: bool = false
 
-pub def graft_create_app -> ()
-  ()
-
-pub def graft_set_icon_theme dark:bool -> ()
-  _ = dark
-
-def _apply_snapshot inout props:Main.MainProps snap:json.Json -> ()
-  mut d: Dict[String, String] = Dict {}
-  d["app"] = (snap.get "app").to_str
-  d["apps"] = (snap.get "apps").stringify
-  d["config"] = (snap.get "config").stringify
-  d["phones"] = (snap.get "phones").stringify
-  d["usbmuxd"] = if (snap.get "usbmuxd").is_truthy then "true" else "false"
-  d["socket"] = (snap.get "socket").to_str
-  d["netmuxd"] = if (snap.get "netmuxd").is_truthy then "true" else "false"
-  d["running"] = if (snap.get "running").is_null then "" else (snap.get "running").to_str
-  d["runningProject"] = if (snap.get "runningProject").is_null then "" else (snap.get "runningProject").to_str
-  d["runningApp"] = if (snap.get "runningApp").is_null then "" else (snap.get "runningApp").to_str
-  d["removing"] = if (snap.get "removing").is_truthy then "true" else ""
-  q_cnt = (snap.get "queued").to_i64
-  d["queued"] = if q_cnt > 0 then "$q_cnt" else ""
-  d["stage"] = (snap.get "stage").to_str
-  pct = (snap.get "percent").to_i64
-  d["percent"] = if pct > 0 then "$pct" else ""
-  d["log"] = (snap.get "log").stringify
-  d["signInCommand"] = (snap.get "signInCommand").to_str
-  props.st = consume d
-  if props.logText.is_empty
-    mut lines: Array[String] = []
-    for item in (snap.get "log").items
-      lines.push item.to_str
-    if not lines.is_empty
-      props.logText = (lines.string.join "\n") + "\n"
-
-def _render_frame props:Main.MainProps win_w:i64 win_h:i64 hovered:String -> (i64, ui.UiTree)
-  mut p = props
-  p.width = win_w
-  p.height = win_h
-  root_el = Main.render_Main p
-  tree = ui.build root_el win_w win_h
-  cid = ui.canvas_new win_w win_h
-  ui.render_tree_hovered cid tree hovered
-  (cid, tree)
-
-pub def graft_grab_windows props:Main.MainProps path:String -> ()
-  w = if props.width > 0 then props.width else 560
-  h = if props.height > 0 then props.height else 760
-  fr = _render_frame props w h ""
-  cid = fr.0
-  if path.ends_with ".png"
-    _ = ui.canvas_save_png cid path
-  else
-    _ = ui.save_ppm cid path
-  ui.canvas_free cid
+def ensure_ctrl obj:i64 -> i64
+  if G_OBJ_TO_IDX.contains obj
+    return G_OBJ_TO_IDX[obj]
+  idx = G_CTRLS.length
+  G_CTRLS.push Graft.new
+  G_OBJS.push obj
+  mut no_ch: Option[Channel[String]] = None
+  G_TRAY_CHS.push no_ch
+  G_OBJ_TO_IDX[obj] = idx
+  idx
 
 def _push_tray_state snap:json.Json tray_upd_tx:Channel[String] -> ()
   running = not (snap.get "running").is_null
@@ -105,260 +60,162 @@ def _push_tray_state snap:json.Json tray_upd_tx:Channel[String] -> ()
   sum_clean = sum_raw.replace "|" " "
   tray_upd_tx.send "$sum_clean|$icon|$run_f|$can_i"
 
-def _handle_action act:String inout props:Main.MainProps ctl:Graft inout snap:json.Json -> ()
-  if act.is_empty
-    return ()
-  if act == "help:open"
-    props.shown = true
-    return ()
-  if act == "help:close"
-    props.shown = false
-    return ()
-  if act == "signin"
-    ctl.sign_in
-    return ()
-  if act == "logs"
-    ctl.open_logs
-    return ()
-  if act == "install_all"
-    _ = ctl.install_now ""
-    return ()
-  if act.starts_with "install_on:"
-    rest = act[11:]
-    parts = rest.split "|"
-    if parts.length >= 2
-      _ = ctl.install_on parts[0] parts[1]
-    return ()
-  if act.starts_with "phone_app:"
-    rest = act[10:]
-    parts = rest.split "|"
-    if parts.length >= 2
-      udid = parts[0]
-      proj = parts[1]
-      mut cur_on = true
-      for ph in (snap.get "phones").items
-        if (ph.get "udid").to_str == udid
-          for a in (ph.get "apps").items
-            if (a.get "project").to_str == proj
-              cur_on = (a.get "phoneOn").is_truthy
-      ctl.set_phone_app udid proj (not cur_on)
-    return ()
-  if act.starts_with "phone_webclip:"
-    rest = act[14:]
-    parts = rest.split "|"
-    if parts.length >= 2
-      udid = parts[0]
-      lbl = parts[1]
-      mut cur_on = true
-      for ph in (snap.get "phones").items
-        if (ph.get "udid").to_str == udid
-          for wc in (ph.get "webclips").items
-            if (wc.get "label").to_str == lbl
-              cur_on = (wc.get "on").is_truthy
-      ctl.set_phone_webclip udid lbl (not cur_on)
-    return ()
-  if act.starts_with "proj_enable:"
-    proj = act[12:]
-    mut cur_en = true
-    for ap in (snap.get "apps").items
-      if (ap.get "project").to_str == proj
-        cur_en = (ap.get "enabled").is_truthy
-    ctl.set_enabled proj (not cur_en)
-    return ()
-  if act.starts_with "proj_remove:"
-    proj = act[12:]
-    mut cfg = graft_core.Config.parse (snap.get "config").stringify
-    mut kept: Array[Path] = []
-    for p in cfg.projects
-      if p.to_string_lossy != proj
-        kept.push p
-    cfg.projects = kept
-    ctl.save_config cfg.to_json_str
-    return ()
-  if act == "cfg:automatic"
-    mut cfg = graft_core.Config.parse (snap.get "config").stringify
-    cfg.automatic = not cfg.automatic
-    ctl.save_config cfg.to_json_str
-    return ()
-  if act == "cfg:wifi"
-    mut cfg = graft_core.Config.parse (snap.get "config").stringify
-    cfg.wifi = not cfg.wifi
-    ctl.save_config cfg.to_json_str
-    return ()
-  if act == "cfg:webclips"
-    mut cfg = graft_core.Config.parse (snap.get "config").stringify
-    cfg.webclips = not cfg.webclips
-    ctl.save_config cfg.to_json_str
-    return ()
-  if act == "cfg:refresh:minus" or act == "cfg:refresh:plus"
-    mut cfg = graft_core.Config.parse (snap.get "config").stringify
-    delta = if act.ends_with ":plus" then 1 else -1
-    mut next_v = cfg.refresh_after_hours + delta
-    if next_v < 1
-      next_v = 1
-    if next_v > 160
-      next_v = 160
-    cfg.refresh_after_hours = next_v
-    ctl.save_config cfg.to_json_str
-    return ()
-  if act == "cfg:remind:minus" or act == "cfg:remind:plus"
-    mut cfg = graft_core.Config.parse (snap.get "config").stringify
-    delta = if act.ends_with ":plus" then 1 else -1
-    mut next_v = cfg.remind_hours + delta
-    if next_v < 1
-      next_v = 1
-    if next_v > 160
-      next_v = 160
-    cfg.remind_hours = next_v
-    ctl.save_config cfg.to_json_str
-    return ()
-  if act == "cfg:build"
-    mut cfg = graft_core.Config.parse (snap.get "config").stringify
-    cfg.configuration = if cfg.configuration == "debug" then "release" else "debug"
-    ctl.save_config cfg.to_json_str
+def init_graft obj:i64 -> ()
+  _ = ensure_ctrl obj
+  ui_core.write_raw obj "stateJson" (ui_js.str "{}")
 
-pub def graft_run url:String import_path:String -> i32
-  _ = url
-  _ = import_path
-  mut props = Main.default_Main_props
-  props.width = 560
-  props.height = 760
-  benui_shot = (env.get "BENUI_SCREENSHOT") ?? ""
-  graft_shot = (env.get "GRAFT_SCREENSHOT") ?? ""
-  shot = if not benui_shot.is_empty then benui_shot else graft_shot
-  is_shot = not shot.is_empty
-  mut ctl = Graft.new
-  mut snap = ctl.start (not is_shot)
-  _apply_snapshot props snap
-  graft_set_icon_theme Theme.dark
-  if is_shot
-    graft_grab_windows props shot
-    return 0
-  icons_dir = (env.get "GRAFT_ICONS") ?? "/home/ben/src/graft/icons"
-  tray_upd_ch: Channel[String] = channel ()
-  _ = tray.start_sni_tray icons_dir "graft" ctl.ipc_cmds tray_upd_ch
-  _push_tray_state snap tray_upd_ch
-  src_port_s = (env.get "GRAFT_SOURCE_PORT") ?? ""
-  src_port = if src_port_s.is_empty then source.DEFAULT_PORT else (src_port_s.string.parse_i64 source.DEFAULT_PORT)
-  serve_pair = (env.get "GRAFT_SERVE_PAIRING" ?? "") == "1"
-  source.start_server_thread src_port serve_pair
-  source.start_auto_sync_thread
-  bg_only = not (env.get "GRAFT_BACKGROUND" ?? "").is_empty
-  mut win_open = false
-  if not bg_only
-    if ui.window_open_app "graft" "graft" false
-      win_open = true
-  mut hovered = ""
-  ## Only repaint when something changed: BenLang frees nothing a frame
-  ## allocates, so repainting every 16 ms while idle leaked ~200 MB/s.
-  mut dirty = true
-  mut last_w: i64 = 0
-  mut last_h: i64 = 0
-  mut last_scroll: f64 = -1.0
-  mut tree = ui.build (Main.render_SectionTitle Main.default_SectionTitle_props) 1 1
-  while true
-    ## Drain engine state & log updates
-    while true
-      u_opt = ctl.updates.try_recv
-      if u_opt.is_none
-        break
-      dirty = true
-      match u_opt.unwrap
-        Update.Changed(new_snap) ->
-          snap = new_snap
-          _apply_snapshot props snap
-          ctl.update_live_file snap.stringify
-          _push_tray_state snap tray_upd_ch
-        Update.Log(line) ->
-          mut combined = "${props.logText}$line\n"
-          if combined.length > 60000
-            combined = combined[(combined.length - 60000):]
-          props.logText = combined
-    ## Drain IPC / tray commands
-    mut should_quit = false
-    while true
-      raw_cmd = ctl.ipc_cmds.try_recv ?? ""
-      if raw_cmd.is_empty
-        break
-      cmd_s = if raw_cmd.starts_with "action:" then raw_cmd[7:] else raw_cmd
-      if cmd_s == "quit"
-        should_quit = true
-        break
-      elif cmd_s == "show" or cmd_s == "open" or cmd_s == "toggle"
-        if not win_open
-          if ui.window_open_app "graft" "graft" false
-            win_open = true
-            dirty = true
-      elif cmd_s == "install" or cmd_s == "install_all"
-        _ = ctl.install_now ""
-      elif cmd_s == "signin" or cmd_s == "sign_in"
-        ctl.sign_in
-    if should_quit
-      break
-    if not win_open
-      ## Background tray-only mode: sleep gently waiting for IPC/engine notifications
-      if let Some(u) = ctl.updates.try_recv
-        match u
-          Update.Changed(new_snap) ->
-            snap = new_snap
-            _apply_snapshot props snap
-            ctl.update_live_file snap.stringify
-            _push_tray_state snap tray_upd_ch
-          Update.Log(line) ->
-            mut combined = "${props.logText}$line\n"
-            if combined.length > 60000
-              combined = combined[(combined.length - 60000):]
-            props.logText = combined
-      else
-        _sleep_ms 50
-      continue
-    win_w = ui.window_width
-    win_h = ui.window_height
-    w = if win_w > 0 then win_w else props.width
-    h = if win_h > 0 then win_h else props.height
-    scroll_y = (ui.scroll_get_y "page") as f64
-    if w != last_w or h != last_h or scroll_y != last_scroll
-      dirty = true
-    if dirty
-      props.contentY = scroll_y
-      fr = _render_frame props w h hovered
-      cid = fr.0
-      tree = fr.1
-      if not (ui.window_present cid)
-        ui.canvas_free cid
-        win_open = false
-        if props.testing
+def g_start r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  is_shot = (not (env.get "BENUI_SCREENSHOT" ?? "").is_empty) or (not (env.get "GRAFT_SCREENSHOT" ?? "").is_empty)
+  is_test = (not (env.get "GRAFT_TEST" ?? "").is_empty) or (not (env.get "UIPROBE_SCRIPT" ?? "").is_empty)
+  live = (not is_shot) and (not is_test)
+  snap = G_CTRLS[idx].start live
+  ui_core.write_raw r.h "stateJson" (ui_js.str snap.stringify)
+  if live
+    icons_dir = (env.get "GRAFT_ICONS") ?? "/home/ben/src/graft/icons"
+    tray_upd_ch: Channel[String] = channel ()
+    _ = tray.start_sni_tray icons_dir "graft" G_CTRLS[idx].ipc_cmds tray_upd_ch
+    _push_tray_state snap tray_upd_ch
+    G_TRAY_CHS[idx] = Some tray_upd_ch
+    src_port_s = (env.get "GRAFT_SOURCE_PORT") ?? ""
+    src_port = if src_port_s.is_empty then source.DEFAULT_PORT else (src_port_s.string.parse_i64 source.DEFAULT_PORT)
+    serve_pair = (env.get "GRAFT_SERVE_PAIRING" ?? "") == "1"
+    source.start_server_thread src_port serve_pair
+    source.start_auto_sync_thread
+  ui_js.Val.Undef
+
+def g_install_now r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  proj = ui_js.to_str (ui_js.arg r.args 0)
+  ui_js.bool (G_CTRLS[idx].install_now proj)
+
+def g_install_on r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  udid = ui_js.to_str (ui_js.arg r.args 0)
+  proj = ui_js.to_str (ui_js.arg r.args 1)
+  ui_js.bool (G_CTRLS[idx].install_on udid proj)
+
+def g_set_phone_app r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  udid = ui_js.to_str (ui_js.arg r.args 0)
+  proj = ui_js.to_str (ui_js.arg r.args 1)
+  on = ui_js.truthy (ui_js.arg r.args 2)
+  G_CTRLS[idx].set_phone_app udid proj on
+  ui_js.Val.Undef
+
+def g_set_phone_webclip r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  udid = ui_js.to_str (ui_js.arg r.args 0)
+  lbl = ui_js.to_str (ui_js.arg r.args 1)
+  on = ui_js.truthy (ui_js.arg r.args 2)
+  G_CTRLS[idx].set_phone_webclip udid lbl on
+  ui_js.Val.Undef
+
+def g_set_enabled r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  proj = ui_js.to_str (ui_js.arg r.args 0)
+  on = ui_js.truthy (ui_js.arg r.args 1)
+  G_CTRLS[idx].set_enabled proj on
+  ui_js.Val.Undef
+
+def g_save_config r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  raw_json = ui_js.to_str (ui_js.arg r.args 0)
+  G_CTRLS[idx].save_config raw_json
+  ui_js.Val.Undef
+
+def g_sign_in r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  G_CTRLS[idx].sign_in
+  ui_js.Val.Undef
+
+def g_open_logs r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  G_CTRLS[idx].open_logs
+  ui_js.Val.Undef
+
+def g_set_icon_theme _r:ui_js.HostReq -> ui_js.Val
+  ui_js.Val.Undef
+
+def g_env r:ui_js.HostReq -> ui_js.Val
+  idx = ensure_ctrl r.h
+  name = ui_js.to_str (ui_js.arg r.args 0)
+  ui_js.str (G_CTRLS[idx].env name)
+
+def g_grab_windows r:ui_js.HostReq -> ui_js.Val
+  out_path = ui_js.to_str (ui_js.arg r.args 0)
+  if out_path.is_empty
+    return ui_js.Val.Undef
+  wins = ui_scene.visible_windows ()
+  mut w: i64 = -1
+  if wins.length > 0
+    w = wins[0]
+  elif ui_items.windows.length > 0
+    w = ui_items.windows[0]
+  if w < 0 or not (ui_core.alive w)
+    return ui_js.Val.Undef
+  ui_items.polish_all
+  sw = math.max_i64 1 ((ui_core.peek_num w "width" + 0.5) as i64)
+  sh = math.max_i64 1 ((ui_core.peek_num w "height" + 0.5) as i64)
+  cid = ui_canvas.canvas_new sw sh
+  ui_canvas.canvas_resize cid sw sh 1
+  ui_scene.paint_window w cid
+  _ = ui_canvas.canvas_save_png cid out_path
+  ui_canvas.canvas_free cid
+  ui_js.Val.Undef
+
+pub def pump -> ()
+  mut idx: i64 = 0
+  while idx < G_OBJS.length
+    obj = G_OBJS[idx]
+    if ui_core.alive obj
+      while true
+        u_opt = G_CTRLS[idx].updates.try_recv
+        if u_opt.is_none
           break
-        continue
-      ui.canvas_free cid
-      dirty = false
-      last_w = w
-      last_h = h
-      last_scroll = scroll_y
-    ev = ui.window_wait_event_timeout 16
-    if ev < 0
-      win_open = false
-      if props.testing
-        break
-      continue
-    if ev == 0
-      ## Timeout: repaint only while an animation has a frame due.
-      if ui.press_active
-        dirty = true
-      continue
-    dirty = true
-    if ev == 1
-      new_hover = ui.hit_test tree ui.mouse_x ui.mouse_y
-      if new_hover == hovered
-        dirty = false
-      hovered = new_hover
-    elif ev == 2
-      act = ui.hit_test tree ui.mouse_x ui.mouse_y
-      _handle_action act props ctl snap
-    elif ev == 3
-      k = ui.key_sym
-      if k == 65470
-        props.shown = not props.shown
-      elif k == 65307 and props.shown
-        props.shown = false
-  0
+        match u_opt.unwrap
+          Update.Changed(new_snap) ->
+            snap_str = new_snap.stringify
+            ui_core.write_raw obj "stateJson" (ui_js.str snap_str)
+            G_CTRLS[idx].update_live_file snap_str
+            if let Some(ch) = G_TRAY_CHS[idx]
+              _push_tray_state new_snap ch
+          Update.Log(line) ->
+            ui_core.emit obj "logLine" [(ui_js.str line)]
+      while true
+        raw_cmd = G_CTRLS[idx].ipc_cmds.try_recv ?? ""
+        if raw_cmd.is_empty
+          break
+        cmd_s = if raw_cmd.starts_with "action:" then raw_cmd[7:] else raw_cmd
+        if cmd_s == "quit"
+          process.exit 0
+        elif cmd_s == "show" or cmd_s == "open" or cmd_s == "toggle" or cmd_s == "tray:toggle"
+          ui_core.emit obj "showRequested" []
+        elif cmd_s == "install" or cmd_s == "install_all"
+          _ = G_CTRLS[idx].install_now ""
+        elif cmd_s == "signin" or cmd_s == "sign_in"
+          G_CTRLS[idx].sign_in
+    idx += 1
+
+pub def register_graft -> ()
+  if G_REGISTERED
+    return ()
+  G_REGISTERED = true
+  ui_core.register_type "Graft" "QtObject" false [
+    ui_core.prop "stateJson" "string" (ui_js.str "{}")
+  ]
+  ui_core.type_init "Graft" init_graft
+  ui_core.type_signal "Graft" "logLine" ["line"]
+  ui_core.type_signal "Graft" "showRequested" []
+  ui_core.native_method "Graft" "start" g_start
+  ui_core.native_method "Graft" "installNow" g_install_now
+  ui_core.native_method "Graft" "installOn" g_install_on
+  ui_core.native_method "Graft" "setPhoneApp" g_set_phone_app
+  ui_core.native_method "Graft" "setPhoneWebclip" g_set_phone_webclip
+  ui_core.native_method "Graft" "setEnabled" g_set_enabled
+  ui_core.native_method "Graft" "saveConfig" g_save_config
+  ui_core.native_method "Graft" "signIn" g_sign_in
+  ui_core.native_method "Graft" "openLogs" g_open_logs
+  ui_core.native_method "Graft" "setIconTheme" g_set_icon_theme
+  ui_core.native_method "Graft" "env" g_env
+  ui_core.native_method "Graft" "grabWindows" g_grab_windows

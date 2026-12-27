@@ -9,6 +9,11 @@ import bridge
 import controller
 import graft_cli
 import lib as graft_core
+import qml.qml_registry
+import ui_controls_basic
+import ui_core
+import ui_js
+import ui_scene
 
 def _print_help -> ()
   print "graft"
@@ -19,8 +24,7 @@ def _print_help -> ()
   print "  graft               open the window"
   print "  graft --background  tray icon only"
   print ""
-  print "Without the window:"
-  print "  graft-cli status | watch | install [project]"
+  print "Without the window: graft-cli status | watch | install"
   print "  graft-cli build-ipa [--rebuild] [project]     package .ipa for LiveContainer / SideStore / BariStore / iLoaderX"
   print "  graft-cli serve [--port 8787] [--serve-pairing]  serve AltStore/SideStore source.json & /setup over HTTP"
   print "  graft-cli export-pairing [udid] [out]         export .mobiledevicepairing for on-device auto-refresh"
@@ -60,6 +64,7 @@ def main -> ()
           p = args[i + 1]
           abs_p = if p.starts_with "/" then p else "${env.current_dir ?? "."}/$p"
           env.set_var "GRAFT_SCREENSHOT" abs_p
+          env.set_var "BENUI_SCREENSHOT" abs_p
         i += 1
       "--background" ->
         env.set_var "GRAFT_BACKGROUND" "1"
@@ -77,7 +82,7 @@ def main -> ()
         ()
     i += 1
   has_shot = (not (env.get "GRAFT_SCREENSHOT" ?? "").is_empty) or (not (env.get "BENUI_SCREENSHOT" ?? "").is_empty)
-  has_test = not (env.get "GRAFT_TEST" ?? "").is_empty
+  has_test = (not (env.get "GRAFT_TEST" ?? "").is_empty) or (not (env.get "UIPROBE_SCRIPT" ?? "").is_empty)
   if (not has_shot) and (not has_test)
     if not (env.get "GRAFT_BACKGROUND" ?? "").is_empty
       fd = net.unix_connect controller.socket_path.to_string_lossy 200
@@ -96,7 +101,22 @@ def main -> ()
     v = json.parse t
     if (v.get "appearance").is_object
       env.set_var "GRAFT_HEARTH" (v.get "appearance").stringify
-  bridge.graft_create_app
-  code = bridge.graft_run "qrc:/qt/qml/Graft/qml/Main.qml" ""
+
+  ui_controls_basic.init ()
+  bridge.register_graft ()
+  qml.qml_registry.register_all ()
+
+  win = ui_core.create "Main" (ui_core.root_ctx ()) -1
+  pump_timer = ui_core.create "Timer" (ui_core.root_ctx ()) win
+  ui_core.write_raw pump_timer "interval" (ui_js.num 250.0)
+  ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
+  ui_core.write_raw pump_timer "running" (ui_js.bool true)
+  _ = ui_core.connect pump_timer "triggered" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
+    bridge.pump ()
+    ui_js.Val.Undef
+  ) false
+  bridge.pump ()
+
+  code = ui_scene.run win
   if code != 0
     graft_core.exit_process (code as i64)

@@ -1,0 +1,41 @@
+{
+  "name": "graft",
+  "qt": {
+    "cmd": ["/run/current-system/sw/bin/graft"],
+    "env": {"QT_QUICK_BACKEND": "software"}
+  },
+  "ben": {
+    "cmd": ["~/.local/bin/graft"],
+    "env": {}
+  },
+  "env": {
+    "XDG_CONFIG_HOME": "{fresh}/cfg",
+    "XDG_DATA_HOME": "{fresh}/data",
+    "XDG_STATE_HOME": "{fresh}/state",
+    "XDG_RUNTIME_DIR": "{fresh}/run",
+    "GRAFT_TEST": "1"
+  },
+  "fresh": {"mkdir": ["cfg", "data", "state", "run"]},
+  "start_ms": 1000,
+  "settle_ms": 450,
+  "timeout_s": 60,
+  "seeds": [
+    ["key F1"],
+    ["key F1", "key Escape"]
+  ],
+  "skip_labels": [
+    "Sign In…",
+    "Sign In...",
+    "Sign In to Apple…",
+    "Sign In to Apple...",
+    "Add…",
+    "Add...",
+    "Open Logs…",
+    "Open Logs...",
+    "Logs…",
+    "Logs...",
+    "Logs"
+  ],
+  "max_pixel_pct": 10.0,
+  "out": ".uioracle"
+}

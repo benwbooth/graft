@@ -7,7 +7,6 @@ import libc
 import net
 import path
 import string
-import ui
 import lib as graft_core
 import tray
 from lib import Config
@@ -101,18 +100,16 @@ impl Graft
     upd_tx = self.updates
     engine = Engine.new fn (u) -> ()
       upd_tx.send u
-      ui.wake_ui
     snap = engine.snapshot
     snap_str = snap.stringify
     self.inner.state_json = snap_str
     self.inner.engine = Some engine
     is_test = not (env.get "GRAFT_TEST" ?? "").is_empty
-    if not is_test
+    if (not is_test) and listen_ipc
       live_p = live_state_path.to_string_lossy
       _ = fs.write_text live_p snap_str
-      if listen_ipc
-        _ = tray.start_ipc_server socket_path.to_string_lossy live_p self.ipc_cmds 0
-        engine.start
+      _ = tray.start_ipc_server socket_path.to_string_lossy live_p self.ipc_cmds 0
+      engine.start
     snap
 
   pub def update_live_file self snap_str:String -> ()
