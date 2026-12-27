@@ -277,9 +277,10 @@ pub def graft_run url:String import_path:String -> i32
     ## Drain IPC / tray commands
     mut should_quit = false
     while true
-      cmd_s = ctl.ipc_cmds.try_recv ?? ""
-      if cmd_s.is_empty
+      raw_cmd = ctl.ipc_cmds.try_recv ?? ""
+      if raw_cmd.is_empty
         break
+      cmd_s = if raw_cmd.starts_with "action:" then raw_cmd[7:] else raw_cmd
       if cmd_s == "quit"
         should_quit = true
         break
@@ -288,9 +289,9 @@ pub def graft_run url:String import_path:String -> i32
           if ui.window_open_app "graft" "graft" false
             win_open = true
             dirty = true
-      elif cmd_s == "install"
+      elif cmd_s == "install" or cmd_s == "install_all"
         _ = ctl.install_now ""
-      elif cmd_s == "signin"
+      elif cmd_s == "signin" or cmd_s == "sign_in"
         ctl.sign_in
     if should_quit
       break
