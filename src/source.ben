@@ -591,10 +591,37 @@ pub def export_xtool_p12 out_p12:String -> Result[String, String]
     Ok(_) -> Ok out_p12
     Err(e) -> Err "couldn't export xtool .p12 from $xtool_dir: $e"
 
+## Returns the Apple Team ID from `~/.config/xtool/data/` (e.g. `7H5623WC2Z`).
+pub def xtool_team_id -> String
+  xtool_dir = ((graft_core.home).join ".config/xtool/data").to_string_lossy
+  if let Ok(out) = process.run_sh "ls -1 ${xtool.shell_quote xtool_dir} 2>/dev/null"
+    for ln in out.split "\n"
+      name = ln.trim
+      if name.is_empty or (name.starts_with "XTL")
+        continue
+      full = "$xtool_dir/$name"
+      if (Path full).is_file
+        return name
+  ""
+
+## Checks whether LiveContainer's Preferences plist already has LCCertificateData.
+def _lc_has_cert afc:String udid:String lc_id:String -> bool
+  tmp_chk = "/tmp/graft-lc-chk-$udid.plist"
+  _ = fs.remove_file tmp_chk
+  _ = process.run_sh "${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --container ${xtool.shell_quote lc_id} get ${xtool.shell_quote "/Library/Preferences/$lc_id.plist"} ${xtool.shell_quote tmp_chk} 2>/dev/null || true"
+  if not (fs.path_exists tmp_chk)
+    return false
+  res = process.run_sh "python3 -c \"import plistlib,sys; d=plistlib.load(open(sys.argv[1],'rb')); sys.exit(0 if d.get('LCCertificateData') else 1)\" ${xtool.shell_quote tmp_chk}"
+  _ = fs.remove_file tmp_chk
+  match res
+    Ok(_) -> true
+    Err(_) -> false
+
 ## Ensures LiveContainer is installed on `udid` (downloading & installing it
-## automatically if missing) and pushes the phone's `.mobiledevicepairing` file
-## plus every packaged `.ipa` in `~/.local/state/graft/ipas/` straight into
-## `LiveContainer/Documents/` over USB.
+## automatically if missing, or cleanly reinstalling if it was opened before
+## its JIT-less cert was seeded so cfprefsd loads our pre-seeded cert on first
+## launch with zero user setup), then pushes the pairing file, `.p12` cert,
+## Preferences plist, and all non-native `.app` bundles into LiveContainer.
 pub def sync_livecontainer udid:String -> Result[i64, String]
   if udid.is_empty
     return Err "empty udid"
@@ -607,6 +634,14 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
       if a.ends_with ".com.kdt.livecontainer" or a == "com.kdt.livecontainer"
         lc_id = a
         break
+  ## If LiveContainer is installed but lacks LCCertificateData (e.g. cfprefsd
+  ## cached an empty plist before cert seeding), uninstall it so we can
+  ## reinstall cleanly and seed Preferences before first launch.
+  if (not lc_id.is_empty) and (not (_lc_has_cert afc udid lc_id))
+    cfg_u = Config.load
+    xtool_bin_u = if cfg_u.projects.is_empty then "xtool" else (xtool.xtool_command cfg_u.projects[0])
+    _ = process.run_sh "TERM=dumb $xtool_bin_u uninstall --udid ${xtool.shell_quote udid} --usb ${xtool.shell_quote lc_id}"
+    lc_id = ""
   if lc_id.is_empty
     ## Bootstrap LiveContainer.ipa automatically
     bdir = (graft_core.state_dir).join "bootstrap"
@@ -673,14 +708,16 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     _ = process.run_sh run_cmd
     _ = fs.remove_file batch_file
   ## Pre-seed LiveContainer's Preferences plist with LCCertificateData + password
-  ## + graft's AltStore source URL (takes effect automatically on fresh install
-  ## before cfprefsd caches it).
+  ## + LCCertificateTeamId + graft's AltStore source URL (takes effect
+  ## automatically on fresh install before cfprefsd caches it).
   if fs.path_exists tmp_p12
     adv_ip = detect_host_ip
     src_url = "http://$adv_ip:${DEFAULT_PORT}/source.json"
+    team_id = xtool_team_id
     mut seed_py = "import plistlib, datetime, sys, os\n"
     seed_py += "p12 = open(sys.argv[1], 'rb').read()\n"
     seed_py += "d = {'LCBundleIdChecked': True, 'LCCertificateData': p12, 'LCCertificatePassword': 'graft', 'LCCertificateUpdateDate': datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), 'LCAltStoreSourceURLs': [sys.argv[2]]}\n"
+    seed_py += "if sys.argv[4]: d['LCCertificateTeamId'] = sys.argv[4]\n"
     seed_py += "if os.path.exists(sys.argv[3]):\n"
     seed_py += "  try:\n"
     seed_py += "    cur = plistlib.load(open(sys.argv[3], 'rb'))\n"
@@ -692,7 +729,7 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     _ = fs.write_text seed_py_f seed_py
     _ = fs.remove_file pref_tmp
     _ = process.run_sh "${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --container ${xtool.shell_quote lc_id} get ${xtool.shell_quote "/Library/Preferences/$lc_id.plist"} ${xtool.shell_quote pref_tmp} 2>/dev/null || true"
-    _ = process.run_sh "python3 ${xtool.shell_quote seed_py_f} ${xtool.shell_quote tmp_p12} ${xtool.shell_quote src_url} ${xtool.shell_quote pref_tmp}"
+    _ = process.run_sh "python3 ${xtool.shell_quote seed_py_f} ${xtool.shell_quote tmp_p12} ${xtool.shell_quote src_url} ${xtool.shell_quote pref_tmp} ${xtool.shell_quote team_id}"
     _ = process.run_sh "printf 'put -f \"%s\" \"/Library/Preferences/%s.plist\"\\nquit\\n' ${xtool.shell_quote pref_tmp} ${xtool.shell_quote lc_id} | ${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --container ${xtool.shell_quote lc_id}"
     _ = fs.remove_file seed_py_f
     _ = fs.remove_file pref_tmp
