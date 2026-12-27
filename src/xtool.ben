@@ -172,6 +172,20 @@ pub def parse_line raw:String -> Option[Line]
   Some (Line.Text s)
 
 ## What a failed run's output says went wrong.
+def _condense_error msg:String -> String
+  mut s = msg.trim
+  u_idx = str_index_of s "underlying error: "
+  if u_idx >= 0
+    rest = s[(u_idx + 18):]
+    op_idx = str_index_of rest ", operationID:"
+    if op_idx > 0
+      s = "Anisette/Apple API error: ${rest[0:op_idx].trim}"
+    else
+      s = "Apple API error: ${rest.trim}"
+  if s.length > 180
+    s = "${s[0:177]}..."
+  "$s"
+
 pub def classify output:Array[String] asked:Option[String] -> Failure
   if let Some(q) = asked
     return Failure
@@ -192,7 +206,7 @@ pub def classify output:Array[String] asked:Option[String] -> Failure
   kind = if (lower.contains "xtool auth") or (lower.contains "not logged in") or (lower.contains "log in again") or (lower.contains "unauthorized") or (lower.contains "http 401") or (lower.contains "status 401") or (lower.contains "statuscode: 401") or (lower.contains "401 unauthorized") or (lower.contains "session has expired") then FailureKind.SignIn else (if (lower.contains "error: build failed") or ((lower.contains "compiling") and (lower.contains "error:")) then FailureKind.Build else (if (lower.contains "device is locked") or (lower.contains "passcode") or (lower.contains "no device") or (lower.contains "device not found") or (lower.contains "muxerror") or (lower.contains "disconnected") then FailureKind.Device else FailureKind.Other))
   Failure
     kind
-    message: last_error
+    message: _condense_error last_error
 
 def _first_newline_pos s:String -> i64
   n = s.length
@@ -212,7 +226,10 @@ pub def install project:Path configuration:String udid:String usb:bool on_line:f
   mut env_prefix = "TERM=dumb PWD=${shell_quote proj_str}"
   if let Some(kv) = usbmux.set_env_vars
     env_prefix += " ${kv.0}=${shell_quote kv.1}"
-  inner = "$env_prefix ${xtool_command project} dev run --configuration ${shell_quote configuration} $via_flag --udid ${shell_quote udid}"
+  ## Pick the first live Anisette mirror so xtool doesn't fail on transient
+  ## ani.sidestore.io HTTP 502s.
+  pick_ani = "XTL_OMNISETTE_URL=$(for u in https://ani.sidestore.zip https://ani.846969.xyz https://ani.sidestore.app https://ani.sidestore.io; do curl -fsS --max-time 3 \"$u/v3/client_info\" >/dev/null 2>&1 && { echo \"$u\"; break; }; done); export XTL_OMNISETTE_URL"
+  inner = "$pick_ani; $env_prefix ${xtool_command project} dev run --configuration ${shell_quote configuration} $via_flag --udid ${shell_quote udid}"
   sz = pty.pty_size 50 200
   child_res = pty.spawn_command "/bin/sh" ["-c", inner] sz proj_str
   if let Err(e) = child_res
@@ -697,6 +714,13 @@ test "failures"
   assert_eq (classify out3 None).kind FailureKind.Other
   out4: Array[String] = ["Error: HTTP 401 from developer services"]
   assert_eq (classify out4 None).kind FailureKind.SignIn
+  ## Regression: huge OpenAPI 502 error dumps must be condensed to a short 1-line summary
+  out5: Array[String] = ["Error: Client error - cause description: 'Middleware of type 'DeveloperAPIXcodeAuthMiddleware' threw an error.', underlying error: GET https://ani.sidestore.io/v3/client_info failed: HTTP 502, operationID: devices_createInstance, operationInput: Input(headers: very long dump...)"]
+  f5 = classify out5 None
+  assert_eq f5.kind FailureKind.Other
+  assert (f5.message.length <= 180)
+  assert (f5.message.contains "HTTP 502")
+  assert (not (f5.message.contains "operationInput"))
 
 test "git_internal_paths"
   assert_eq (git_internal (Path "/r/.git/HEAD")) (Some true)
