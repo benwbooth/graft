@@ -1354,6 +1354,21 @@ impl Engine
     elif not force
       if not cfg.automatic
         return ()
+      ## When LiveContainer is installed on this phone, only keep apps that are
+      ## already installed natively (e.g. avistream) at the top level; all other
+      ## projects are synced automatically into LiveContainer/Documents/Applications.
+      if let Ok(uapps) = phone.user_apps udid true
+        mut has_lc = false
+        mut has_native = false
+        bid_opt = xtool.bundle_id project
+        for ua in uapps
+          if ua == "com.kdt.livecontainer" or ua.ends_with ".com.kdt.livecontainer"
+            has_lc = true
+          if let Some(b) = bid_opt
+            if ua == b or ua.ends_with ".$b"
+              has_native = true
+        if has_lc and (not has_native)
+          return ()
       a = ph.app project
       build = (xtool.build_id project) ?? ""
       old = (now - a.installed_at) >= (cfg.refresh_after_hours * 3600)
