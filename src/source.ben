@@ -664,40 +664,22 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
       cleaned += 1
   Ok cleaned
 
-## Background thread that automatically packages changed projects (Acorn,
-## avistream) for the embedded HTTP source server and cleans leftover
-## LiveContainer/lara-f2 installs when a USB phone is plugged in.
+## Background thread that cleans any leftover LiveContainer/lara-f2 installs
+## when a USB phone is plugged in.
 pub def start_auto_sync_thread -> ()
   _ = spawn fn () -> ()
-    mut last_sig = ""
+    mut last_udid = ""
     while true
-      cfg = Config.load
-      mut sig = ""
-      for proj in cfg.projects
-        if not (cfg.enabled proj)
-          continue
-        bid = (xtool.build_id proj) ?? ""
-        sig += "${proj.to_string_lossy}=$bid;"
-        ## Auto-build/package if missing or out of date
-        needs_build = match load_ipa_info proj
-          None -> true
-          Some(info) -> (not bid.is_empty) and info.build_version != bid
-        if needs_build
-          match build_ipa proj cfg.configuration false
-            Ok(info) -> print "graft auto-sync: packaged ${info.name} (${info.bundle_id})"
-            Err(e) -> eprint "graft auto-sync: package ${graft_core.app_name proj} failed: $e"
       if let Ok(devs) = usbmux.list_devices
         for d in devs
-          if d.usb and (not d.udid.is_empty)
-            dev_sig = "${d.udid}:$sig"
-            if dev_sig != last_sig
-              match sync_livecontainer d.udid
-                Ok(n) ->
-                  if n > 0
-                    print "graft auto-sync: cleaned $n leftover helper app(s) on ${d.udid}"
-                  last_sig = dev_sig
-                Err(e) ->
-                  eprint "graft auto-sync: sync on ${d.udid} failed: $e"
+          if d.usb and (not d.udid.is_empty) and d.udid != last_udid
+            match sync_livecontainer d.udid
+              Ok(n) ->
+                if n > 0
+                  print "graft auto-sync: cleaned $n leftover helper app(s) on ${d.udid}"
+                last_udid = d.udid
+              Err(e) ->
+                eprint "graft auto-sync: sync on ${d.udid} failed: $e"
       process.sleep_ms 60000
 
 ## Spawns the HTTP source server inside the running `graft` app on a background
