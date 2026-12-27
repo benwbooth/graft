@@ -562,13 +562,15 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     lc_ipa = (bdir.join "LiveContainer.ipa").to_string_lossy
     if not (fs.path_exists lc_ipa)
       dl_cmd = "curl -sSLf 'https://github.com/LiveContainer/LiveContainer/releases/download/3.8.0/LiveContainer.ipa' -o ${xtool.shell_quote lc_ipa}"
-      if let Err(e) = process.run_sh dl_cmd
-        return Err "couldn't download LiveContainer.ipa: $e"
+      match process.run_sh dl_cmd
+        Ok(_) -> ()
+        Err(e) -> return Err "couldn't download LiveContainer.ipa: $e"
     cfg = Config.load
     xtool_bin = if cfg.projects.is_empty then "xtool" else (xtool.xtool_command cfg.projects[0])
     inst_cmd = "for srv in https://new.ani.sidestore.io https://ani.sidestore.io https://ani.846969.xyz; do XTL_OMNISETTE_URL=$srv TERM=dumb $xtool_bin install --udid ${xtool.shell_quote udid} --usb ${xtool.shell_quote lc_ipa} && exit 0; done; exit 1"
-    if let Err(e) = process.run_sh inst_cmd
-      return Err "couldn't install LiveContainer.ipa: $e"
+    match process.run_sh inst_cmd
+      Ok(_) -> ()
+      Err(e) -> return Err "couldn't install LiveContainer.ipa: $e"
     if let Ok(apps2) = phone.user_apps udid true
       for a in apps2
         if a.ends_with ".com.kdt.livecontainer" or a == "com.kdt.livecontainer"
