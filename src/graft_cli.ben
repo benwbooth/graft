@@ -15,7 +15,7 @@ from lib import Update
 from webclips import Gathered
 
 pub def is_cli_cmd cmd:String -> bool
-  cmd == "status" or cmd == "watch" or cmd == "install" or cmd == "webclips-profile" or cmd == "webclips-folder" or cmd == "build-ipa" or cmd == "serve" or cmd == "export-pairing" or cmd == "loopback-rules"
+  cmd == "status" or cmd == "watch" or cmd == "install" or cmd == "webclips-profile" or cmd == "webclips-folder" or cmd == "build-ipa" or cmd == "serve" or cmd == "export-pairing" or cmd == "loopback-rules" or cmd == "sync-phone"
 
 def _realpath_or_self p:String -> Path
   rp = fs.realpath p
@@ -236,6 +236,20 @@ pub def run args:Array[String] -> i32
       vpn = if args.length >= 3 then args[2] else ""
       print (source.loopback_rules lan vpn)
       0
+    "sync-phone" ->
+      mut udid = if args.length >= 2 then args[1].trim else ""
+      if udid.is_empty
+        saved = Saved.load None
+        phones = saved.sorted_phones
+        if not phones.is_empty
+          udid = phones[0].udid
+      match source.sync_livecontainer udid
+        Ok(n) ->
+          print "synced $n file(s) (pairing + IPAs) into LiveContainer/Documents on $udid"
+          0
+        Err(e) ->
+          eprint "sync-phone failed: $e"
+          1
     "watch" ->
       _run_watch_or_install false None
     "install" ->
