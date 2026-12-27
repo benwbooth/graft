@@ -8,6 +8,7 @@ import path
 import string
 import lib as graft_core
 import source
+import usbmux
 import webclips
 from lib import Engine
 from lib import Saved
@@ -239,10 +240,16 @@ pub def run args:Array[String] -> i32
     "sync-phone" ->
       mut udid = if args.length >= 2 then args[1].trim else ""
       if udid.is_empty
-        saved = Saved.load None
-        phones = saved.sorted_phones
-        if not phones.is_empty
-          udid = phones[0].udid
+        if let Ok(devs) = usbmux.list_devices
+          for d in devs
+            if d.usb and (not d.udid.is_empty)
+              udid = d.udid
+              break
+          if udid.is_empty and (not devs.is_empty)
+            udid = devs[0].udid
+      if udid.is_empty
+        eprint "sync-phone failed: no phone connected over USB (pass a UDID explicitly to target a specific device)"
+        return 1
       match source.sync_livecontainer udid
         Ok(n) ->
           print "synced $n file(s) (pairing + IPAs) into LiveContainer/Documents on $udid"
