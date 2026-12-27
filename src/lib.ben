@@ -643,13 +643,24 @@ impl Saved
   pub def save self -> ()
     _ = _write_atomic Saved.path self.to_json_str
 
-## Desktop notification over D-Bus (off the caller's thread).
+def _dbus_safe_utf8 s:String -> String
+  mut out = ""
+  mut i: i64 = 0
+  while i < s.length
+    b = str_byte_at s i
+    if (b >= 32 and b <= 126) or b == 10
+      out += s[i:(i + 1)]
+    i += 1
+  out
+
+## Desktop notification over D-Bus.
 pub def notify summary:String body:String urgent:bool -> ()
   if not (env.get "GRAFT_NO_NOTIFY" ?? "").is_empty
     return ()
   urg: i64 = if urgent then 2 else 1
-  _ = spawn fn () -> ()
-    _ = dbus.dbus_notify "graft" summary body urg
+  safe_sum = _dbus_safe_utf8 summary
+  safe_body = _dbus_safe_utf8 body
+  _ = dbus.dbus_notify "graft" safe_sum safe_body urg
 
 ## Shows `dir` in the file manager through D-Bus FileManager1 / OpenURI portal (zero xdg-open).
 pub def open_folder dir:Path -> ()
