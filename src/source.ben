@@ -718,7 +718,7 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     team_id = xtool_team_id
     mut seed_py = "import plistlib, datetime, sys, os\n"
     seed_py += "p12 = open(sys.argv[1], 'rb').read()\n"
-    seed_py += "d = {'LCBundleIdChecked': True, 'LCCertificateData': p12, 'LCCertificatePassword': 'graft', 'LCCertificateUpdateDate': datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), 'LCAltStoreSourceURLs': [sys.argv[2]]}\n"
+    seed_py += "d = {'LCBundleIdChecked': True, 'LCCertificateData': p12, 'LCCertificatePassword': 'graft', 'LCCertificateUpdateDate': datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), 'LCAltStoreSourceURLs': [sys.argv[2]], 'LCLaunchInMultitaskMode': True, 'LCLaunchMultitaskMaximized': True, 'LCSkipTerminatedScreen': True}\n"
     seed_py += "if sys.argv[4]: d['LCCertificateTeamId'] = sys.argv[4]\n"
     seed_py += "if os.path.exists(sys.argv[3]):\n"
     seed_py += "  try:\n"
