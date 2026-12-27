@@ -436,7 +436,17 @@ def _setup_html cfg:Config base_url:String serve_pairing:bool -> String
       links += "<li><a href=\"/pairing/$u.mobiledevicepairing\">$u.mobiledevicepairing</a></li>\n"
     if not links.is_empty
       pair_section = "<h2>Pairing Files</h2><ul>$links</ul>"
-  "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>graft — On-Device Sideloading</title><style>body{font-family:-apple-system,system-ui,sans-serif;background:#0e0f12;color:#f3f4f6;max-width:640px;margin:0 auto;padding:20px;line-height:1.5}a{color:#818cf8}code{background:#1f2937;padding:2px 6px;border-radius:4px;font-size:0.9em}.btn{display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;margin:6px 6px 6px 0;font-weight:600}ul{padding-left:20px}li{margin:8px 0}</style></head><body><h1>graft Source</h1><p>Source URL: <code>$src_url</code></p><p><a class=\"btn\" href=\"sidestore://source?url=$src_url\">Add to SideStore</a><a class=\"btn\" href=\"altstore://source?url=$src_url\">Add to AltStore</a><a class=\"btn\" href=\"/source.json\">View source.json</a></p><h2>Packaged Apps</h2><ul>$app_rows</ul>$pair_section<h2>Remove 3-App Limit &amp; PC Tether</h2><ul><li><strong>Bypass 3-app limit:</strong> Install <strong>LiveContainer</strong> (1 slot) and add these apps inside it, or use <strong>BariStore</strong> inside <code>a-Shell</code> (0 extra slots).</li><li><strong>PC-free 7-day auto-refresh:</strong> Use <strong>SideStore</strong>, <strong>BariStore</strong>, <strong>iLoaderX</strong>, or <strong>AltLoad</strong> with an Apple Shortcut automation to refresh every few days directly on your iPhone.</li><li><strong>Free your iOS VPN slot at home:</strong> Run <code>graft-cli loopback-rules</code> on your PC to get OpenWrt/nftables reflection rules (<code>ldprobe</code>).</li></ul></body></html>"
+  ## Also offer 1-tap LiveContainer JIT-less cert import via livecontainer://certificate
+  mut lc_cert_btn = ""
+  tmp_p12_web = "/tmp/graft-web-cert.p12"
+  if let Ok(_) = export_xtool_p12 tmp_p12_web
+    b64_cmd = "python3 -c \"import base64,urllib.parse; print(urllib.parse.quote(base64.b64encode(open('/tmp/graft-web-cert.p12','rb').read()).decode(), safe=''))\""
+    if let Ok(b64_out) = process.run_sh b64_cmd
+      b64 = b64_out.trim
+      if not b64.is_empty
+        lc_cert_btn = "<a class=\"btn\" href=\"livecontainer://certificate?cert=$b64&amp;password=graft\">1-Tap Setup LiveContainer Cert</a>"
+    _ = fs.remove_file tmp_p12_web
+  "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>graft — On-Device Sideloading</title><style>body{font-family:-apple-system,system-ui,sans-serif;background:#0e0f12;color:#f3f4f6;max-width:640px;margin:0 auto;padding:20px;line-height:1.5}a{color:#818cf8}code{background:#1f2937;padding:2px 6px;border-radius:4px;font-size:0.9em}.btn{display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;margin:6px 6px 6px 0;font-weight:600}ul{padding-left:20px}li{margin:8px 0}</style></head><body><h1>graft Source</h1><p>Source URL: <code>$src_url</code></p><p>$lc_cert_btn<a class=\"btn\" href=\"sidestore://source?url=$src_url\">Add to SideStore</a><a class=\"btn\" href=\"altstore://source?url=$src_url\">Add to AltStore</a><a class=\"btn\" href=\"/source.json\">View source.json</a></p><h2>Packaged Apps</h2><ul>$app_rows</ul>$pair_section<h2>Remove 3-App Limit &amp; PC Tether</h2><ul><li><strong>Bypass 3-app limit:</strong> Install <strong>LiveContainer</strong> (1 slot) and add these apps inside it, or use <strong>BariStore</strong> inside <code>a-Shell</code> (0 extra slots).</li><li><strong>PC-free 7-day auto-refresh:</strong> Use <strong>SideStore</strong>, <strong>BariStore</strong>, <strong>iLoaderX</strong>, or <strong>AltLoad</strong> with an Apple Shortcut automation to refresh every few days directly on your iPhone.</li><li><strong>Free your iOS VPN slot at home:</strong> Run <code>graft-cli loopback-rules</code> on your PC to get OpenWrt/nftables reflection rules (<code>ldprobe</code>).</li></ul></body></html>"
 
 def _handle_client cfg:Config fd:i64 fallback_host:String port:i64 serve_pairing:bool -> ()
   raw_bytes = libc.read_bytes fd 8192
@@ -652,6 +662,7 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     if let Some(app_bundle) = _find_app_bundle proj
       app_str = app_bundle.to_string_lossy
       app_base = fs.basename app_str
+      cmds += "rm -rf \"/Documents/Applications/$app_base\"\n"
       cmds += "put -rf \"$app_str\" \"/Documents/Applications/$app_base\"\n"
       pushed += 1
   if not cmds.is_empty
@@ -661,6 +672,30 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
     run_cmd = "${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --documents ${xtool.shell_quote lc_id} < ${xtool.shell_quote batch_file}"
     _ = process.run_sh run_cmd
     _ = fs.remove_file batch_file
+  ## Pre-seed LiveContainer's Preferences plist with LCCertificateData + password
+  ## + graft's AltStore source URL (takes effect automatically on fresh install
+  ## before cfprefsd caches it).
+  if fs.path_exists tmp_p12
+    adv_ip = detect_host_ip
+    src_url = "http://$adv_ip:${DEFAULT_PORT}/source.json"
+    mut seed_py = "import plistlib, datetime, sys, os\n"
+    seed_py += "p12 = open(sys.argv[1], 'rb').read()\n"
+    seed_py += "d = {'LCBundleIdChecked': True, 'LCCertificateData': p12, 'LCCertificatePassword': 'graft', 'LCCertificateUpdateDate': datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None), 'LCAltStoreSourceURLs': [sys.argv[2]]}\n"
+    seed_py += "if os.path.exists(sys.argv[3]):\n"
+    seed_py += "  try:\n"
+    seed_py += "    cur = plistlib.load(open(sys.argv[3], 'rb'))\n"
+    seed_py += "    cur.update(d); cur.pop('error', None); d = cur\n"
+    seed_py += "  except Exception: pass\n"
+    seed_py += "plistlib.dump(d, open(sys.argv[3], 'wb'), fmt=plistlib.FMT_BINARY)\n"
+    seed_py_f = "/tmp/graft-seed-lc.py"
+    pref_tmp = "/tmp/graft-lc-pref-$udid.plist"
+    _ = fs.write_text seed_py_f seed_py
+    _ = fs.remove_file pref_tmp
+    _ = process.run_sh "${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --container ${xtool.shell_quote lc_id} get ${xtool.shell_quote "/Library/Preferences/$lc_id.plist"} ${xtool.shell_quote pref_tmp} 2>/dev/null || true"
+    _ = process.run_sh "python3 ${xtool.shell_quote seed_py_f} ${xtool.shell_quote tmp_p12} ${xtool.shell_quote src_url} ${xtool.shell_quote pref_tmp}"
+    _ = process.run_sh "printf 'put -f \"%s\" \"/Library/Preferences/%s.plist\"\\nquit\\n' ${xtool.shell_quote pref_tmp} ${xtool.shell_quote lc_id} | ${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --container ${xtool.shell_quote lc_id}"
+    _ = fs.remove_file seed_py_f
+    _ = fs.remove_file pref_tmp
   _ = fs.remove_file tmp_pair
   _ = fs.remove_file tmp_p12
   Ok pushed
