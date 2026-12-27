@@ -11,24 +11,13 @@ II="${II:-$(ls /nix/store/*-ideviceinstaller-*/bin/ideviceinstaller 2>/dev/null 
 pass() { echo "[PASS] $*"; }
 fail() { echo "[FAIL] $*" >&2; exit 1; }
 
-echo "=== Pillar A: Repeatable Unit & Artifact Tests ==="
+echo "=== Pillar A: Repeatable Unit Tests ==="
 cd "$ROOT"
 for f in src/source.ben src/lib.ben src/phone.ben src/usbmux.ben src/webclips.ben src/wifi.ben src/xtool.ben; do
   echo "--- ben lang test $f ---"
   "$BEN" lang test "$f"
 done
 pass "All BenLang unit test modules passed"
-
-LARA_IPA="$HOME/.local/state/graft/bootstrap/lara-f2.ipa"
-[ -s "$LARA_IPA" ] || fail "Missing $LARA_IPA"
-python3 - "$LARA_IPA" <<'EOF'
-import zipfile, plistlib, sys
-with zipfile.ZipFile(sys.argv[1]) as z:
-    d = plistlib.loads(z.read("Payload/lara.app/Info.plist"))
-assert d.get("CFBundleIdentifier") == "com.example.calk1.lara", f"Unexpected lara bundle ID: {d.get('CFBundleIdentifier')}"
-print("lara-f2.ipa verified:", d.get("CFBundleDisplayName"), d.get("CFBundleShortVersionString"))
-EOF
-pass "lara-f2.ipa artifact verified"
 
 echo "=== Pillar B: Behavioral Checks (Daemon, HTTP :8787, Memory, USB Device) ==="
 PID=$(ps -eo pid,comm | awk '$2=="graft"{print $1; exit}')
@@ -49,7 +38,7 @@ python3 - "$SRC_JSON" <<'EOF'
 import json, sys
 d = json.load(open(sys.argv[1]))
 apps = [a.get("name") for a in d.get("apps", [])]
-assert "Acorn" in apps or "avistream" in apps, f"Unexpected source.json apps: {apps}"
+assert "Acorn" in apps and "avistream" in apps, f"Expected Acorn and avistream in source.json, got: {apps}"
 print("source.json apps:", apps)
 EOF
 rm -f "$SRC_JSON" "$SETUP_HTML"
@@ -83,18 +72,14 @@ import sys, plistlib
 apps = plistlib.load(open(sys.argv[1], "rb"))
 ids = [a.get("CFBundleIdentifier", "") for a in apps]
 assert not any(k.endswith(".com.kdt.livecontainer") for k in ids), "LiveContainer should be removed"
+assert not any(k.endswith(".com.example.calk1.lara") for k in ids), "lara-f2 should be removed"
 assert any(k.endswith(".com.benwbooth.avistream") for k in ids), "avistream not installed"
-assert any(k.endswith(".com.benwbooth.acorn") for k in ids), "Acorn fallback not installed"
-assert any(k.endswith(".com.example.calk1.lara") for k in ids), "lara-f2 not installed on supported iOS 27.0.1 device"
-print("Top-level sideloaded apps OK: Acorn + avistream + lara-f2 (LiveContainer removed)")
+assert any(k.endswith(".com.benwbooth.acorn") for k in ids), "Acorn not installed"
+print("Top-level sideloaded apps OK: Acorn + avistream only")
 EOF
       rm -f "$XML_OUT"
-      pass "iPhone top-level apps verified (Acorn + avistream + lara-f2, no LiveContainer)"
+      pass "iPhone top-level apps verified (Acorn + avistream only)"
     fi
-    LARA_ID="XTL-7H5623WC2Z.com.example.calk1.lara"
-    PROF_LS=$(printf 'ls /Library/Caches/offsets_profiles\nquit\n' | "$LIMD/afcclient" -u "$UDID" --container "$LARA_ID" 2>&1)
-    echo "$PROF_LS" | grep -q "iPhone18,3-24A446.signed.v4.json" || fail "Missing pre-seeded lara-f2 offsets profile on iPhone"
-    pass "lara-f2 signed offsets profile pre-seeded on iPhone"
   else
     echo "[SKIP] No USB iPhone connected; skipped on-device checks"
   fi

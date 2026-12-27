@@ -647,10 +647,8 @@ pub def fetch_lara_profile udid:String -> Option[(String, String, String)]
   else
     None
 
-## Automatically installs & seeds `lara-f2` on supported iOS 27.0–27.2.1 devices
-## (so the user can enable 3-App Bypass for standalone native apps) while
-## keeping Acorn as the automatic fallback on unsupported devices/builds.
-## Also removes any leftover LiveContainer installation to free its slot.
+## Removes any leftover LiveContainer or lara-f2 installations on `udid` so
+## free-tier slots stay clean for Acorn + avistream.
 pub def sync_livecontainer udid:String -> Result[i64, String]
   if udid.is_empty
     return Err "empty udid"
@@ -659,54 +657,16 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
   mut installed_apps: Array[String] = []
   if let Ok(apps) = phone.user_apps udid true
     installed_apps = apps
-  ## Remove leftover LiveContainer if present so slots go to Acorn + avistream + lara-f2.
+  mut cleaned: i64 = 0
   for a in installed_apps
-    if a == "com.kdt.livecontainer" or a.ends_with ".com.kdt.livecontainer"
+    if a == "com.kdt.livecontainer" or a.ends_with ".com.kdt.livecontainer" or a == "com.example.calk1.lara" or a.ends_with ".com.example.calk1.lara"
       _ = process.run_sh "TERM=dumb $xtool_bin uninstall --udid ${xtool.shell_quote udid} --usb ${xtool.shell_quote a}"
-  mut synced: i64 = 0
-  ## Check if this device + iOS build is supported by lara-f2.
-  match fetch_lara_profile udid
-    None ->
-      ## Unsupported device/iOS — Acorn fallback handles all apps automatically.
-      return Ok 0
-    Some(prof) ->
-      machine = prof.0
-      build = prof.1
-      prof_path = prof.2
-      mut lara_id = ""
-      for a in installed_apps
-        if a == "com.example.calk1.lara" or a.ends_with ".com.example.calk1.lara"
-          lara_id = a
-          break
-      if lara_id.is_empty
-        bdir = (graft_core.state_dir).join "bootstrap"
-        _ = fs.mkdir_p bdir.to_string_lossy
-        lara_ipa = (bdir.join "lara-f2.ipa").to_string_lossy
-        if not (fs.path_exists lara_ipa)
-          dl_cmd = "curl -fsSL 'https://github.com/Ping-2o/lara-f2/releases/latest/download/lara-f2.ipa' -o ${xtool.shell_quote lara_ipa}"
-          match process.run_sh dl_cmd
-            Ok(_) -> ()
-            Err(e) -> return Err "couldn't download lara-f2.ipa: $e"
-        inst_cmd = "for srv in https://ani.sidestore.zip https://ani.sidestore.io https://ani.846969.xyz https://ani.sidestore.app https://new.ani.sidestore.io; do timeout 45 env XTL_OMNISETTE_URL=\$srv TERM=dumb $xtool_bin install --udid ${xtool.shell_quote udid} --usb ${xtool.shell_quote lara_ipa} && exit 0; done; exit 1"
-        match process.run_sh inst_cmd
-          Ok(_) -> ()
-          Err(e) -> return Err "couldn't install lara-f2.ipa: $e"
-        if let Ok(apps2) = phone.user_apps udid true
-          for a in apps2
-            if a == "com.example.calk1.lara" or a.ends_with ".com.example.calk1.lara"
-              lara_id = a
-              break
-        synced += 1
-      ## Pre-seed signed offsets profile into lara-f2's cache so it works offline too.
-      if (not lara_id.is_empty)
-        if let Some(afc) = _find_afcclient
-          _ = process.run_sh "printf 'mkdir /Library/Caches\\nmkdir /Library/Caches/offsets_profiles\\nput -f \"%s\" \"/Library/Caches/offsets_profiles/%s-%s.signed.v4.json\"\\nquit\\n' ${xtool.shell_quote prof_path} ${xtool.shell_quote machine} ${xtool.shell_quote build} | ${xtool.shell_quote afc} -u ${xtool.shell_quote udid} --container ${xtool.shell_quote lara_id}"
-          synced += 1
-      Ok synced
+      cleaned += 1
+  Ok cleaned
 
-## Background thread that automatically packages changed projects and syncs
-## `lara-f2` (when supported by the connected iPhone's iOS build, falling back
-## to Acorn when unsupported) whenever a USB phone is plugged in.
+## Background thread that automatically packages changed projects (Acorn,
+## avistream) for the embedded HTTP source server and cleans leftover
+## LiveContainer/lara-f2 installs when a USB phone is plugged in.
 pub def start_auto_sync_thread -> ()
   _ = spawn fn () -> ()
     mut last_sig = ""
@@ -733,10 +693,11 @@ pub def start_auto_sync_thread -> ()
             if dev_sig != last_sig
               match sync_livecontainer d.udid
                 Ok(n) ->
-                  print "graft auto-sync: synced $n lara-f2 item(s) on ${d.udid}"
+                  if n > 0
+                    print "graft auto-sync: cleaned $n leftover helper app(s) on ${d.udid}"
                   last_sig = dev_sig
                 Err(e) ->
-                  eprint "graft auto-sync: lara-f2 sync on ${d.udid} failed: $e"
+                  eprint "graft auto-sync: sync on ${d.udid} failed: $e"
       process.sleep_ms 60000
 
 ## Spawns the HTTP source server inside the running `graft` app on a background
