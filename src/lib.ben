@@ -231,6 +231,14 @@ def _read_app_name project:Path -> String
         n = rest[(a + 8):b].trim
         if not n.is_empty
           return n
+  yml_path = (project.join "xtool.yml").to_string_lossy
+  if let Ok(yt) = fs.read_text yml_path
+    for raw_l in yt.split "\n"
+      l = raw_l.trim
+      if l.starts_with "product:"
+        p = l[8:].trim
+        if not p.is_empty
+          return p
   raw_ps = project.to_string_lossy
   mut base = ""
   for seg in raw_ps.split "/"

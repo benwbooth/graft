@@ -444,7 +444,7 @@ def _setup_html cfg:Config base_url:String serve_pairing:bool -> String
     if let Ok(b64_out) = process.run_sh b64_cmd
       b64 = b64_out.trim
       if not b64.is_empty
-        lc_cert_btn = "<a class=\"btn\" href=\"livecontainer://certificate?cert=$b64&amp;password=graft\">1-Tap Setup LiveContainer Cert</a>"
+        lc_cert_btn = "<a class=\"btn\" href=\"livecontainer://certificate?cert=$b64&amp;password=LCCertificatePassword\">1-Tap Setup LiveContainer Cert</a>"
     _ = fs.remove_file tmp_p12_web
   "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>graft — On-Device Sideloading</title><style>body{font-family:-apple-system,system-ui,sans-serif;background:#0e0f12;color:#f3f4f6;max-width:640px;margin:0 auto;padding:20px;line-height:1.5}a{color:#818cf8}code{background:#1f2937;padding:2px 6px;border-radius:4px;font-size:0.9em}.btn{display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;margin:6px 6px 6px 0;font-weight:600}ul{padding-left:20px}li{margin:8px 0}</style></head><body><h1>graft Source</h1><p>Source URL: <code>$src_url</code></p><p>$lc_cert_btn<a class=\"btn\" href=\"sidestore://source?url=$src_url\">Add to SideStore</a><a class=\"btn\" href=\"altstore://source?url=$src_url\">Add to AltStore</a><a class=\"btn\" href=\"/source.json\">View source.json</a></p><h2>Packaged Apps</h2><ul>$app_rows</ul>$pair_section<h2>Remove 3-App Limit &amp; PC Tether</h2><ul><li><strong>Bypass 3-app limit:</strong> Install <strong>LiveContainer</strong> (1 slot) and add these apps inside it, or use <strong>BariStore</strong> inside <code>a-Shell</code> (0 extra slots).</li><li><strong>PC-free 7-day auto-refresh:</strong> Use <strong>SideStore</strong>, <strong>BariStore</strong>, <strong>iLoaderX</strong>, or <strong>AltLoad</strong> with an Apple Shortcut automation to refresh every few days directly on your iPhone.</li><li><strong>Free your iOS VPN slot at home:</strong> Run <code>graft-cli loopback-rules</code> on your PC to get OpenWrt/nftables reflection rules (<code>ldprobe</code>).</li></ul></body></html>"
 
@@ -551,7 +551,7 @@ def _find_afcclient -> Option[String]
   None
 
 ## Exports the xtool Apple Development certificate + private key from
-## `~/.config/xtool/data/<TEAM_ID>` to a `.p12` file (password `graft`) so
+## `~/.config/xtool/data/<TEAM_ID>` to a `.p12` file (password `LCCertificatePassword`) so
 ## LiveContainer's JIT-less mode can codesign guest apps without SideStore.
 pub def export_xtool_p12 out_p12:String -> Result[String, String]
   xtool_dir = ((graft_core.home).join ".config/xtool/data").to_string_lossy
