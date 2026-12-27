@@ -18,20 +18,10 @@ pub def is_cli_cmd cmd:String -> bool
   cmd == "status" or cmd == "watch" or cmd == "install" or cmd == "webclips-profile" or cmd == "webclips-folder" or cmd == "build-ipa" or cmd == "serve" or cmd == "export-pairing" or cmd == "loopback-rules"
 
 def _realpath_or_self p:String -> Path
-  mut out = ""
-  unsafe
-    h = ffi.dlopen ""
-    fn_rp = ffi.dlsym h "realpath"
-    if fn_rp != 0
-      p_cs = ffi.cstr p
-      res = ffi.call2 fn_rp p_cs 0
-      ffi.free p_cs
-      if res != 0
-        out = ffi.read_cstr res
-        ffi.free res
-  if out.is_empty
+  rp = fs.realpath p
+  if rp.is_empty
     return Path p
-  Path out
+  Path rp
 
 ## The running graft's live state, through its `$XDG_RUNTIME_DIR/graft.sock`.
 pub def live_status -> Option[json.Json]
@@ -172,22 +162,22 @@ pub def run args:Array[String] -> i32
     "build-ipa" ->
       cfg = graft_core.Config.load
       mut rebuild = false
-      mut only_p: Option[Path] = None
+      mut only_str = ""
       mut bi: i64 = 1
       while bi < args.length
         a = args[bi]
         if a == "--rebuild" or a == "-r"
           rebuild = true
         elif not a.is_empty
-          only_p = Some (_realpath_or_self a)
+          only_str = a
         bi += 1
       mut targets: Array[Path] = []
-      match only_p
-        Some(p) -> targets.push p
-        None ->
-          for p in cfg.projects
-            if cfg.enabled p
-              targets.push p
+      if not only_str.is_empty
+        targets.push (Path only_str)
+      else
+        for p in cfg.projects
+          if cfg.enabled p
+            targets.push p
       if targets.is_empty
         eprint "no enabled projects in graft config"
         return 1
