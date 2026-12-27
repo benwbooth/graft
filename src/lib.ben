@@ -220,6 +220,7 @@ pub def project_only_on project:Path -> Option[Array[String]]
 static APP_NAMES_CACHE: Mutex[Dict[String, String]] = Mutex.new (Dict {})
 
 def _read_app_name project:Path -> String
+  mut found = ""
   info_path = (project.join "Info.plist").to_string_lossy
   if let Ok(t) = fs.read_text info_path
     idx = str_index_of t "<key>CFBundleDisplayName</key>"
@@ -230,7 +231,9 @@ def _read_app_name project:Path -> String
       if a >= 0 and b > (a + 8)
         n = rest[(a + 8):b].trim
         if not n.is_empty
-          return n
+          found = "$n"
+  if not found.is_empty
+    return found
   yml_path = (project.join "xtool.yml").to_string_lossy
   if let Ok(yt) = fs.read_text yml_path
     for raw_l in yt.split "\n"
@@ -238,7 +241,10 @@ def _read_app_name project:Path -> String
       if l.starts_with "product:"
         p = l[8:].trim
         if not p.is_empty
-          return p
+          found = "$p"
+          break
+  if not found.is_empty
+    return found
   raw_ps = project.to_string_lossy
   mut base = ""
   for seg in raw_ps.split "/"
