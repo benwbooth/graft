@@ -636,14 +636,9 @@ pub def sync_livecontainer udid:String -> Result[i64, String]
       if a.ends_with ".com.kdt.livecontainer" or a == "com.kdt.livecontainer"
         lc_id = a
         break
-  ## If LiveContainer is installed but lacks LCCertificateData (e.g. cfprefsd
-  ## cached an empty plist before cert seeding), uninstall it so we can
-  ## reinstall cleanly and seed Preferences before first launch.
-  if (not lc_id.is_empty) and (not (_lc_has_cert afc udid lc_id))
-    cfg_u = Config.load
-    xtool_bin_u = if cfg_u.projects.is_empty then "xtool" else (xtool.xtool_command cfg_u.projects[0])
-    _ = process.run_sh "TERM=dumb $xtool_bin_u uninstall --udid ${xtool.shell_quote udid} --usb ${xtool.shell_quote lc_id}"
-    lc_id = ""
+  ## Only install LiveContainer if it is not already present on the device.
+  ## Never uninstall an existing LiveContainer from background sync (transient
+  ## Anisette 502s could otherwise leave the phone without LiveContainer).
   if lc_id.is_empty
     ## Bootstrap LiveContainer.ipa automatically
     bdir = (graft_core.state_dir).join "bootstrap"
