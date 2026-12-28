@@ -82,7 +82,7 @@ def main -> ()
         ()
     i += 1
   has_shot = (not (env.get "GRAFT_SCREENSHOT" ?? "").is_empty) or (not (env.get "BENUI_SCREENSHOT" ?? "").is_empty)
-  has_test = (not (env.get "GRAFT_TEST" ?? "").is_empty) or (not (env.get "UIPROBE_SCRIPT" ?? "").is_empty)
+  has_test = (not (env.get "GRAFT_TEST" ?? "").is_empty) or (not (env.get "UIPROBE_SCRIPT" ?? "").is_empty) or (not (env.get "BEN_UI_PERF" ?? "").is_empty)
   if (not has_shot) and (not has_test)
     if not (env.get "GRAFT_BACKGROUND" ?? "").is_empty
       fd = net.unix_connect controller.socket_path.to_string_lossy 200
@@ -107,6 +107,8 @@ def main -> ()
   qml.qml_registry.register_all ()
 
   win = ui_core.create "Main" (ui_core.root_ctx ()) -1
+  if (env.get "GRAFT_BACKGROUND" ?? "").is_empty
+    ui_core.set_value win "visible" (ui_js.bool true)
   pump_timer = ui_core.create "Timer" (ui_core.root_ctx ()) win
   ui_core.write_raw pump_timer "interval" (ui_js.num 250.0)
   ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
