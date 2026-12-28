@@ -770,8 +770,8 @@ def _add_inotify_recursive ifd:i64 fn_addw:i64 root_dir:String inout wd_map:Dict
     return ()
   unsafe
     p_cs = ffi.cstr root_dir
-    ## IN_MODIFY(2) | IN_ATTRIB(4) | IN_CLOSE_WRITE(8) | IN_MOVED_FROM(64) | IN_MOVED_TO(128) | IN_CREATE(256) | IN_DELETE(512) = 982
-    wd = libc.c_i32 (ffi.call3 fn_addw ifd p_cs 982)
+    ## IN_MODIFY(2) | IN_ATTRIB(4) | IN_CLOSE_WRITE(8) | IN_MOVED_FROM(64) | IN_MOVED_TO(128) | IN_CREATE(256) | IN_DELETE(512) = 974
+    wd = libc.c_i32 (ffi.call3 fn_addw ifd p_cs 974)
     ffi.free p_cs
     if wd >= 0
       wd_map[wd] = root_dir
@@ -787,7 +787,7 @@ def _add_inotify_recursive ifd:i64 fn_addw:i64 root_dir:String inout wd_map:Dict
           ## Watch .git itself and .git/refs/heads for commits & branch switches without watching objects/
           unsafe
             g_cs = ffi.cstr sub
-            gwd = libc.c_i32 (ffi.call3 fn_addw ifd g_cs 982)
+            gwd = libc.c_i32 (ffi.call3 fn_addw ifd g_cs 974)
             ffi.free g_cs
             if gwd >= 0
               wd_map[gwd] = sub
@@ -1144,7 +1144,7 @@ impl Engine
           if (dir_to_projects.get ds).is_none
             unsafe
               p_cs = ffi.cstr ds
-              wd = libc.c_i32 (ffi.call3 fn_addw ifd p_cs 982)
+              wd = libc.c_i32 (ffi.call3 fn_addw ifd p_cs 974)
               ffi.free p_cs
               if wd >= 0
                 wd_to_dir[wd] = ds
