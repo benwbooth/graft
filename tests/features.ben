@@ -1,0 +1,505 @@
+## End-to-end feature test suite for graft (CLI + BenUI UIPROBE_SCRIPT).
+## Pure BenLang — zero Python!
+##
+## Runs completely isolated inside a temporary XDG directory with BEN_NO_CRASH_UI=1
+## and BEN_UI_PERF=1 so it never touches the user's real config, state, or running daemon.
+##
+## Build & run:
+##   ben lang build tests/features.ben -o /tmp/graft_features
+##   /tmp/graft_features
+
+import env
+import fs
+import json
+import process
+import string
+
+struct CmdResult
+  rc: i64
+  stdout: String
+  stderr: String
+
+struct Fixture
+  base: String
+  cfg_root: String
+  data_root: String
+  cache_root: String
+  state_root: String
+  run_root: String
+  crash_root: String
+  projects: Array[String]
+
+def fail_msg msg:String base:String -> ()
+  print "[FAIL] $msg"
+  if not base.is_empty
+    _ = fs.remove_tree base
+  process.exit 1
+
+def ok_msg msg:String -> ()
+  print "[PASS] $msg"
+
+def abs_f64 v:f64 -> f64
+  if v < 0.0
+    return -v
+  v
+
+def walk_collect_texts node:json.Json inout out:Array[String] -> ()
+  t_j = node.g "text"
+  if let Some(t) = t_j.as_str
+    if not t.is_empty
+      out.push t
+  for child in (node.arr "c")
+    walk_collect_texts child out
+
+def collect_texts dump:json.Json -> Array[String]
+  mut out: Array[String] = []
+  for win in dump.items
+    root = win.g "root"
+    if root.is_object
+      walk_collect_texts root out
+  out
+
+def walk_find_type node:json.Json node_type:String id_filter:String inout out:Array[json.Json] -> ()
+  t_match = (node.s "t") == node_type
+  id_match = id_filter.is_empty or (node.s "id") == id_filter
+  if t_match and id_match
+    out.push node
+  for child in (node.arr "c")
+    walk_find_type child node_type id_filter out
+
+def find_nodes dump:json.Json node_type:String id_filter:String = "" -> Array[json.Json]
+  mut out: Array[json.Json] = []
+  for win in dump.items
+    root = win.g "root"
+    if root.is_object
+      walk_find_type root node_type id_filter out
+  out
+
+def find_node_near dump:json.Json node_type:String target_x:f64 target_y:f64 -> Option[json.Json]
+  nodes = find_nodes dump node_type
+  mut best: Option[json.Json] = None
+  mut best_dist: f64 = 1000000000.0
+  for node in nodes
+    cx = (node.f "x") + (node.f "w") / 2.0
+    cy = (node.f "y") + (node.f "h") / 2.0
+    dist = (abs_f64 (cx - target_x)) + (abs_f64 (cy - target_y))
+    if dist < best_dist
+      best_dist = dist
+      best = Some node
+  best
+
+def seed_fixture base:String -> Fixture
+  cfg_root = "$base/cfg"
+  data_root = "$base/data"
+  cache_root = "$base/cache"
+  state_root = "$base/state"
+  run_root = "$base/run"
+  crash_root = "$base/crash"
+
+  for d in ["$cfg_root/graft", data_root, cache_root, "$state_root/graft", run_root, crash_root]
+    _ = fs.mkdir_p d
+
+  mut projects: Array[String] = []
+  mut i: i64 = 1
+  while i <= 6
+    proj = "$base/projects/App$i"
+    _ = fs.mkdir_p proj
+    _ = fs.write_text "$proj/xtool.yml" "product: DemoApp$i\n"
+    if i == 1
+      _ = fs.write_text "$proj/.graft-webclips" "Demo Web https://demo.example.com/app\nDocs Portal https://docs.example.com/guide\n"
+    projects.push proj
+    i += 1
+
+  mut proj_items: Array[String] = []
+  for p in projects
+    proj_items.push (json.quote p)
+
+  cfg_str = json.obj [
+    "\"projects\":${json.arr proj_items}",
+    "\"disabled\":[${json.quote projects[1]}]",
+    json.kv_int "refreshAfterHours" 20,
+    json.kv "configuration" "release",
+    json.kv_bool "automatic" true,
+    json.kv_int "remindHours" 36,
+    json.kv_bool "wifi" true,
+    "\"onlyOn\":{}",
+    json.kv_bool "webclips" true,
+    json.kv "webclipFolder" "Web Apps"
+  ]
+  _ = fs.write_text "$cfg_root/graft/config.json" cfg_str
+
+  now = time_unix_secs
+  app0_t1 = now - 3600
+  app2_t1 = now - 86400 * 6
+  app0_t2 = now - 7200
+
+  app0_p1 = json.obj [
+    json.kv_int "installedAt" app0_t1,
+    json.kv "installedBuild" "abc1234",
+    json.kv_int "lastAttempt" app0_t1,
+    json.kv "lastAttemptBuild" "abc1234",
+    json.kv "lastError" "",
+    json.kv "lastErrorKind" "",
+    json.kv_int "remindedAt" 0
+  ]
+  app2_p1 = json.obj [
+    json.kv_int "installedAt" app2_t1,
+    json.kv "installedBuild" "def5678",
+    json.kv_int "lastAttempt" app2_t1,
+    json.kv "lastAttemptBuild" "def5678",
+    json.kv "lastError" "",
+    json.kv "lastErrorKind" "",
+    json.kv_int "remindedAt" 0
+  ]
+  phone1 = json.obj [
+    json.kv "udid" "00008150-TESTPHONE0001",
+    json.kv "name" "Test iPhone",
+    "\"apps\":{${json.quote projects[0]}:$app0_p1,${json.quote projects[2]}:$app2_p1}",
+    json.kv_bool "wifiEnabled" true,
+    "\"off\":[]",
+    "\"webclipsOff\":[]",
+    json.kv "webclipsSent" "",
+    json.kv_bool "webclipsInstalled" false,
+    json.kv "webclipsGathered" ""
+  ]
+
+  app0_p2 = json.obj [
+    json.kv_int "installedAt" app0_t2,
+    json.kv "installedBuild" "abc1234",
+    json.kv_int "lastAttempt" app0_t2,
+    json.kv "lastAttemptBuild" "abc1234",
+    json.kv "lastError" "",
+    json.kv "lastErrorKind" "",
+    json.kv_int "remindedAt" 0
+  ]
+  phone2 = json.obj [
+    json.kv "udid" "00008150-TESTPHONE0002",
+    json.kv "name" "Second iPhone",
+    "\"apps\":{${json.quote projects[0]}:$app0_p2}",
+    json.kv_bool "wifiEnabled" false,
+    "\"off\":[]",
+    "\"webclipsOff\":[]",
+    json.kv "webclipsSent" "",
+    json.kv_bool "webclipsInstalled" false,
+    json.kv "webclipsGathered" ""
+  ]
+
+  state_str = "{\"phones\":{\"00008150-TESTPHONE0001\":$phone1,\"00008150-TESTPHONE0002\":$phone2}}"
+  _ = fs.write_text "$state_root/graft/state.json" state_str
+
+  Fixture
+    base
+    cfg_root
+    data_root
+    cache_root
+    state_root
+    run_root
+    crash_root
+    projects
+
+def build_cmd bin:String args:Array[String] fx:Fixture timeout_sec:i64 -> process.Command
+  mut c = process.Command.new "timeout"
+  _ = c.arg "$timeout_sec"
+  _ = c.arg bin
+  _ = c.args args
+  _ = c.env "XDG_CONFIG_HOME" fx.cfg_root
+  _ = c.env "XDG_DATA_HOME" fx.data_root
+  _ = c.env "XDG_CACHE_HOME" fx.cache_root
+  _ = c.env "XDG_STATE_HOME" fx.state_root
+  _ = c.env "XDG_RUNTIME_DIR" fx.run_root
+  _ = c.env "BEN_NO_CRASH_UI" "1"
+  _ = c.env "BEN_UI_PERF" "1"
+  _ = c.env "BEN_CRASH_DIR" fx.crash_root
+  _ = c.env "GRAFT_TEST" "1"
+  c
+
+def exec_cmd c:process.Command -> CmdResult
+  res = c.output
+  match res
+    Ok(o) ->
+      rc_val = (o.status.code ?? -1) as i64
+      CmdResult { rc: rc_val, stdout: o.stdout, stderr: o.stderr }
+    Err(e) ->
+      CmdResult { rc: -1, stdout: "", stderr: e }
+
+def run_cli bin:String args:Array[String] fx:Fixture -> CmdResult
+  c = build_cmd bin args fx 30
+  exec_cmd c
+
+def run_uiprobe bin:String script_lines:Array[String] fx:Fixture out_dir:String -> CmdResult
+  _ = fs.mkdir_p out_dir
+  script_path = "$out_dir/probe.txt"
+  _ = fs.write_text script_path ((script_lines.join "\n") + "\n")
+  mut c = build_cmd bin [] fx 45
+  _ = c.env "UIPROBE_SCRIPT" script_path
+  _ = c.env "UIPROBE_OUT" out_dir
+  exec_cmd c
+
+def load_dump dir:String name:String base:String -> json.Json
+  p = "$dir/$name.json"
+  raw = (fs.read_text p) ?? ""
+  if raw.is_empty
+    fail_msg "Missing or empty dump file: $p" base
+  j = json.parse raw
+  if not j.found
+    fail_msg "Failed to parse JSON dump: $p" base
+  j
+
+def page_content_y dump:json.Json base:String -> f64
+  pages = find_nodes dump "Flickable" "page"
+  if pages.is_empty
+    fail_msg "Flickable#page not found in dump" base
+  pages[0].f "contentY"
+
+def scrollbar_active dump:json.Json -> bool
+  for sb in (find_nodes dump "GScrollBar")
+    mut op: f64 = 1.0
+    if sb.has "op"
+      op = sb.f "op"
+    if op > 0.0 and (sb.f "h") > 0.0
+      return true
+  false
+
+def array_contains_str xs:Array[String] target:String -> bool
+  for x in xs
+    if x == target
+      return true
+  false
+
+def main -> ()
+  bin = env.get_env_or "GRAFT_BIN" "/home/ben/src/graft/out/graft"
+  if not (fs.path_exists bin)
+    fail_msg "graft binary not found at $bin" ""
+
+  td_res = fs.mkdtemp "graft-features-"
+  mut base = ""
+  match td_res
+    Ok(d) -> base = d
+    Err(e) -> fail_msg "mkdtemp failed: $e" ""
+
+  mut passed: i64 = 0
+  fx = seed_fixture base
+
+  ## 1. CLI --version
+  r1 = run_cli bin ["--version"] fx
+  if r1.rc != 0 or not (r1.stdout.contains "graft 0.1.0")
+    fail_msg "--version failed (rc=${r1.rc}): stdout=${r1.stdout} stderr=${r1.stderr}" base
+  ok_msg "CLI --version prints 'graft 0.1.0'"
+  passed += 1
+
+  ## 2. CLI --help
+  r2 = run_cli bin ["--help"] fx
+  for needle in [
+    "Keeps an xtool-built iOS app installed on your iPhone",
+    "graft               open the window",
+    "graft --background  tray icon only",
+    "Without the window: graft-cli status | watch | install"
+  ]
+    if r2.rc != 0 or not (r2.stdout.contains needle)
+      fail_msg "--help missing '$needle' (rc=${r2.rc}): ${r2.stdout}" base
+  ok_msg "CLI --help prints complete usage"
+  passed += 1
+
+  ## 3. CLI status
+  r3 = run_cli bin ["status"] fx
+  for needle in [
+    "project: DemoApp1 (${fx.projects[0]})",
+    "project: DemoApp2 (${fx.projects[1]}), switched off",
+    "project: DemoApp6 (${fx.projects[5]})",
+    "Test iPhone (00008150-TESTPHONE0001):",
+    "Second iPhone (00008150-TESTPHONE0002):",
+    "DemoApp1: installed",
+    "abc1234"
+  ]
+    if r3.rc != 0 or not (r3.stdout.contains needle)
+      fail_msg "status missing '$needle' (rc=${r3.rc}): ${r3.stdout}" base
+  ok_msg "CLI status reports populated projects, disabled state, and saved phones"
+  passed += 1
+
+  ## 4. CLI webclips-profile
+  mc_out = "$base/webclips.mobileconfig"
+  r4 = run_cli bin ["webclips-profile", mc_out] fx
+  if r4.rc != 0 or not (r4.stdout.contains "2 web apps") or not (fs.path_exists mc_out)
+    fail_msg "webclips-profile failed (rc=${r4.rc}): stdout=${r4.stdout} stderr=${r4.stderr}" base
+  mc_xml = (fs.read_text mc_out) ?? ""
+  for needle in [
+    "com.apple.webClip.managed",
+    "Demo Web",
+    "https://demo.example.com/app",
+    "Docs Portal",
+    "https://docs.example.com/guide"
+  ]
+    if not (mc_xml.contains needle)
+      fail_msg "webclips-profile XML missing '$needle'" base
+  ok_msg "CLI webclips-profile generates valid .mobileconfig plist from .graft-webclips"
+  passed += 1
+
+  ## 5. GUI discovery pass: populated project list + clickables
+  probe1_dir = "$base/probe1"
+  rp1 = run_uiprobe bin ["wait 600", "dump init", "clickables clicks", "quit"] fx probe1_dir
+  if rp1.rc != 0
+    fail_msg "GUI discovery pass exited ${rp1.rc}: ${rp1.stderr}" base
+
+  init_dump = load_dump probe1_dir "init" base
+  clicks = load_dump probe1_dir "clicks" base
+
+  if init_dump.length == 0 or ((init_dump.at 0).s "title") != "graft"
+    fail_msg "Unexpected window metadata in init.json" base
+
+  texts = collect_texts init_dump
+  joined = texts.join "\n"
+  for expected in [
+    "Test iPhone",
+    "Second iPhone",
+    "DemoApp1",
+    "DemoApp2 is switched off",
+    "DemoApp3",
+    "DemoApp4",
+    "DemoApp5",
+    "DemoApp6"
+  ]
+    if not (joined.contains expected)
+      fail_msg "Populated project list missing '$expected'" base
+  ok_msg "GUI renders populated project list (6 apps across 2 phones)"
+  passed += 1
+
+  ## Locate interactive controls dynamically from clickables
+  mut sw_found = false
+  mut sw_x: i64 = 0
+  mut sw_y: i64 = 0
+  mut help_found = false
+  mut help_x: i64 = 0
+  mut help_y: i64 = 0
+
+  for c in clicks.items
+    p = c.s "path"
+    lbl = c.s "label"
+    if (not sw_found) and (p.contains "GSwitch") and (lbl.contains "DemoApp1") and (lbl.contains "Test iPhone")
+      sw_found = true
+      sw_x = c.i "x"
+      sw_y = c.i "y"
+    if (not help_found) and lbl == "?"
+      help_found = true
+      help_x = c.i "x"
+      help_y = c.i "y"
+
+  if not sw_found
+    fail_msg "Could not find DemoApp1 GSwitch in clickables" base
+  if not help_found
+    fail_msg "Could not find Help '?' button in clickables" base
+
+  ## 6-9. Full interactive GUI session
+  probe2_dir = "$base/probe2"
+  script2: Array[String] = [
+    "wait 600",
+    "dump before_toggle",
+    "click $sw_x $sw_y",
+    "wait 350",
+    "dump after_toggle_off",
+    "wheel 280 380 -120",
+    "wait 100",
+    "wheel 280 380 -120",
+    "wait 120",
+    "dump after_wheel",
+    "wheel 280 380 -12.5",
+    "wait 40",
+    "wheel 280 380 -18.25",
+    "wait 40",
+    "wheel 280 380 -14.75",
+    "wait 80",
+    "dump after_trackpad",
+    "wheel 280 380 400",
+    "wait 150",
+    "dump after_scroll_up",
+    "click $help_x $help_y",
+    "wait 350",
+    "dump help_open",
+    "key Escape",
+    "wait 350",
+    "dump help_closed",
+    "press 200 18",
+    "wait 30",
+    "move 260 40",
+    "wait 30",
+    "release 260 40",
+    "wait 100",
+    "dump after_drag",
+    "quit"
+  ]
+  rp2 = run_uiprobe bin script2 fx probe2_dir
+  if rp2.rc != 0
+    fail_msg "Interactive UIPROBE session failed (rc=${rp2.rc}): ${rp2.stderr}" base
+
+  ## 6. Verify switch toggle + state.json persistence
+  d_before = load_dump probe2_dir "before_toggle" base
+  d_off = load_dump probe2_dir "after_toggle_off" base
+  sw_b_opt = find_node_near d_before "GSwitch" (sw_x as f64) (sw_y as f64)
+  sw_a_opt = find_node_near d_off "GSwitch" (sw_x as f64) (sw_y as f64)
+  if sw_b_opt.is_none or sw_a_opt.is_none
+    fail_msg "Could not locate toggled GSwitch in before/after dumps" base
+  sw_b = sw_b_opt.unwrap
+  sw_a = sw_a_opt.unwrap
+  b_chk = (sw_b.g "checked").as_bool
+  a_chk = (sw_a.g "checked").as_bool
+  if b_chk != (Some true) or a_chk != (Some false)
+    fail_msg "App switch did not toggle: before=${(sw_b.g "checked").raw} after=${(sw_a.g "checked").raw}" base
+
+  saved_raw = (fs.read_text "${fx.state_root}/graft/state.json") ?? ""
+  saved_state = json.parse saved_raw
+  phone_off_arr = ((saved_state.g "phones").g "00008150-TESTPHONE0001").arr "off"
+  mut persisted_off = false
+  for item in phone_off_arr
+    if item.to_str == fx.projects[0]
+      persisted_off = true
+  if not persisted_off
+    fail_msg "Toggled app not persisted to phone off list in state.json" base
+  ok_msg "GUI app switch toggles checked state (True -> False) and persists to state.json"
+  passed += 1
+
+  ## 7. Verify scrolling (discrete wheel + fractional trackpad + scrollbar active + scroll up)
+  y0 = page_content_y d_off base
+  d_wheel = load_dump probe2_dir "after_wheel" base
+  y_wheel = page_content_y d_wheel base
+  d_track = load_dump probe2_dir "after_trackpad" base
+  y_track = page_content_y d_track base
+  d_up = load_dump probe2_dir "after_scroll_up" base
+  y_up = page_content_y d_up base
+
+  if not (y_wheel > y0)
+    fail_msg "Discrete wheel scroll did not increase contentY: y0=$y0, y_wheel=$y_wheel" base
+  if not (y_track > y_wheel)
+    fail_msg "Fractional trackpad scroll did not advance contentY: y_wheel=$y_wheel, y_track=$y_track" base
+  if not (y_up < y_track)
+    fail_msg "Scroll up did not decrease contentY: y_track=$y_track, y_up=$y_up" base
+  if not ((scrollbar_active d_wheel) or (scrollbar_active d_track))
+    fail_msg "GScrollBar was not visible/active during scrolling" base
+  ok_msg "GUI scrolling verified (y0=$y0 -> wheel=$y_wheel -> trackpad=$y_track -> up=$y_up, scrollbar active)"
+  passed += 1
+
+  ## 8. Verify Help (?) sheet open & Escape close
+  d_help_open = load_dump probe2_dir "help_open" base
+  d_help_closed = load_dump probe2_dir "help_closed" base
+  open_texts = collect_texts d_help_open
+  closed_texts = collect_texts d_help_closed
+  mut help_only: Array[String] = []
+  for t in open_texts
+    if (not (array_contains_str closed_texts t)) and (not (array_contains_str help_only t))
+      help_only.push t
+  if help_only.is_empty
+    fail_msg "Help (?) sheet did not reveal any new help content when opened" base
+  ok_msg "GUI Help (?) sheet opens (${help_only.length} help text nodes) and closes on Escape"
+  passed += 1
+
+  ## 9. Verify titlebar drag & clean close
+  d_drag = load_dump probe2_dir "after_drag" base
+  if d_drag.length == 0 or ((d_drag.at 0).s "title") != "graft"
+    fail_msg "Window missing after titlebar drag" base
+  crash_files = fs.list_dir fx.crash_root
+  if not crash_files.is_empty
+    fail_msg "Unexpected crash dumps produced: ${crash_files.join ", "}" base
+  ok_msg "GUI titlebar drag handled cleanly and quit exited with code 0 (0 crashes)"
+  passed += 1
+
+  _ = fs.remove_tree base
+  print ""
+  print "ALL $passed/$passed GRAFT FEATURE TESTS PASSED"
