@@ -267,7 +267,7 @@ pub def run args:Array[String] -> i32
       0
 
 def _run_watch_or_install once:bool only:Option[Path] -> i32
-  ch: Channel[Update] = channel ()
+  ch: Channel[Update] = channel
   engine = Engine.new fn (u) -> ()
     ch.send u
   engine.start

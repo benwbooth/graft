@@ -17,7 +17,7 @@ from lib import Update
 
 static mut G_CTRLS: Array[Graft] = []
 static mut G_OBJS: Array[i64] = []
-static mut G_OBJ_TO_IDX: Dict[i64, i64] = Dict.new ()
+static mut G_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
 static mut G_TRAY_CHS: Array[Option[Channel[String]]] = []
 static mut G_REGISTERED: bool = false
 
@@ -73,7 +73,7 @@ def g_start r:ui_js.HostReq -> ui_js.Val
   ui_core.write_raw r.h "stateJson" (ui_js.str snap.stringify)
   if live
     icons_dir = (env.get "GRAFT_ICONS") ?? "/home/ben/src/graft/icons"
-    tray_upd_ch: Channel[String] = channel ()
+    tray_upd_ch: Channel[String] = channel
     _ = tray.start_sni_tray icons_dir "graft" G_CTRLS[idx].ipc_cmds tray_upd_ch
     _push_tray_state snap tray_upd_ch
     G_TRAY_CHS[idx] = Some tray_upd_ch
@@ -141,7 +141,7 @@ def g_set_icon_theme r:ui_js.HostReq -> ui_js.Val
       low == "dark" or low == "breeze-dark" or low == "true" or low == "1"
     _ -> ui_js.truthy arg0
   if ui_canvas.set_icon_theme_dark is_dark
-    ui_core.mark_dirty ()
+    ui_core.mark_dirty
   ui_js.Val.Undef
 
 def g_env r:ui_js.HostReq -> ui_js.Val
@@ -153,7 +153,7 @@ def g_grab_windows r:ui_js.HostReq -> ui_js.Val
   out_path = ui_js.to_str (ui_js.arg r.args 0)
   if out_path.is_empty
     return ui_js.Val.Undef
-  wins = ui_scene.visible_windows ()
+  wins = ui_scene.visible_windows
   mut w: i64 = -1
   if wins.length > 0
     w = wins[0]

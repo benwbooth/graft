@@ -19,21 +19,21 @@ import PushButton
 import Theme
 
 pub def register_all -> ()
-  GButton.register ()
-  GCombo.register ()
-  GField.register ()
-  GIcon.register ()
-  GLabel.register ()
-  GScrollBar.register ()
-  GSwitch.register ()
-  GTip.register ()
-  MacComboItem.register ()
-  MacComboPopup.register ()
-  MacMenuBackground.register ()
-  MacMenuIcon.register ()
-  MacMenuItem.register ()
-  MacMenuSeparator.register ()
-  MacMenuStyle.register ()
-  Main.register ()
-  PushButton.register ()
-  Theme.register ()
+  GButton.register
+  GCombo.register
+  GField.register
+  GIcon.register
+  GLabel.register
+  GScrollBar.register
+  GSwitch.register
+  GTip.register
+  MacComboItem.register
+  MacComboPopup.register
+  MacMenuBackground.register
+  MacMenuIcon.register
+  MacMenuItem.register
+  MacMenuSeparator.register
+  MacMenuStyle.register
+  Main.register
+  PushButton.register
+  Theme.register

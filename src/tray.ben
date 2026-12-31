@@ -318,7 +318,7 @@ pub struct TrayHandle
   task: Task[()]
 
 pub def start_sni_tray icons_dir:String summary_init:String cmd_tx:Channel[String] update_rx:Channel[String] -> TrayHandle
-  ready_ch: Channel[bool] = channel ()
+  ready_ch: Channel[bool] = channel
   t = spawn fn () -> ()
     syms = _load_dbus_syms
     if syms.lib == 0 or syms.bus_get == 0

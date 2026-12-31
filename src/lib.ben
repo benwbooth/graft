@@ -910,7 +910,7 @@ impl Engine
       self.log "netmuxd isn't installed, so graft only sees phones on USB"
       return ()
     bin = bin_opt.unwrap
-    ready_ch: Channel[String] = channel ()
+    ready_ch: Channel[String] = channel
     e = self
     _ = spawn fn () -> ()
       mut sent_ready = false

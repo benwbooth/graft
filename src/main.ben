@@ -102,22 +102,22 @@ def main -> ()
     if (v.get "appearance").is_object
       env.set_var "GRAFT_HEARTH" (v.get "appearance").stringify
 
-  ui_controls_basic.init ()
-  bridge.register_graft ()
-  ui.qml_registry.register_all ()
+  ui_controls_basic.init
+  bridge.register_graft
+  ui.qml_registry.register_all
 
-  win = ui_core.create "Main" (ui_core.root_ctx ()) -1
+  win = ui_core.create "Main" ui_core.root_ctx -1
   if (env.get "GRAFT_BACKGROUND" ?? "").is_empty
     ui_core.set_value win "visible" (ui_js.bool true)
-  pump_timer = ui_core.create "Timer" (ui_core.root_ctx ()) win
+  pump_timer = ui_core.create "Timer" ui_core.root_ctx win
   ui_core.write_raw pump_timer "interval" (ui_js.num 250.0)
   ui_core.write_raw pump_timer "repeat" (ui_js.bool true)
   ui_core.write_raw pump_timer "running" (ui_js.bool true)
   _ = ui_core.connect pump_timer "triggered" (fn (_a:Array[ui_js.Val]) -> ui_js.Val
-    bridge.pump ()
+    bridge.pump
     ui_js.Val.Undef
   ) false
-  bridge.pump ()
+  bridge.pump
 
   code = ui_scene.run win
   if code != 0
