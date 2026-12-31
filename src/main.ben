@@ -9,7 +9,7 @@ import bridge
 import controller
 import graft_cli
 import lib as graft_core
-import qml.qml_registry
+import ui.qml_registry
 import ui_controls_basic
 import ui_core
 import ui_js
@@ -104,7 +104,7 @@ def main -> ()
 
   ui_controls_basic.init ()
   bridge.register_graft ()
-  qml.qml_registry.register_all ()
+  ui.qml_registry.register_all ()
 
   win = ui_core.create "Main" (ui_core.root_ctx ()) -1
   if (env.get "GRAFT_BACKGROUND" ?? "").is_empty
