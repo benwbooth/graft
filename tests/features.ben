@@ -378,7 +378,7 @@ def main -> ()
       sw_found = true
       sw_x = c.i "x"
       sw_y = c.i "y"
-    if (not help_found) and lbl == "?"
+    if (not help_found) and lbl == "How graft works (F1)" and (p.contains "GButton")
       help_found = true
       help_x = c.i "x"
       help_y = c.i "y"
