@@ -1,1579 +1,1366 @@
+from ui_values import objectOrEmpty
+from ui_values import orDefault
 import ui_component as ui
 import ui_core
 import ui_items
-import ui_values as dataValue
+from ui_values import get, truthy, call_method, num, str, bool, mul, add
+from ui_values import sne, lnot, Value, rootScope, new_obj, obj_put, object, arg
+from ui_values import assign, lookup, invoke, undefined, div, gt, sub, lt
+from ui_values import color, get_idx, arr, Call, childScope, fun, seq, ge
+from ui_values import Object, set, throwing, catch_value, obj_get, neg, new_regexp
 
 
-pub def buildMain__Group_Group buildRequest:ui_core.BuildReq -> i64
+pub def buildMainGroup_Group buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view1
 
 def view1 -> ui.Entry
-  ui.Widget "Rectangle"
+  Rectangle
     ui.alias "rows" "col" "data"
     ui.defaultProperty "rows"
-    ui.Attached "Layout"
-      ui.flag "fillWidth" true
-    ui.live "implicitHeight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "col") "implicitHeight")
-    ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassRadius")
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      mut _q_t2 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "Theme") "dark")
-        _q_t2 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 1.0), (dataValue.num 0.05)])
-      else
-        _q_t2 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.035)])
-      _q_t2
-    ui.value "width" (dataValue.num 1.0) "border"
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "separator") "border"
-    ui.Widget "ColumnLayout"
-      ui.id "col"
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.num "spacing" 0.0
+    @attached Layout
+      fillWidth: true
+    implicitHeight: get (ui.lookup s "col") "implicitHeight"
+    radius: get (ui.lookup s "Theme") "glassRadius"
+    color:
+      value2 = if truthy (get (ui.lookup s "Theme") "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.05)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.035)])
+      value2
+    ui.value "width" (num 1.0) "border"
+    border.color: get (ui.lookup s "Theme") "separator"
+    ColumnLayout
+      @id col
+      anchors.left: get (ui.lookup s "parent") "left"
+      anchors.right: get (ui.lookup s "parent") "right"
+      spacing: 0.0
 
-pub def buildMain__Row__Row_ buildRequest:ui_core.BuildReq -> i64
+pub def buildMainRow_Row_ buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view2
 
 def view2 -> ui.Entry
-  ui.Widget "Item"
-    ui.id "row"
-    ui.property "title" "string" (dataValue.str "")
-    ui.property "detail" "string" (dataValue.str "")
-    ui.property "last" "bool" (dataValue.bool false)
+  Item
+    @id row
+    @property title: string = (str "")
+    @property detail: string = (str "")
+    @property last: bool = (bool false)
     ui.alias "control" "slot" "data"
     ui.defaultProperty "control"
-    ui.text "title" ""
-    ui.text "detail" ""
-    ui.flag "last" false
-    ui.Attached "Layout"
-      ui.flag "fillWidth" true
-    ui.live "implicitHeight" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 44.0) (dataValue.get (ui.lookup s "Theme") "pt"))]), (dataValue.add (dataValue.get (ui.lookup s "texts") "implicitHeight") (dataValue.num 20.0)), (dataValue.add (dataValue.get (ui.lookup s "slot") "implicitHeight") (dataValue.num 16.0))])
-    ui.Widget "ColumnLayout"
-      ui.id "texts"
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
-      ui.value "leftMargin" (dataValue.num 14.0) "anchors"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "slot") "left") "anchors"
-      ui.value "rightMargin" (dataValue.num 12.0) "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.num "spacing" 2.0
-      ui.Widget "GLabel"
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "row") "title")
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-      ui.Widget "GLabel"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "row") "detail") (dataValue.str ""))
-        ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "row") "detail")
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-        ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-    ui.Widget "Row"
-      ui.id "slot"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.value "rightMargin" (dataValue.num 12.0) "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.num "spacing" 6.0
-    ui.Widget "Rectangle"
-      ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "row") "last"))
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
-      ui.value "leftMargin" (dataValue.num 14.0) "anchors"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.value "rightMargin" (dataValue.num 14.0) "anchors"
-      ui.live "bottom" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "bottom") "anchors"
-      ui.explicit "height"
-      ui.num "height" 1.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "separator")
+    title: ""
+    detail: ""
+    last: false
+    @attached Layout
+      fillWidth: true
+    implicitHeight:
+      (call_method (ui.lookup s "Math") "max" [(call_method (ui.lookup s "Math") "round" [(mul (num 44.0) (get (ui.lookup s "Theme") "pt"))]), (add (get (ui.lookup s "texts") "implicitHeight") (num 20.0)), (add (get (ui.lookup s "slot") "implicitHeight") (num 16.0))])
+    ColumnLayout
+      @id texts
+      anchors.left: get (ui.lookup s "parent") "left"
+      ui.value "leftMargin" (num 14.0) "anchors"
+      anchors.right: get (ui.lookup s "slot") "left"
+      ui.value "rightMargin" (num 12.0) "anchors"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      spacing: 2.0
+      GLabel
+        text: get (ui.lookup s "row") "title"
+        @attached Layout
+          fillWidth: true
+      GLabel
+        visible: sne (get (ui.lookup s "row") "detail") (str "")
+        text: get (ui.lookup s "row") "detail"
+        @attached Layout
+          fillWidth: true
+        font.pixelSize: get (ui.lookup s "Theme") "small"
+        color: get (ui.lookup s "Theme") "fgSecondary"
+        wrapMode: get (ui.lookup s "Text") "WordWrap"
+        elide: get (ui.lookup s "Text") "ElideNone"
+    Row
+      @id slot
+      anchors.right: get (ui.lookup s "parent") "right"
+      ui.value "rightMargin" (num 12.0) "anchors"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      spacing: 6.0
+    Rectangle
+      visible: lnot (get (ui.lookup s "row") "last")
+      anchors.left: get (ui.lookup s "parent") "left"
+      ui.value "leftMargin" (num 14.0) "anchors"
+      anchors.right: get (ui.lookup s "parent") "right"
+      ui.value "rightMargin" (num 14.0) "anchors"
+      anchors.bottom: get (ui.lookup s "parent") "bottom"
+      height: 1.0
+      color: get (ui.lookup s "Theme") "separator"
 
-pub def buildMain__SectionTitle_SectionTitle buildRequest:ui_core.BuildReq -> i64
+pub def buildMainSectionTitle_SectionTitle buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view3
 
 def view3 -> ui.Entry
-  ui.Widget "GLabel"
-    ui.Attached "Layout"
-      ui.num "topMargin" 6.0
-    ui.Attached "Layout"
-      ui.num "leftMargin" 4.0
-    ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-    ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
+  GLabel
+    @attached Layout
+      topMargin: 6.0
+    @attached Layout
+      leftMargin: 4.0
+    font.pixelSize: get (ui.lookup s "Theme") "small"
+    font.weight: get (ui.lookup s "Font") "DemiBold"
+    color: get (ui.lookup s "Theme") "fgSecondary"
 
-pub def GLabel_font_features context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  _q_t10 = dataValue.new_obj
-  dataValue.obj_put _q_t10 "tnum" (dataValue.num 1.0)
-  (dataValue.object _q_t10)
+pub def GLabel_font_features context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  value10 = new_obj
+  obj_put value10 "tnum" (num 1.0)
+  (object value10)
 
-pub def buildMain__Stepper_Stepper buildRequest:ui_core.BuildReq -> i64
+pub def buildMainStepper_Stepper buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view4
 
 def view4 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "sp"
-    ui.property "value" "int" (dataValue.num 0.0)
-    ui.property "from" "int" (dataValue.num 0.0)
-    ui.property "to" "int" (dataValue.num 0.0)
-    ui.property "step" "int" (dataValue.num 0.0)
-    ui.property "unit" "string" (dataValue.str "")
-    ui.property "tip" "string" (dataValue.str "")
+  Rectangle
+    @id sp
+    @property value: int = (num 0.0)
+    @property from: int = (num 0.0)
+    @property to: int = (num 0.0)
+    @property step: int = (num 0.0)
+    @property unit: string = (str "")
+    @property tip: string = (str "")
     ui.signal "changed" ["v"]
     ui.method "set" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-      _ = (dataValue.assign context scopeObject locals "v" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.lookup context scopeObject locals "from"), (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "min" [(dataValue.lookup context scopeObject locals "to"), (dataValue.lookup context scopeObject locals "v")])]))
-      if dataValue.truthy (dataValue.sne (dataValue.lookup context scopeObject locals "v") (dataValue.lookup context scopeObject locals "value"))
-        _ = (dataValue.invoke context scopeObject locals "changed" [(dataValue.lookup context scopeObject locals "v")])
-      dataValue.undefined
-    ui.num "value" 0.0
-    ui.num "from" 1.0
-    ui.num "to" 100.0
-    ui.num "step" 1.0
-    ui.text "unit" ""
-    ui.text "tip" ""
-    ui.live "implicitWidth" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 132.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-    ui.live "implicitHeight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "controlHeight")
-    ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "height") (dataValue.num 2.0))
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "field")
-    ui.Widget "GButton"
-      ui.id "minus"
-      ui.live "left" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "left") "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.flag "capsule" true
-      ui.text "iconName" "filename-dash-amarok-symbolic|list-remove-symbolic"
-      ui.num "iconSize" 14.0
-      ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-        (dataValue.gt (dataValue.get (ui.lookup s "sp") "value") (dataValue.get (ui.lookup s "sp") "from"))
-      ui.text "tip" "Less"
+      locals = rootScope
+      obj_put locals "v" (arg arguments 0)
+      assign context scopeObject locals "v" (call_method (lookup context scopeObject locals "Math") "max" [(lookup context scopeObject locals "from"), (call_method (lookup context scopeObject locals "Math") "min" [(lookup context scopeObject locals "to"), (lookup context scopeObject locals "v")])])
+      if truthy (sne (lookup context scopeObject locals "v") (lookup context scopeObject locals "value"))
+        invoke context scopeObject locals "changed" [(lookup context scopeObject locals "v")]
+      undefined
+    value: 0.0
+    from: 1.0
+    to: 100.0
+    step: 1.0
+    unit: ""
+    tip: ""
+    implicitWidth:
+      (call_method (ui.lookup s "Math") "round" [(mul (num 132.0) (get (ui.lookup s "Theme") "pt"))])
+    implicitHeight: get (ui.lookup s "Theme") "controlHeight"
+    radius: div (ui.lookup s "height") (num 2.0)
+    color: get (ui.lookup s "Theme") "field"
+    GButton
+      @id minus
+      anchors.left: get (ui.lookup s "parent") "left"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      capsule: true
+      iconName: "filename-dash-amarok-symbolic|list-remove-symbolic"
+      iconSize: 14.0
+      enabled:
+        (gt (get (ui.lookup s "sp") "value") (get (ui.lookup s "sp") "from"))
+      tip: "Less"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "sp") "set" [(dataValue.sub (dataValue.get (dataValue.lookup context scopeObject locals "sp") "value") (dataValue.get (dataValue.lookup context scopeObject locals "sp") "step"))])
-        dataValue.undefined
-    ui.Widget "GLabel"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        mut _q_t9 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (ui.lookup s "sp") "unit")
-          _q_t9 = (dataValue.add (dataValue.str " ") (dataValue.get (ui.lookup s "sp") "unit"))
-        else
-          _q_t9 = (dataValue.str "")
-        (dataValue.add (dataValue.get (ui.lookup s "sp") "value") _q_t9)
+        locals = rootScope
+        call_method (lookup context scopeObject locals "sp") "set" [(sub (get (lookup context scopeObject locals "sp") "value") (get (lookup context scopeObject locals "sp") "step"))]
+        undefined
+    GLabel
+      anchors.centerIn: ui.lookup s "parent"
+      text:
+        value9 = if truthy (get (ui.lookup s "sp") "unit") then (add (str " ") (get (ui.lookup s "sp") "unit")) else (str "")
+        (add (get (ui.lookup s "sp") "value") value9)
       ui.bind "features" GLabel_font_features "font"
-    ui.Widget "GButton"
-      ui.live "right" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "right") "anchors"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.flag "capsule" true
-      ui.text "iconName" "list-add-symbolic"
-      ui.num "iconSize" 14.0
-      ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-        (dataValue.lt (dataValue.get (ui.lookup s "sp") "value") (dataValue.get (ui.lookup s "sp") "to"))
-      ui.text "tip" "More"
+    GButton
+      anchors.right: get (ui.lookup s "parent") "right"
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      capsule: true
+      iconName: "list-add-symbolic"
+      iconSize: 14.0
+      enabled:
+        (lt (get (ui.lookup s "sp") "value") (get (ui.lookup s "sp") "to"))
+      tip: "More"
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "sp") "set" [(dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "sp") "value") (dataValue.get (dataValue.lookup context scopeObject locals "sp") "step"))])
-        dataValue.undefined
-    ui.Widget "HoverHandler"
-      ui.id "spHover"
-    ui.Widget "GTip"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t12 = (dataValue.get (ui.lookup s "spHover") "hovered")
-        if dataValue.truthy _q_t12
-          _q_t12 = (dataValue.sne (dataValue.get (ui.lookup s "sp") "tip") (dataValue.str ""))
-        mut _q_t11 = _q_t12
-        if dataValue.truthy _q_t11
-          _q_t11 = (dataValue.lnot (dataValue.get (ui.lookup s "minus") "hovered"))
-        _q_t11
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "sp") "tip")
+        locals = rootScope
+        call_method (lookup context scopeObject locals "sp") "set" [(add (get (lookup context scopeObject locals "sp") "value") (get (lookup context scopeObject locals "sp") "step"))]
+        undefined
+    HoverHandler
+      @id spHover
+    GTip
+      visible:
+        mut value12 = (get (ui.lookup s "spHover") "hovered")
+        if truthy value12
+          value12 = (sne (get (ui.lookup s "sp") "tip") (str ""))
+        mut value11 = value12
+        if truthy value11
+          value11 = (lnot (get (ui.lookup s "minus") "hovered"))
+        value11
+      text: get (ui.lookup s "sp") "tip"
 
-pub def buildMain__Pill_Pill buildRequest:ui_core.BuildReq -> i64
+pub def buildMainPill_Pill buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view5
 
 def view5 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.id "pill"
-    ui.property "tone" "color" (dataValue.color 0)
-    ui.property "tip" "string" (dataValue.str "")
+  Rectangle
+    @id pill
+    @property tone: color = (color 0)
+    @property tip: string = (str "")
     ui.alias "text" "pillLabel" "text"
-    ui.live "tone" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-    ui.text "tip" ""
-    ui.live "implicitWidth" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "pillLabel") "implicitWidth") (dataValue.num 16.0))
-    ui.live "implicitHeight" fn (s:ui.Scope) -> ui.Value
-      (dataValue.add (dataValue.get (ui.lookup s "pillLabel") "implicitHeight") (dataValue.num 6.0))
-    ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.div (ui.lookup s "height") (dataValue.num 2.0))
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.get (ui.lookup s "tone") "r"), (dataValue.get (ui.lookup s "tone") "g"), (dataValue.get (ui.lookup s "tone") "b"), (dataValue.num 0.16)])
-    ui.Widget "HoverHandler"
-      ui.id "pillHover"
-    ui.Widget "GTip"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t14 = (dataValue.get (ui.lookup s "pillHover") "hovered")
-        if dataValue.truthy _q_t14
-          _q_t14 = (dataValue.sne (dataValue.get (ui.lookup s "pill") "tip") (dataValue.str ""))
-        _q_t14
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "pill") "tip")
-    ui.Widget "GLabel"
-      ui.id "pillLabel"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-      ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Medium") "font"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "tone")
+    tone: get (ui.lookup s "Theme") "fgSecondary"
+    tip: ""
+    implicitWidth:
+      (add (get (ui.lookup s "pillLabel") "implicitWidth") (num 16.0))
+    implicitHeight:
+      (add (get (ui.lookup s "pillLabel") "implicitHeight") (num 6.0))
+    radius: div (ui.lookup s "height") (num 2.0)
+    color:
+      (call_method (ui.lookup s "Qt") "rgba" [(get (ui.lookup s "tone") "r"), (get (ui.lookup s "tone") "g"), (get (ui.lookup s "tone") "b"), (num 0.16)])
+    HoverHandler
+      @id pillHover
+    GTip
+      visible:
+        mut value14 = (get (ui.lookup s "pillHover") "hovered")
+        if truthy value14
+          value14 = (sne (get (ui.lookup s "pill") "tip") (str ""))
+        value14
+      text: get (ui.lookup s "pill") "tip"
+    GLabel
+      @id pillLabel
+      anchors.centerIn: ui.lookup s "parent"
+      font.pixelSize: get (ui.lookup s "Theme") "small"
+      font.weight: get (ui.lookup s "Font") "Medium"
+      color: get (ui.lookup s "parent") "tone"
 
-pub def summary context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t15 = (dataValue.lookup context scopeObject locals "running")
-  if dataValue.truthy _q_t15
-    _q_t15 = (dataValue.get (dataValue.lookup context scopeObject locals "st") "removing")
-  if dataValue.truthy _q_t15
-    mut _q_t16 = (dataValue.get (dataValue.lookup context scopeObject locals "st") "runningApp")
-    if not (dataValue.truthy _q_t16)
-      _q_t16 = (dataValue.str "the app")
-    mut _q_t17 = dataValue.undefined
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "st") "queued")
-      _q_t17 = (dataValue.add (dataValue.add (dataValue.str " (") (dataValue.get (dataValue.lookup context scopeObject locals "st") "queued")) (dataValue.str " more waiting)"))
-    else
-      _q_t17 = (dataValue.str "")
-    return (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Removing ") _q_t16) (dataValue.str "…")) _q_t17)
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "running")
-    mut _q_t18 = (dataValue.get (dataValue.lookup context scopeObject locals "st") "runningApp")
-    if not (dataValue.truthy _q_t18)
-      _q_t18 = (dataValue.lookup context scopeObject locals "appName")
-    mut _q_t19 = (dataValue.get (dataValue.lookup context scopeObject locals "st") "stage")
-    if not (dataValue.truthy _q_t19)
-      _q_t19 = (dataValue.str "")
-    mut _q_t20 = dataValue.undefined
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "st") "percent")
-      _q_t20 = (dataValue.add (dataValue.add (dataValue.str " ") (dataValue.get (dataValue.lookup context scopeObject locals "st") "percent")) (dataValue.str "%"))
-    else
-      _q_t20 = (dataValue.str "")
-    mut _q_t21 = dataValue.undefined
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "st") "queued")
-      _q_t21 = (dataValue.add (dataValue.add (dataValue.str " (") (dataValue.get (dataValue.lookup context scopeObject locals "st") "queued")) (dataValue.str " more waiting)"))
-    else
-      _q_t21 = (dataValue.str "")
-    return (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Installing ") _q_t18) (dataValue.str "… ")) _q_t19) _q_t20) _q_t21)
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "phones") "length"))
-    return (dataValue.add (dataValue.str "Plug your iPhone in to install ") (dataValue.lookup context scopeObject locals "appName"))
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "apps") "length"))
-    return (dataValue.str "Add an xtool project in graft's settings")
-  if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "activeApps") "length"))
-    return (dataValue.str "Every app is switched off in Settings")
-  mut _q_t22 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "plugged") "length")
-    _q_t22 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "plugged") (dataValue.num 0.0))
-  else
-    _q_t22 = (dataValue.get_idx (dataValue.lookup context scopeObject locals "phones") (dataValue.num 0.0))
-  dataValue.obj_put locals "p" _q_t22
-  mut _q_t23 = (dataValue.get (dataValue.lookup context scopeObject locals "p") "apps")
-  if not (dataValue.truthy _q_t23)
-    _q_t23 = (dataValue.arr [])
-  onResult1 = fn (inputs1:dataValue.Call) -> dataValue.Value
-    callbackScope1 = dataValue.childScope locals
-    dataValue.obj_put callbackScope1 "a" (dataValue.arg inputs1.args 0)
-    (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject callbackScope1 "a") "enabled") (dataValue.bool false))
-  dataValue.obj_put locals "list" (dataValue.call_method _q_t23 "filter" [(dataValue.fun "" onResult1)])
-  onResult2 = fn (inputs2:dataValue.Call) -> dataValue.Value
-    callbackScope2 = dataValue.childScope locals
-    dataValue.obj_put callbackScope2 "a" (dataValue.arg inputs2.args 0)
-    (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject callbackScope2 "a") "lastErrorKind") (dataValue.str "signIn"))
-  if dataValue.truthy (dataValue.call_method (dataValue.lookup context scopeObject locals "list") "some" [(dataValue.fun "" onResult2)])
-    return (dataValue.add (dataValue.add (dataValue.str "Sign in to Apple again to keep ") (dataValue.lookup context scopeObject locals "appName")) (dataValue.str " installed"))
-  onResult3 = fn (inputs3:dataValue.Call) -> dataValue.Value
-    callbackScope3 = dataValue.childScope locals
-    dataValue.obj_put callbackScope3 "a" (dataValue.arg inputs3.args 0)
-    (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject callbackScope3 "a") "installedAt"))
-  dataValue.obj_put locals "missing" (dataValue.call_method (dataValue.lookup context scopeObject locals "list") "filter" [(dataValue.fun "" onResult3)])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "missing") "length")
-    mut _q_t24 = dataValue.undefined
-    if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "missing") "length") (dataValue.num 1.0))
-      _q_t24 = (dataValue.str " aren't")
-    else
-      _q_t24 = (dataValue.str " isn't")
-    onResult4 = fn (inputs4:dataValue.Call) -> dataValue.Value
-      callbackScope4 = dataValue.childScope locals
-      dataValue.obj_put callbackScope4 "a" (dataValue.arg inputs4.args 0)
-      (dataValue.get (dataValue.lookup context scopeObject callbackScope4 "a") "app")
-    return (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "missing") "map" [(dataValue.fun "" onResult4)]) "join" [(dataValue.str ", ")]) _q_t24) (dataValue.str " on ")) (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")) (dataValue.str " yet"))
-  onResult5 = fn (inputs5:dataValue.Call) -> dataValue.Value
-    callbackScope5 = dataValue.childScope locals
-    dataValue.obj_put callbackScope5 "a" (dataValue.arg inputs5.args 0)
-    (dataValue.get (dataValue.lookup context scopeObject callbackScope5 "a") "expired")
-  dataValue.obj_put locals "expired" (dataValue.call_method (dataValue.lookup context scopeObject locals "list") "filter" [(dataValue.fun "" onResult5)])
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "expired") "length")
-    onResult6 = fn (inputs6:dataValue.Call) -> dataValue.Value
-      callbackScope6 = dataValue.childScope locals
-      dataValue.obj_put callbackScope6 "a" (dataValue.arg inputs6.args 0)
-      (dataValue.get (dataValue.lookup context scopeObject callbackScope6 "a") "app")
-    return (dataValue.add (dataValue.add (dataValue.add (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "expired") "map" [(dataValue.fun "" onResult6)]) "join" [(dataValue.str ", ")]) (dataValue.str " expired on ")) (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")) (dataValue.str ". Plug it in"))
-  onResult7 = fn (inputs7:dataValue.Call) -> dataValue.Value
-    callbackScope7 = dataValue.childScope locals
-    dataValue.obj_put callbackScope7 "a" (dataValue.arg inputs7.args 0)
-    dataValue.obj_put callbackScope7 "b" (dataValue.arg inputs7.args 1)
-    (dataValue.sub (dataValue.get (dataValue.lookup context scopeObject callbackScope7 "a") "expiresAt") (dataValue.get (dataValue.lookup context scopeObject callbackScope7 "b") "expiresAt"))
-  dataValue.obj_put locals "first" (dataValue.get_idx (dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "list") "slice" []) "sort" [(dataValue.fun "" onResult7)]) (dataValue.num 0.0))
-  mut _q_t25 = dataValue.undefined
-  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.lookup context scopeObject locals "list") "length") (dataValue.num 1.0))
-    _q_t25 = (dataValue.add (dataValue.add (dataValue.str "Apps on ") (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")) (dataValue.str " work until "))
-  else
-    _q_t25 = (dataValue.add (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "first") "app") (dataValue.str " on ")) (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")) (dataValue.str " works until "))
-  return (dataValue.add _q_t25 (dataValue.get (dataValue.lookup context scopeObject locals "first") "expiresDate"))
-  dataValue.undefined
+pub def summary context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  mut value15 = (lookup context scopeObject locals "running")
+  if truthy value15
+    value15 = (get (lookup context scopeObject locals "st") "removing")
+  if truthy value15
+    value16 = orDefault (get (lookup context scopeObject locals "st") "runningApp") (str "the app")
+    value17 = if truthy (get (lookup context scopeObject locals "st") "queued") then (add (add (str " (") (get (lookup context scopeObject locals "st") "queued")) (str " more waiting)")) else (str "")
+    return (add (add (add (str "Removing ") value16) (str "…")) value17)
+  if truthy (lookup context scopeObject locals "running")
+    mut value18 = (get (lookup context scopeObject locals "st") "runningApp")
+    if not (truthy value18)
+      value18 = (lookup context scopeObject locals "appName")
+    value19 = orDefault (get (lookup context scopeObject locals "st") "stage") (str "")
+    value20 = if truthy (get (lookup context scopeObject locals "st") "percent") then (add (add (str " ") (get (lookup context scopeObject locals "st") "percent")) (str "%")) else (str "")
+    value21 = if truthy (get (lookup context scopeObject locals "st") "queued") then (add (add (str " (") (get (lookup context scopeObject locals "st") "queued")) (str " more waiting)")) else (str "")
+    return (add (add (add (add (add (str "Installing ") value18) (str "… ")) value19) value20) value21)
+  if truthy (lnot (get (lookup context scopeObject locals "phones") "length"))
+    return (add (str "Plug your iPhone in to install ") (lookup context scopeObject locals "appName"))
+  if truthy (lnot (get (lookup context scopeObject locals "apps") "length"))
+    return (str "Add an xtool project in graft's settings")
+  if truthy (lnot (get (lookup context scopeObject locals "activeApps") "length"))
+    return (str "Every app is switched off in Settings")
+  value22 = if truthy (get (lookup context scopeObject locals "plugged") "length") then (get_idx (lookup context scopeObject locals "plugged") (num 0.0)) else (get_idx (lookup context scopeObject locals "phones") (num 0.0))
+  obj_put locals "p" value22
+  mut value23 = (get (lookup context scopeObject locals "p") "apps")
+  if not (truthy value23)
+    value23 = (arr [])
+  onResult1 = fn (inputs1:Call) -> Value
+    callbackScope1 = childScope locals
+    obj_put callbackScope1 "a" (arg inputs1.args 0)
+    (sne (get (lookup context scopeObject callbackScope1 "a") "enabled") (bool false))
+  obj_put locals "list" (call_method value23 "filter" [(fun "" onResult1)])
+  onResult2 = fn (inputs2:Call) -> Value
+    callbackScope2 = childScope locals
+    obj_put callbackScope2 "a" (arg inputs2.args 0)
+    (seq (get (lookup context scopeObject callbackScope2 "a") "lastErrorKind") (str "signIn"))
+  if truthy (call_method (lookup context scopeObject locals "list") "some" [(fun "" onResult2)])
+    return (add (add (str "Sign in to Apple again to keep ") (lookup context scopeObject locals "appName")) (str " installed"))
+  onResult3 = fn (inputs3:Call) -> Value
+    callbackScope3 = childScope locals
+    obj_put callbackScope3 "a" (arg inputs3.args 0)
+    (lnot (get (lookup context scopeObject callbackScope3 "a") "installedAt"))
+  obj_put locals "missing" (call_method (lookup context scopeObject locals "list") "filter" [(fun "" onResult3)])
+  if truthy (get (lookup context scopeObject locals "missing") "length")
+    value24 = if truthy (gt (get (lookup context scopeObject locals "missing") "length") (num 1.0)) then (str " aren't") else (str " isn't")
+    onResult4 = fn (inputs4:Call) -> Value
+      callbackScope4 = childScope locals
+      obj_put callbackScope4 "a" (arg inputs4.args 0)
+      (get (lookup context scopeObject callbackScope4 "a") "app")
+    return (add (add (add (add (call_method (call_method (lookup context scopeObject locals "missing") "map" [(fun "" onResult4)]) "join" [(str ", ")]) value24) (str " on ")) (get (lookup context scopeObject locals "p") "name")) (str " yet"))
+  onResult5 = fn (inputs5:Call) -> Value
+    callbackScope5 = childScope locals
+    obj_put callbackScope5 "a" (arg inputs5.args 0)
+    (get (lookup context scopeObject callbackScope5 "a") "expired")
+  obj_put locals "expired" (call_method (lookup context scopeObject locals "list") "filter" [(fun "" onResult5)])
+  if truthy (get (lookup context scopeObject locals "expired") "length")
+    onResult6 = fn (inputs6:Call) -> Value
+      callbackScope6 = childScope locals
+      obj_put callbackScope6 "a" (arg inputs6.args 0)
+      (get (lookup context scopeObject callbackScope6 "a") "app")
+    return (add (add (add (call_method (call_method (lookup context scopeObject locals "expired") "map" [(fun "" onResult6)]) "join" [(str ", ")]) (str " expired on ")) (get (lookup context scopeObject locals "p") "name")) (str ". Plug it in"))
+  onResult7 = fn (inputs7:Call) -> Value
+    callbackScope7 = childScope locals
+    obj_put callbackScope7 "a" (arg inputs7.args 0)
+    obj_put callbackScope7 "b" (arg inputs7.args 1)
+    (sub (get (lookup context scopeObject callbackScope7 "a") "expiresAt") (get (lookup context scopeObject callbackScope7 "b") "expiresAt"))
+  obj_put locals "first" (get_idx (call_method (call_method (lookup context scopeObject locals "list") "slice" []) "sort" [(fun "" onResult7)]) (num 0.0))
+  value25 = if truthy (gt (get (lookup context scopeObject locals "list") "length") (num 1.0)) then (add (add (str "Apps on ") (get (lookup context scopeObject locals "p") "name")) (str " work until ")) else (add (add (add (get (lookup context scopeObject locals "first") "app") (str " on ")) (get (lookup context scopeObject locals "p") "name")) (str " works until "))
+  return (add value25 (get (lookup context scopeObject locals "first") "expiresDate"))
+  undefined
 
-pub def GLabel_value_text context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t37 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "removing")
-    _q_t37 = (dataValue.add (dataValue.add (dataValue.str "Removing ") (dataValue.get (dataValue.lookup context scopeObject locals "a") "app")) (dataValue.str "…"))
+pub def GLabel_value_text context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  mut value37 = undefined
+  if truthy (get (lookup context scopeObject locals "a") "removing")
+    value37 = (add (add (str "Removing ") (get (lookup context scopeObject locals "a") "app")) (str "…"))
   else
-    mut _q_t38 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "off")
-      _q_t38 = (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "a") "app") (dataValue.str " is switched off"))
+    mut value38 = undefined
+    if truthy (lookup context scopeObject locals "off")
+      value38 = (add (get (lookup context scopeObject locals "a") "app") (str " is switched off"))
     else
-      mut _q_t39 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "installing")
-        _q_t39 = (dataValue.add (dataValue.add (dataValue.str "Installing ") (dataValue.get (dataValue.lookup context scopeObject locals "a") "app")) (dataValue.str "…"))
+      mut value39 = undefined
+      if truthy (get (lookup context scopeObject locals "a") "installing")
+        value39 = (add (add (str "Installing ") (get (lookup context scopeObject locals "a") "app")) (str "…"))
       else
-        mut _q_t40 = dataValue.undefined
-        if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "a") "installedAt"))
-          _q_t40 = (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "a") "app") (dataValue.str " isn't installed yet"))
+        mut value40 = undefined
+        if truthy (lnot (get (lookup context scopeObject locals "a") "installedAt"))
+          value40 = (add (get (lookup context scopeObject locals "a") "app") (str " isn't installed yet"))
         else
-          mut _q_t41 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "expired")
-            _q_t41 = (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "a") "app") (dataValue.str " expired ")) (dataValue.get (dataValue.lookup context scopeObject locals "a") "expiresText"))
-          else
-            _q_t41 = (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "a") "app") (dataValue.str " works until ")) (dataValue.get (dataValue.lookup context scopeObject locals "a") "expiresDate"))
-          _q_t40 = _q_t41
-        _q_t39 = _q_t40
-      _q_t38 = _q_t39
-    _q_t37 = _q_t38
-  _q_t37
+          value41 = if truthy (get (lookup context scopeObject locals "a") "expired") then (add (add (get (lookup context scopeObject locals "a") "app") (str " expired ")) (get (lookup context scopeObject locals "a") "expiresText")) else (add (add (get (lookup context scopeObject locals "a") "app") (str " works until ")) (get (lookup context scopeObject locals "a") "expiresDate"))
+          value40 = value41
+        value39 = value40
+      value38 = value39
+    value37 = value38
+  value37
 
-pub def GLabel_value_text2 context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t58 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "removing")
-    _q_t58 = (dataValue.add (dataValue.add (dataValue.str "Taking it off ") (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")) (dataValue.str " · keep the phone plugged in"))
+pub def GLabel_value_text2 context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  mut value58 = undefined
+  if truthy (get (lookup context scopeObject locals "a") "removing")
+    value58 = (add (add (str "Taking it off ") (get (lookup context scopeObject locals "p") "name")) (str " · keep the phone plugged in"))
   else
-    mut _q_t59 = dataValue.undefined
-    if dataValue.truthy (dataValue.lookup context scopeObject locals "off")
-      mut _q_t60 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "queued")
-        _q_t60 = (dataValue.str "Removed after the job running now.")
+    mut value59 = undefined
+    if truthy (lookup context scopeObject locals "off")
+      mut value60 = undefined
+      if truthy (get (lookup context scopeObject locals "a") "queued")
+        value60 = (str "Removed after the job running now.")
       else
-        mut _q_t61 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "installedAt")
-          _q_t61 = (dataValue.add (dataValue.add (dataValue.str "Removed from ") (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")) (dataValue.str " when it's connected."))
+        mut value61 = undefined
+        if truthy (get (lookup context scopeObject locals "a") "installedAt")
+          value61 = (add (add (str "Removed from ") (get (lookup context scopeObject locals "p") "name")) (str " when it's connected."))
         else
-          mut _q_t62 = dataValue.undefined
-          if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.lookup context scopeObject locals "a") "globallyEnabled") (dataValue.bool false))
-            _q_t62 = (dataValue.add (dataValue.add (dataValue.str "Not on ") (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")) (dataValue.str ". Switch it on in Settings to install it."))
-          else
-            _q_t62 = (dataValue.add (dataValue.add (dataValue.str "Switched off for ") (dataValue.get (dataValue.lookup context scopeObject locals "p") "name")) (dataValue.str "."))
-          _q_t61 = _q_t62
-        _q_t60 = _q_t61
-      _q_t59 = _q_t60
+          value62 = if truthy (seq (get (lookup context scopeObject locals "a") "globallyEnabled") (bool false)) then (add (add (str "Not on ") (get (lookup context scopeObject locals "p") "name")) (str ". Switch it on in Settings to install it.")) else (add (add (str "Switched off for ") (get (lookup context scopeObject locals "p") "name")) (str "."))
+          value61 = value62
+        value60 = value61
+      value59 = value60
     else
-      mut _q_t63 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "installing")
-        mut _q_t64 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "win") "st") "stage")
-        if not (dataValue.truthy _q_t64)
-          _q_t64 = (dataValue.str "Starting")
-        mut _q_t65 = dataValue.undefined
-        if dataValue.truthy (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "win") "st") "percent")
-          _q_t65 = (dataValue.add (dataValue.add (dataValue.str " · ") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "win") "st") "percent")) (dataValue.str "%"))
-        else
-          _q_t65 = (dataValue.str "")
-        _q_t63 = (dataValue.add (dataValue.add _q_t64 _q_t65) (dataValue.str " · keep the phone plugged in"))
+      mut value63 = undefined
+      if truthy (get (lookup context scopeObject locals "a") "installing")
+        value64 = orDefault (get (get (lookup context scopeObject locals "win") "st") "stage") (str "Starting")
+        value65 = if truthy (get (get (lookup context scopeObject locals "win") "st") "percent") then (add (add (str " · ") (get (get (lookup context scopeObject locals "win") "st") "percent")) (str "%")) else (str "")
+        value63 = (add (add value64 value65) (str " · keep the phone plugged in"))
       else
-        mut _q_t66 = dataValue.undefined
-        if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "a") "installedAt"))
-          mut _q_t67 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "queued")
-            _q_t67 = (dataValue.str "Installs after the one running now.")
+        mut value66 = undefined
+        if truthy (lnot (get (lookup context scopeObject locals "a") "installedAt"))
+          mut value67 = undefined
+          if truthy (get (lookup context scopeObject locals "a") "queued")
+            value67 = (str "Installs after the one running now.")
           else
-            mut _q_t68 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "p") "attached")
-              _q_t68 = (dataValue.str "Choose Install, or wait: graft installs by itself.")
-            else
-              _q_t68 = (dataValue.str "Plug it in to install.")
-            _q_t67 = _q_t68
-          _q_t66 = _q_t67
+            value68 = if truthy (get (lookup context scopeObject locals "p") "attached") then (str "Choose Install, or wait: graft installs by itself.") else (str "Plug it in to install.")
+            value67 = value68
+          value66 = value67
         else
-          mut _q_t69 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "expired")
-            _q_t69 = (dataValue.str "Plug it in to reinstall. ")
+          value69 = if truthy (get (lookup context scopeObject locals "a") "expired") then (str "Plug it in to reinstall. ") else (add (add (call_method (call_method (get (lookup context scopeObject locals "a") "expiresText") "charAt" [(num 0.0)]) "toUpperCase" []) (call_method (get (lookup context scopeObject locals "a") "expiresText") "slice" [(num 1.0)])) (str " · "))
+          mut value70 = undefined
+          if truthy (lnot (get (lookup context scopeObject locals "a") "buildId"))
+            value70 = (str "")
           else
-            _q_t69 = (dataValue.add (dataValue.add (dataValue.call_method (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "a") "expiresText") "charAt" [(dataValue.num 0.0)]) "toUpperCase" []) (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "a") "expiresText") "slice" [(dataValue.num 1.0)])) (dataValue.str " · "))
-          mut _q_t70 = dataValue.undefined
-          if dataValue.truthy (dataValue.lnot (dataValue.get (dataValue.lookup context scopeObject locals "a") "buildId"))
-            _q_t70 = (dataValue.str "")
-          else
-            mut _q_t71 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "upToDate")
-              _q_t71 = (dataValue.str " · up to date")
-            else
-              _q_t71 = (dataValue.str " · the project has changed since")
-            _q_t70 = _q_t71
-          mut _q_t72 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "a") "queued")
-            _q_t72 = (dataValue.str " · install waiting")
-          else
-            _q_t72 = (dataValue.str "")
-          _q_t66 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add _q_t69 (dataValue.str "installed ")) (dataValue.get (dataValue.lookup context scopeObject locals "a") "installedText")) _q_t70) _q_t72)
-        _q_t63 = _q_t66
-      _q_t59 = _q_t63
-    _q_t58 = _q_t59
-  _q_t58
+            value71 = if truthy (get (lookup context scopeObject locals "a") "upToDate") then (str " · up to date") else (str " · the project has changed since")
+            value70 = value71
+          value72 = if truthy (get (lookup context scopeObject locals "a") "queued") then (str " · install waiting") else (str "")
+          value66 = (add (add (add (add value69 (str "installed ")) (get (lookup context scopeObject locals "a") "installedText")) value70) value72)
+        value63 = value66
+      value59 = value63
+    value58 = value59
+  value58
 
 pub def buildColumnLayout_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view6
 
 def view6 -> ui.Entry
-  ui.Widget "ColumnLayout"
-    ui.id "appRow"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.readonly "a" "var" (dataValue.undefined)
-    ui.readonly "soon" "bool" (dataValue.bool false)
-    ui.readonly "tone" "color" (dataValue.color 0)
-    ui.readonly "info" "var" (dataValue.undefined)
-    ui.readonly "off" "bool" (dataValue.bool false)
-    ui.live "a" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "modelData")
-    ui.live "soon" fn (s:ui.Scope) -> ui.Value
-      mut _q_t28 = (dataValue.ge (dataValue.get (ui.lookup s "a") "hoursLeft") (dataValue.num 0.0))
-      if dataValue.truthy _q_t28
-        _q_t28 = (dataValue.lt (dataValue.get (ui.lookup s "a") "hoursLeft") (dataValue.get (ui.lookup s "win") "remindHours"))
-      _q_t28
-    ui.live "tone" fn (s:ui.Scope) -> ui.Value
-      mut _q_t29 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (ui.lookup s "a") "expired")
-        _q_t29 = (dataValue.get (ui.lookup s "Theme") "danger")
+  ColumnLayout
+    @id appRow
+    @property modelData: var = (undefined)
+    @readonly a: var = (undefined)
+    @readonly soon: bool = (bool false)
+    @readonly tone: color = (color 0)
+    @readonly info: var = (undefined)
+    @readonly off: bool = (bool false)
+    a: ui.lookup s "modelData"
+    soon:
+      mut value28 = (ge (get (ui.lookup s "a") "hoursLeft") (num 0.0))
+      if truthy value28
+        value28 = (lt (get (ui.lookup s "a") "hoursLeft") (get (ui.lookup s "win") "remindHours"))
+      value28
+    tone:
+      mut value29 = undefined
+      if truthy (get (ui.lookup s "a") "expired")
+        value29 = (get (ui.lookup s "Theme") "danger")
       else
-        mut _q_t30 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "soon")
-          _q_t30 = (dataValue.get (ui.lookup s "win") "caution")
+        mut value30 = undefined
+        if truthy (ui.lookup s "soon")
+          value30 = (get (ui.lookup s "win") "caution")
         else
-          mut _q_t31 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "Theme") "dark")
-            _q_t31 = (dataValue.get (ui.lookup s "Theme") "good")
-          else
-            _q_t31 = (dataValue.str "#248a3d")
-          _q_t30 = _q_t31
-        _q_t29 = _q_t30
-      _q_t29
+          value31 = if truthy (get (ui.lookup s "Theme") "dark") then (get (ui.lookup s "Theme") "good") else (str "#248a3d")
+          value30 = value31
+        value29 = value30
+      value29
     ui.bind "info" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t32 = (dataValue.call_method (dataValue.get (dataValue.lookup context scopeObject locals "win") "apps") "find" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.seq (dataValue.get (dataValue.arg invocation.args 0) "project") (dataValue.get (dataValue.lookup context scopeObject locals "a") "project"))))])
-      if not (dataValue.truthy _q_t32)
-        _q_t33 = dataValue.new_obj
-        _q_t32 = (dataValue.object _q_t33)
-      _q_t32
-    ui.live "off" (fn (s:ui.Scope) -> ui.Value = dataValue.seq (dataValue.get (ui.lookup s "a") "enabled") (dataValue.bool false))
-    ui.Attached "Layout"
-      ui.flag "fillWidth" true
-    ui.num "spacing" 6.0
-    ui.Widget "RowLayout"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.num "spacing" 8.0
-      ui.Widget "GLabel"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
+      locals = rootScope
+      value32 = objectOrEmpty (call_method (get (lookup context scopeObject locals "win") "apps") "find" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "project") (get (lookup context scopeObject locals "a") "project"))))])
+      value32
+    off: seq (get (ui.lookup s "a") "enabled") (bool false)
+    @attached Layout
+      fillWidth: true
+    spacing: 6.0
+    RowLayout
+      @attached Layout
+        fillWidth: true
+      spacing: 8.0
+      GLabel
+        @attached Layout
+          fillWidth: true
         ui.bind "text" GLabel_value_text
-        ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Medium") "font"
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t42 = (dataValue.get (ui.lookup s "a") "installing")
-          if not (dataValue.truthy _q_t42)
-            _q_t42 = (dataValue.get (ui.lookup s "a") "removing")
-          mut _q_t43 = dataValue.undefined
-          if dataValue.truthy _q_t42
-            _q_t43 = (dataValue.get (ui.lookup s "Theme") "fg")
+        font.weight: get (ui.lookup s "Font") "Medium"
+        color:
+          mut value42 = (get (ui.lookup s "a") "installing")
+          if not (truthy value42)
+            value42 = (get (ui.lookup s "a") "removing")
+          mut value43 = undefined
+          if truthy value42
+            value43 = (get (ui.lookup s "Theme") "fg")
           else
-            mut _q_t44 = dataValue.undefined
-            if dataValue.truthy (ui.lookup s "off")
-              _q_t44 = (dataValue.get (ui.lookup s "Theme") "fgSecondary")
+            mut value44 = undefined
+            if truthy (ui.lookup s "off")
+              value44 = (get (ui.lookup s "Theme") "fgSecondary")
             else
-              mut _q_t45 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "a") "installedAt")
-                _q_t45 = (dataValue.get (ui.lookup s "appRow") "tone")
-              else
-                _q_t45 = (dataValue.get (ui.lookup s "Theme") "fgSecondary")
-              _q_t44 = _q_t45
-            _q_t43 = _q_t44
-          _q_t43
-      ui.Widget "GButton"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          mut _q_t46 = (dataValue.get (ui.lookup s "p") "attached")
-          if dataValue.truthy _q_t46
-            _q_t46 = (dataValue.lnot (ui.lookup s "off"))
-          _q_t46
-        ui.live "text" fn (s:ui.Scope) -> ui.Value
-          mut _q_t47 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "a") "queued")
-            _q_t47 = (dataValue.str "Waiting")
-          else
-            _q_t47 = (dataValue.str "Install")
-          _q_t47
-        ui.flag "capsule" true
-        ui.flag "flat" false
-        ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-          mut _q_t48 = (dataValue.lnot (dataValue.get (ui.lookup s "a") "installing"))
-          if dataValue.truthy _q_t48
-            _q_t48 = (dataValue.lnot (dataValue.get (ui.lookup s "a") "queued"))
-          _q_t48
-        ui.live "tip" fn (s:ui.Scope) -> ui.Value
-          mut _q_t49 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "a") "queued")
-            _q_t49 = (dataValue.add (dataValue.get (ui.lookup s "a") "app") (dataValue.str " installs after the one running now"))
-          else
-            _q_t49 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Build ") (dataValue.get (ui.lookup s "a") "app")) (dataValue.str " and install it on ")) (dataValue.get (ui.lookup s "p") "name")) (dataValue.str " now"))
-          _q_t49
+              value45 = if truthy (get (ui.lookup s "a") "installedAt") then (get (ui.lookup s "appRow") "tone") else (get (ui.lookup s "Theme") "fgSecondary")
+              value44 = value45
+            value43 = value44
+          value43
+      GButton
+        visible:
+          mut value46 = (get (ui.lookup s "p") "attached")
+          if truthy value46
+            value46 = (lnot (ui.lookup s "off"))
+          value46
+        text:
+          value47 = if truthy (get (ui.lookup s "a") "queued") then (str "Waiting") else (str "Install")
+          value47
+        capsule: true
+        flat: false
+        enabled:
+          mut value48 = (lnot (get (ui.lookup s "a") "installing"))
+          if truthy value48
+            value48 = (lnot (get (ui.lookup s "a") "queued"))
+          value48
+        tip:
+          value49 = if truthy (get (ui.lookup s "a") "queued") then (add (get (ui.lookup s "a") "app") (str " installs after the one running now")) else (add (add (add (add (str "Build ") (get (ui.lookup s "a") "app")) (str " and install it on ")) (get (ui.lookup s "p") "name")) (str " now"))
+          value49
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "installOn" [(dataValue.get (dataValue.lookup context scopeObject locals "p") "udid"), (dataValue.get (dataValue.lookup context scopeObject locals "a") "project")])
-          dataValue.undefined
-      ui.Widget "GSwitch"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          (dataValue.sne (dataValue.get (ui.lookup s "a") "globallyEnabled") (dataValue.bool false))
-        ui.live "checked" (fn (s:ui.Scope) -> ui.Value = dataValue.sne (dataValue.get (ui.lookup s "a") "phoneOn") (dataValue.bool false))
-        ui.live "tip" fn (s:ui.Scope) -> ui.Value
-          mut _q_t50 = dataValue.undefined
-          if dataValue.truthy (ui.lookup s "checked")
-            _q_t50 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "On: kept on ") (dataValue.get (ui.lookup s "p") "name")) (dataValue.str ". Turn off to remove ")) (dataValue.get (ui.lookup s "a") "app")) (dataValue.str " from ")) (dataValue.get (ui.lookup s "p") "name")) (dataValue.str " only"))
-          else
-            _q_t50 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Off for ") (dataValue.get (ui.lookup s "p") "name")) (dataValue.str ". Turn on to install ")) (dataValue.get (ui.lookup s "a") "app")) (dataValue.str " there"))
-          _q_t50
+          locals = rootScope
+          call_method (lookup context scopeObject locals "graft") "installOn" [(get (lookup context scopeObject locals "p") "udid"), (get (lookup context scopeObject locals "a") "project")]
+          undefined
+      GSwitch
+        visible:
+          (sne (get (ui.lookup s "a") "globallyEnabled") (bool false))
+        checked: sne (get (ui.lookup s "a") "phoneOn") (bool false)
+        tip:
+          value50 = if truthy (ui.lookup s "checked") then (add (add (add (add (add (add (str "On: kept on ") (get (ui.lookup s "p") "name")) (str ". Turn off to remove ")) (get (ui.lookup s "a") "app")) (str " from ")) (get (ui.lookup s "p") "name")) (str " only")) else (add (add (add (add (str "Off for ") (get (ui.lookup s "p") "name")) (str ". Turn on to install ")) (get (ui.lookup s "a") "app")) (str " there"))
+          value50
         ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "setPhoneApp" [(dataValue.get (dataValue.lookup context scopeObject locals "p") "udid"), (dataValue.get (dataValue.lookup context scopeObject locals "a") "project"), (dataValue.lookup context scopeObject locals "checked")])
-          dataValue.undefined
-    ui.Widget "Rectangle"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.num "implicitHeight" 6.0
-      ui.num "radius" 3.0
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "field")
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t52 = (dataValue.lnot (ui.lookup s "off"))
-        if dataValue.truthy _q_t52
-          mut _q_t53 = (dataValue.get (ui.lookup s "a") "installing")
-          if not (dataValue.truthy _q_t53)
-            _q_t53 = (dataValue.gt (dataValue.get (ui.lookup s "a") "installedAt") (dataValue.num 0.0))
-          _q_t52 = _q_t53
-        _q_t52
-      ui.Widget "Rectangle"
-        ui.explicit "height"
-        ui.live "height" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "height")
-        ui.num "radius" 3.0
-        ui.live "color" fn (s:ui.Scope) -> ui.Value
-          mut _q_t54 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "a") "installing")
-            _q_t54 = (dataValue.get (ui.lookup s "Theme") "accent")
+          locals = rootScope
+          call_method (lookup context scopeObject locals "graft") "setPhoneApp" [(get (lookup context scopeObject locals "p") "udid"), (get (lookup context scopeObject locals "a") "project"), (lookup context scopeObject locals "checked")]
+          undefined
+    Rectangle
+      @attached Layout
+        fillWidth: true
+      implicitHeight: 6.0
+      radius: 3.0
+      color: get (ui.lookup s "Theme") "field"
+      visible:
+        mut value52 = (lnot (ui.lookup s "off"))
+        if truthy value52
+          mut value53 = (get (ui.lookup s "a") "installing")
+          if not (truthy value53)
+            value53 = (gt (get (ui.lookup s "a") "installedAt") (num 0.0))
+          value52 = value53
+        value52
+      Rectangle
+        height: get (ui.lookup s "parent") "height"
+        radius: 3.0
+        color:
+          value54 = if truthy (get (ui.lookup s "a") "installing") then (get (ui.lookup s "Theme") "accent") else (get (ui.lookup s "appRow") "tone")
+          value54
+        width:
+          mut value55 = undefined
+          if truthy (get (ui.lookup s "a") "installing")
+            value56 = orDefault (get (get (ui.lookup s "win") "st") "percent") (num 0.0)
+            value55 = (div value56 (num 100.0))
           else
-            _q_t54 = (dataValue.get (ui.lookup s "appRow") "tone")
-          _q_t54
-        ui.explicit "width"
-        ui.live "width" fn (s:ui.Scope) -> ui.Value
-          mut _q_t55 = dataValue.undefined
-          if dataValue.truthy (dataValue.get (ui.lookup s "a") "installing")
-            mut _q_t56 = (dataValue.get (dataValue.get (ui.lookup s "win") "st") "percent")
-            if not (dataValue.truthy _q_t56)
-              _q_t56 = (dataValue.num 0.0)
-            _q_t55 = (dataValue.div _q_t56 (dataValue.num 100.0))
-          else
-            _q_t55 = (dataValue.call_method (ui.lookup s "Math") "max" [(dataValue.num 0.0), (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.num 1.0), (dataValue.div (dataValue.get (ui.lookup s "a") "hoursLeft") (dataValue.num 168.0))])])
-          (dataValue.mul (dataValue.get (ui.lookup s "parent") "width") _q_t55)
-        ui.Widget "Behavior"
+            value55 = (call_method (ui.lookup s "Math") "max" [(num 0.0), (call_method (ui.lookup s "Math") "min" [(num 1.0), (div (get (ui.lookup s "a") "hoursLeft") (num 168.0))])])
+          (mul (get (ui.lookup s "parent") "width") value55)
+        Behavior
           ui.reference "animation" 8
-          ui.Widget "NumberAnimation"
-            ui.live "duration" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "normal")
+          NumberAnimation
+            duration: get (ui.lookup s "Theme") "normal"
             ui.reference "target" 6
-            ui.text "property" "width"
-    ui.Widget "GLabel"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
+            property: "width"
+    GLabel
+      @attached Layout
+        fillWidth: true
+      font.pixelSize: get (ui.lookup s "Theme") "small"
+      color: get (ui.lookup s "Theme") "fgSecondary"
+      wrapMode: get (ui.lookup s "Text") "WordWrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
       ui.bind "text" GLabel_value_text2
-    ui.Widget "GLabel"
-      ui.live "visible" fn (s:ui.Scope) -> ui.Value
-        mut _q_t76 = (dataValue.sne (dataValue.get (ui.lookup s "a") "lastError") (dataValue.str ""))
-        if dataValue.truthy _q_t76
-          _q_t76 = (dataValue.sne (dataValue.get (ui.lookup s "a") "lastErrorKind") (dataValue.str "signIn"))
-        mut _q_t75 = _q_t76
-        if dataValue.truthy _q_t75
-          _q_t75 = (dataValue.lnot (dataValue.get (ui.lookup s "a") "installing"))
-        mut _q_t74 = _q_t75
-        if dataValue.truthy _q_t74
-          _q_t74 = (dataValue.lnot (dataValue.get (ui.lookup s "a") "removing"))
-        mut _q_t73 = _q_t74
-        if dataValue.truthy _q_t73
-          _q_t73 = (dataValue.seq (ui.lookup s "off") (dataValue.seq (dataValue.get (ui.lookup s "a") "lastErrorKind") (dataValue.str "remove")))
-        _q_t73
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-      ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "danger")
-      ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-      ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-      ui.live "text" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Last try ") (dataValue.get (ui.lookup s "a") "lastAttemptText")) (dataValue.str " failed: ")) (dataValue.get (ui.lookup s "a") "lastError"))
+    GLabel
+      visible:
+        mut value76 = (sne (get (ui.lookup s "a") "lastError") (str ""))
+        if truthy value76
+          value76 = (sne (get (ui.lookup s "a") "lastErrorKind") (str "signIn"))
+        mut value75 = value76
+        if truthy value75
+          value75 = (lnot (get (ui.lookup s "a") "installing"))
+        mut value74 = value75
+        if truthy value74
+          value74 = (lnot (get (ui.lookup s "a") "removing"))
+        mut value73 = value74
+        if truthy value73
+          value73 = (seq (ui.lookup s "off") (seq (get (ui.lookup s "a") "lastErrorKind") (str "remove")))
+        value73
+      @attached Layout
+        fillWidth: true
+      font.pixelSize: get (ui.lookup s "Theme") "small"
+      color: get (ui.lookup s "Theme") "danger"
+      wrapMode: get (ui.lookup s "Text") "WordWrap"
+      elide: get (ui.lookup s "Text") "ElideNone"
+      text:
+        (add (add (add (str "Last try ") (get (ui.lookup s "a") "lastAttemptText")) (str " failed: ")) (get (ui.lookup s "a") "lastError"))
 
 pub def buildRowLayout_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view7
 
 def view7 -> ui.Entry
-  ui.Widget "RowLayout"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.num "spacing" 6.0
-    ui.Widget "GSwitch"
-      ui.live "checked" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "on")
-      ui.live "tip" fn (s:ui.Scope) -> ui.Value
-        mut _q_t78 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "checked")
-          _q_t78 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.get (ui.lookup s "modelData") "label") (dataValue.str " is on ")) (dataValue.get (ui.lookup s "p") "name")) (dataValue.str "'s Home Screen. Turn off to leave it off (")) (dataValue.get (ui.lookup s "p") "name")) (dataValue.str " then installs the changed profile in Settings)"))
-        else
-          _q_t78 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Turn on to add ") (dataValue.get (ui.lookup s "modelData") "label")) (dataValue.str " to ")) (dataValue.get (ui.lookup s "p") "name")) (dataValue.str "'s Home Screen"))
-        _q_t78
+  RowLayout
+    @property modelData: var = (undefined)
+    spacing: 6.0
+    GSwitch
+      checked: get (ui.lookup s "modelData") "on"
+      tip:
+        value78 = if truthy (ui.lookup s "checked") then (add (add (add (add (add (get (ui.lookup s "modelData") "label") (str " is on ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen. Turn off to leave it off (")) (get (ui.lookup s "p") "name")) (str " then installs the changed profile in Settings)")) else (add (add (add (add (str "Turn on to add ") (get (ui.lookup s "modelData") "label")) (str " to ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen"))
+        value78
       ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "setPhoneWebclip" [(dataValue.get (dataValue.lookup context scopeObject locals "p") "udid"), (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "label"), (dataValue.lookup context scopeObject locals "checked")])
-        dataValue.undefined
-    ui.Widget "GLabel"
-      ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "label")
+        locals = rootScope
+        call_method (lookup context scopeObject locals "graft") "setPhoneWebclip" [(get (lookup context scopeObject locals "p") "udid"), (get (lookup context scopeObject locals "modelData") "label"), (lookup context scopeObject locals "checked")]
+        undefined
+    GLabel
+      text: get (ui.lookup s "modelData") "label"
 
-pub def buildMain__Group_delegate buildRequest:ui_core.BuildReq -> i64
+pub def buildMainGroup_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view8
 
 def view8 -> ui.Entry
-  ui.Widget "Main__Group"
-    ui.id "card"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.readonly "p" "var" (dataValue.undefined)
+  Main.Group
+    @id card
+    @property modelData: var = (undefined)
+    @readonly p: var = (undefined)
     ui.factoryId "appRow" "ColumnLayout" buildColumnLayout_delegate
-    ui.live "p" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "modelData")
-    ui.Widget "ColumnLayout"
-      ui.Attached "Layout"
-        ui.flag "fillWidth" true
-      ui.Attached "Layout"
-        ui.num "margins" 16.0
-      ui.num "spacing" 12.0
-      ui.Widget "RowLayout"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.num "spacing" 12.0
-        ui.Widget "GIcon"
-          ui.text "name" "phone|smartphone|phone-symbolic"
-          ui.num "size" 32.0
-          ui.live "tint" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        ui.Widget "GLabel"
-          ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "p") "name")
-          ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "title") "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-        ui.Widget "Main__Pill"
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t83 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "p") "via") (dataValue.str "usb"))
-              _q_t83 = (dataValue.str "Plugged in")
+    p: ui.lookup s "modelData"
+    ColumnLayout
+      @attached Layout
+        fillWidth: true
+      @attached Layout
+        margins: 16.0
+      spacing: 12.0
+      RowLayout
+        @attached Layout
+          fillWidth: true
+        spacing: 12.0
+        GIcon
+          name: "phone|smartphone|phone-symbolic"
+          size: 32.0
+          tint: get (ui.lookup s "Theme") "fgSecondary"
+        GLabel
+          text: get (ui.lookup s "p") "name"
+          font.pixelSize: get (ui.lookup s "Theme") "title"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+          @attached Layout
+            fillWidth: true
+        Main.Pill
+          text:
+            mut value83 = undefined
+            if truthy (seq (get (ui.lookup s "p") "via") (str "usb"))
+              value83 = (str "Plugged in")
             else
-              mut _q_t84 = dataValue.undefined
-              if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "p") "via") (dataValue.str "wifi"))
-                _q_t84 = (dataValue.str "On Wi-Fi")
+              value84 = if truthy (seq (get (ui.lookup s "p") "via") (str "wifi")) then (str "On Wi-Fi") else (str "Not connected")
+              value83 = value84
+            value83
+          tone:
+            value85 = if truthy (get (ui.lookup s "p") "attached") then (get (ui.lookup s "Theme") "good") else (get (ui.lookup s "Theme") "fgSecondary")
+            value85
+          tip:
+            mut value86 = undefined
+            if truthy (seq (get (ui.lookup s "p") "via") (str "wifi"))
+              value86 = (str "Not plugged in, but on this network: graft installs over Wi-Fi")
+            else
+              mut value87 = undefined
+              if truthy (get (ui.lookup s "p") "attached")
+                value87 = (str "Connected by USB cable")
               else
-                _q_t84 = (dataValue.str "Not connected")
-              _q_t83 = _q_t84
-            _q_t83
-          ui.live "tone" fn (s:ui.Scope) -> ui.Value
-            mut _q_t85 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "p") "attached")
-              _q_t85 = (dataValue.get (ui.lookup s "Theme") "good")
-            else
-              _q_t85 = (dataValue.get (ui.lookup s "Theme") "fgSecondary")
-            _q_t85
-          ui.live "tip" fn (s:ui.Scope) -> ui.Value
-            mut _q_t86 = dataValue.undefined
-            if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "p") "via") (dataValue.str "wifi"))
-              _q_t86 = (dataValue.str "Not plugged in, but on this network: graft installs over Wi-Fi")
-            else
-              mut _q_t87 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "p") "attached")
-                _q_t87 = (dataValue.str "Connected by USB cable")
-              else
-                mut _q_t88 = (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "wifi") (dataValue.bool false))
-                if dataValue.truthy _q_t88
-                  _q_t88 = (dataValue.lnot (dataValue.get (ui.lookup s "p") "wifiEnabled"))
-                mut _q_t89 = dataValue.undefined
-                if dataValue.truthy _q_t88
-                  _q_t89 = (dataValue.str "Plug it in once and graft can also install over Wi-Fi from then on")
-                else
-                  _q_t89 = (dataValue.str "Plug it in, or bring it onto this Wi-Fi")
-                _q_t87 = _q_t89
-              _q_t86 = _q_t87
-            _q_t86
-      ui.Widget "GLabel"
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          mut _q_t90 = (dataValue.get (ui.lookup s "p") "apps")
-          if not (dataValue.truthy _q_t90)
-            _q_t90 = (dataValue.arr [])
-          (dataValue.lnot (dataValue.get _q_t90 "length"))
-        ui.text "text" "No projects yet: add one in Settings."
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-        ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-      ui.Widget "Repeater"
+                mut value88 = (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false))
+                if truthy value88
+                  value88 = (lnot (get (ui.lookup s "p") "wifiEnabled"))
+                value89 = if truthy value88 then (str "Plug it in once and graft can also install over Wi-Fi from then on") else (str "Plug it in, or bring it onto this Wi-Fi")
+                value87 = value89
+              value86 = value87
+            value86
+      GLabel
+        visible:
+          mut value90 = (get (ui.lookup s "p") "apps")
+          if not (truthy value90)
+            value90 = (arr [])
+          (lnot (get value90 "length"))
+        text: "No projects yet: add one in Settings."
+        color: get (ui.lookup s "Theme") "fgSecondary"
+        font.pixelSize: get (ui.lookup s "Theme") "small"
+      Repeater
         ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
-          locals = dataValue.rootScope
-          mut _q_t91 = (dataValue.get (dataValue.lookup context scopeObject locals "p") "apps")
-          if not (dataValue.truthy _q_t91)
-            _q_t91 = (dataValue.arr [])
-          (dataValue.call_method _q_t91 "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.sne (dataValue.get (dataValue.arg invocation.args 0) "allowed") (dataValue.bool false))))])
+          locals = rootScope
+          mut value91 = (get (lookup context scopeObject locals "p") "apps")
+          if not (truthy value91)
+            value91 = (arr [])
+          (call_method value91 "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (get (arg invocation.args 0) "allowed") (bool false))))])
         ui.delegate "delegate" "ColumnLayout" buildColumnLayout_delegate
-      ui.Widget "ColumnLayout"
-        ui.Attached "Layout"
-          ui.flag "fillWidth" true
-        ui.live "visible" fn (s:ui.Scope) -> ui.Value
-          mut _q_t93 = (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "webclips") (dataValue.bool false))
-          if dataValue.truthy _q_t93
-            mut _q_t94 = (dataValue.get (ui.lookup s "p") "webclips")
-            if not (dataValue.truthy _q_t94)
-              _q_t94 = (dataValue.arr [])
-            _q_t93 = (dataValue.gt (dataValue.get _q_t94 "length") (dataValue.num 0.0))
-          _q_t93
-        ui.num "spacing" 4.0
-        ui.Widget "GLabel"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.text "text" "Web apps"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Medium") "font"
-        ui.Widget "GLabel"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-          ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t97 = dataValue.undefined
-            if dataValue.truthy (dataValue.get (ui.lookup s "p") "webclipsInstalled")
-              mut _q_t98 = (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "webclipFolder")
-              if not (dataValue.truthy _q_t98)
-                _q_t98 = (dataValue.str "Web Apps")
-              _q_t97 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "In the \"") _q_t98) (dataValue.str "\" folder on ")) (dataValue.get (ui.lookup s "p") "name")) (dataValue.str "'s Home Screen."))
+      ColumnLayout
+        @attached Layout
+          fillWidth: true
+        visible:
+          mut value93 = (sne (get (get (ui.lookup s "win") "cfg") "webclips") (bool false))
+          if truthy value93
+            mut value94 = (get (ui.lookup s "p") "webclips")
+            if not (truthy value94)
+              value94 = (arr [])
+            value93 = (gt (get value94 "length") (num 0.0))
+          value93
+        spacing: 4.0
+        GLabel
+          @attached Layout
+            fillWidth: true
+          text: "Web apps"
+          font.weight: get (ui.lookup s "Font") "Medium"
+        GLabel
+          @attached Layout
+            fillWidth: true
+          font.pixelSize: get (ui.lookup s "Theme") "small"
+          color: get (ui.lookup s "Theme") "fgSecondary"
+          wrapMode: get (ui.lookup s "Text") "WordWrap"
+          elide: get (ui.lookup s "Text") "ElideNone"
+          text:
+            mut value97 = undefined
+            if truthy (get (ui.lookup s "p") "webclipsInstalled")
+              value98 = orDefault (get (get (ui.lookup s "win") "cfg") "webclipFolder") (str "Web Apps")
+              value97 = (add (add (add (add (str "In the \"") value98) (str "\" folder on ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen."))
             else
-              mut _q_t99 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "p") "webclipsSent")
-                _q_t99 = (dataValue.add (dataValue.add (dataValue.str "Sent: on ") (dataValue.get (ui.lookup s "p") "name")) (dataValue.str " open Settings › Profile Downloaded › Install."))
-              else
-                _q_t99 = (dataValue.add (dataValue.add (dataValue.str "Sent when ") (dataValue.get (ui.lookup s "p") "name")) (dataValue.str " is connected."))
-              _q_t97 = _q_t99
-            _q_t97
-        ui.Widget "Flow"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.num "spacing" 14.0
-          ui.Widget "Repeater"
-            ui.live "model" fn (s:ui.Scope) -> ui.Value
-              mut _q_t101 = (dataValue.get (ui.lookup s "p") "webclips")
-              if not (dataValue.truthy _q_t101)
-                _q_t101 = (dataValue.arr [])
-              _q_t101
+              value99 = if truthy (get (ui.lookup s "p") "webclipsSent") then (add (add (str "Sent: on ") (get (ui.lookup s "p") "name")) (str " open Settings › Profile Downloaded › Install.")) else (add (add (str "Sent when ") (get (ui.lookup s "p") "name")) (str " is connected."))
+              value97 = value99
+            value97
+        Flow
+          @attached Layout
+            fillWidth: true
+          spacing: 14.0
+          Repeater
+            model:
+              mut value101 = (get (ui.lookup s "p") "webclips")
+              if not (truthy value101)
+                value101 = (arr [])
+              value101
             ui.delegate "delegate" "RowLayout" buildRowLayout_delegate
 
-pub def buildMain__Row__delegate buildRequest:ui_core.BuildReq -> i64
+pub def buildMainRow_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view9
 
 def view9 -> ui.Entry
-  ui.Widget "Main__Row_"
-    ui.property "modelData" "var" (dataValue.undefined)
-    ui.live "title" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "modelData") "name")
-    ui.live "detail" fn (s:ui.Scope) -> ui.Value
-      mut _q_t102 = dataValue.undefined
-      if dataValue.truthy (dataValue.seq (dataValue.get (ui.lookup s "modelData") "enabled") (dataValue.bool false))
-        _q_t102 = (dataValue.str " · switched off")
-      else
-        _q_t102 = (dataValue.str "")
-      (dataValue.add (dataValue.get (ui.lookup s "modelData") "path") _q_t102)
-    ui.Widget "GSwitch"
-      ui.live "verticalCenter" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "parent") "verticalCenter") "anchors"
-      ui.live "checked" fn (s:ui.Scope) -> ui.Value
-        (dataValue.sne (dataValue.get (ui.lookup s "modelData") "enabled") (dataValue.bool false))
-      ui.live "tip" fn (s:ui.Scope) -> ui.Value
-        mut _q_t103 = dataValue.undefined
-        if dataValue.truthy (ui.lookup s "checked")
-          _q_t103 = (dataValue.add (dataValue.add (dataValue.str "On: kept installed. Turn off to remove ") (dataValue.get (ui.lookup s "modelData") "name")) (dataValue.str " from your iPhone (now if it's plugged in, else next time)"))
-        else
-          _q_t103 = (dataValue.add (dataValue.add (dataValue.str "Off: not installed. Turn on to install ") (dataValue.get (ui.lookup s "modelData") "name")) (dataValue.str " on your iPhone now"))
-        _q_t103
-      ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "graft") "setEnabled" [(dataValue.get (ui.lookup s "modelData") "project"), (ui.lookup s "checked")]))
-    ui.Widget "PushButton"
-      ui.text "text" "Remove"
-      ui.live "tip" fn (s:ui.Scope) -> ui.Value
-        (dataValue.add (dataValue.add (dataValue.str "Stop keeping ") (dataValue.get (ui.lookup s "modelData") "name")) (dataValue.str " installed (it stays on the phone until it expires)"))
+  Main.Row_
+    @property modelData: var = (undefined)
+    title: get (ui.lookup s "modelData") "name"
+    detail:
+      value102 = if truthy (seq (get (ui.lookup s "modelData") "enabled") (bool false)) then (str " · switched off") else (str "")
+      (add (get (ui.lookup s "modelData") "path") value102)
+    GSwitch
+      anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
+      checked:
+        (sne (get (ui.lookup s "modelData") "enabled") (bool false))
+      tip:
+        value103 = if truthy (ui.lookup s "checked") then (add (add (str "On: kept installed. Turn off to remove ") (get (ui.lookup s "modelData") "name")) (str " from your iPhone (now if it's plugged in, else next time)")) else (add (add (str "Off: not installed. Turn on to install ") (get (ui.lookup s "modelData") "name")) (str " on your iPhone now"))
+        value103
+      ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "setEnabled" [(get (ui.lookup s "modelData") "project"), (ui.lookup s "checked")]))
+    PushButton
+      text: "Remove"
+      tip:
+        (add (add (str "Stop keeping ") (get (ui.lookup s "modelData") "name")) (str " installed (it stays on the phone until it expires)"))
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _q_t104 = dataValue.new_obj
-        mut _q_t105 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "win") "cfg") "projects")
-        if not (dataValue.truthy _q_t105)
-          _q_t105 = (dataValue.arr [])
-        dataValue.obj_put _q_t104 "projects" (dataValue.call_method _q_t105 "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.sne (dataValue.arg invocation.args 0) (dataValue.get (dataValue.lookup context scopeObject locals "modelData") "project"))))])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t104)])
-        dataValue.undefined
+        locals = rootScope
+        value104 = new_obj
+        mut value105 = (get (get (lookup context scopeObject locals "win") "cfg") "projects")
+        if not (truthy value105)
+          value105 = (arr [])
+        obj_put value104 "projects" (call_method value105 "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (arg invocation.args 0) (get (lookup context scopeObject locals "modelData") "project"))))])
+        call_method (lookup context scopeObject locals "win") "saveConfig" [(object value104)]
+        undefined
 
 pub def buildRectangle_modal buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view10
 
 def view10 -> ui.Entry
-  ui.Widget "Rectangle"
-    ui.live "color" fn (s:ui.Scope) -> ui.Value
-      (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.35)])
+  Rectangle
+    color:
+      (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.35)])
 
-pub def win_installsCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "all" (dataValue.arg arguments 0)
-  dataValue.obj_put locals "p" (dataValue.arg arguments 1)
-  mut _q_t114 = (dataValue.get (dataValue.lookup context scopeObject locals "p") "apps")
-  if not (dataValue.truthy _q_t114)
-    _q_t114 = (dataValue.arr [])
-  onResult8 = fn (inputs8:dataValue.Call) -> dataValue.Value
-    callbackScope8 = dataValue.childScope locals
-    dataValue.obj_put callbackScope8 "a" (dataValue.arg inputs8.args 0)
-    (dataValue.sne (dataValue.get (dataValue.lookup context scopeObject callbackScope8 "a") "enabled") (dataValue.bool false))
-  onResult9 = fn (inputs9:dataValue.Call) -> dataValue.Value
-    callbackScope9 = dataValue.childScope locals
-    dataValue.obj_put callbackScope9 "a" (dataValue.arg inputs9.args 0)
-    _q_t115 = dataValue.new_obj
-    dataValue.obj_put _q_t115 "phone" (dataValue.lookup context scopeObject callbackScope9 "p")
-    (dataValue.call_method (dataValue.lookup context scopeObject callbackScope9 "Object") "assign" [(dataValue.object _q_t115), (dataValue.lookup context scopeObject callbackScope9 "a")])
-  (dataValue.call_method (dataValue.lookup context scopeObject locals "all") "concat" [(dataValue.call_method (dataValue.call_method _q_t114 "filter" [(dataValue.fun "" onResult8)]) "map" [(dataValue.fun "" onResult9)])])
+pub def win_installsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "all" (arg arguments 0)
+  obj_put locals "p" (arg arguments 1)
+  mut value114 = (get (lookup context scopeObject locals "p") "apps")
+  if not (truthy value114)
+    value114 = (arr [])
+  onResult8 = fn (inputs8:Call) -> Value
+    callbackScope8 = childScope locals
+    obj_put callbackScope8 "a" (arg inputs8.args 0)
+    (sne (get (lookup context scopeObject callbackScope8 "a") "enabled") (bool false))
+  onResult9 = fn (inputs9:Call) -> Value
+    callbackScope9 = childScope locals
+    obj_put callbackScope9 "a" (arg inputs9.args 0)
+    value115 = new_obj
+    obj_put value115 "phone" (lookup context scopeObject callbackScope9 "p")
+    (call_method (lookup context scopeObject callbackScope9 "Object") "assign" [(object value115), (lookup context scopeObject callbackScope9 "a")])
+  (call_method (lookup context scopeObject locals "all") "concat" [(call_method (call_method value114 "filter" [(fun "" onResult8)]) "map" [(fun "" onResult9)])])
 
-pub def win_warnCallback context:i64 scopeObject:i64 parentEnv:Arc[dataValue.Object] arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.childScope parentEnv
-  dataValue.obj_put locals "a" (dataValue.arg arguments 0)
-  mut _q_t117 = (dataValue.get (dataValue.lookup context scopeObject locals "a") "expired")
-  if not (dataValue.truthy _q_t117)
-    mut _q_t118 = (dataValue.ge (dataValue.get (dataValue.lookup context scopeObject locals "a") "hoursLeft") (dataValue.num 0.0))
-    if dataValue.truthy _q_t118
-      _q_t118 = (dataValue.lt (dataValue.get (dataValue.lookup context scopeObject locals "a") "hoursLeft") (dataValue.lookup context scopeObject locals "remindHours"))
-    _q_t117 = _q_t118
-  _q_t117
+pub def win_warnCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
+  locals = childScope parentEnv
+  obj_put locals "a" (arg arguments 0)
+  mut value117 = (get (lookup context scopeObject locals "a") "expired")
+  if not (truthy value117)
+    mut value118 = (ge (get (lookup context scopeObject locals "a") "hoursLeft") (num 0.0))
+    if truthy value118
+      value118 = (lt (get (lookup context scopeObject locals "a") "hoursLeft") (lookup context scopeObject locals "remindHours"))
+    value117 = value118
+  value117
 
-pub def handle_completed_171Attempt context:i64 scopeObject:i64 locals:Arc[dataValue.Object] -> dataValue.Value
-  mut _q_t121 = (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "env" [(dataValue.str "GRAFT_HEARTH")])
-  if not (dataValue.truthy _q_t121)
-    _q_t121 = (dataValue.str "{}")
-  mut _q_t120 = (dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "parse" [_q_t121])
-  if not (dataValue.truthy _q_t120)
-    _q_t122 = dataValue.new_obj
-    _q_t120 = (dataValue.object _q_t122)
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "Theme") "hearth" _q_t120)
-  dataValue.obj_put locals "@try_ft" (dataValue.bool true)
-  dataValue.undefined
+pub def handle_completed_171Attempt context:i64 scopeObject:i64 locals:Arc[Object] -> Value
+  value121 = orDefault (call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_HEARTH")]) (str "{}")
+  value120 = objectOrEmpty (call_method (lookup context scopeObject locals "JSON") "parse" [value121])
+  set (lookup context scopeObject locals "Theme") "hearth" value120
+  obj_put locals "@try_ft" (bool true)
+  undefined
 
-pub def win_completed context:i64 scopeObject:i64 arguments:Array[dataValue.Value] -> dataValue.Value
-  locals = dataValue.rootScope
-  dataValue.obj_put locals "@try_ft" (dataValue.bool false)
-  _q_t123 = handle_completed_171Attempt context scopeObject locals
-  mut _q_t124 = false
-  if dataValue.throwing
-    _q_t125 = dataValue.catch_value
-    dataValue.obj_put locals "e" _q_t125
-  elif not (dataValue.truthy (dataValue.obj_get locals "@try_ft"))
-    _q_t124 = true
-  if _q_t124
-    return _q_t123
-  dataValue.obj_put locals "forced" (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "env" [(dataValue.str "GRAFT_THEME")])
-  if dataValue.truthy (dataValue.lookup context scopeObject locals "forced")
-    _ = (dataValue.set (dataValue.lookup context scopeObject locals "Theme") "mode" (dataValue.lookup context scopeObject locals "forced"))
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "setIconTheme" [(dataValue.get (dataValue.lookup context scopeObject locals "Theme") "dark")])
-  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "start" [])
-  mut _q_t126 = (dataValue.get (dataValue.lookup context scopeObject locals "st") "log")
-  if not (dataValue.truthy _q_t126)
-    _q_t126 = (dataValue.arr [])
-  mut _q_t127 = (dataValue.get (dataValue.lookup context scopeObject locals "st") "log")
-  if not (dataValue.truthy _q_t127)
-    _q_t127 = (dataValue.arr [])
-  mut _q_t128 = dataValue.undefined
-  if dataValue.truthy (dataValue.get _q_t127 "length")
-    _q_t128 = (dataValue.str "\n")
-  else
-    _q_t128 = (dataValue.str "")
-  _ = (dataValue.set (dataValue.lookup context scopeObject locals "win") "logText" (dataValue.add (dataValue.call_method _q_t126 "join" [(dataValue.str "\n")]) _q_t128))
-  mut _q_t129 = (dataValue.lookup context scopeObject locals "testing")
-  if not (dataValue.truthy _q_t129)
-    _q_t129 = (dataValue.seq (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "env" [(dataValue.str "GRAFT_BACKGROUND")]) (dataValue.str ""))
-  if dataValue.truthy _q_t129
-    _ = (dataValue.invoke context scopeObject locals "showWindow" [])
-  if dataValue.truthy (dataValue.sne (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "env" [(dataValue.str "GRAFT_SCREENSHOT")]) (dataValue.str ""))
-    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "shotTimer") "start" [])
-  dataValue.undefined
+pub def win_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Value
+  locals = rootScope
+  obj_put locals "@try_ft" (bool false)
+  value123 = handle_completed_171Attempt context scopeObject locals
+  mut value124 = false
+  if throwing
+    value125 = catch_value
+    obj_put locals "e" value125
+  elif not (truthy (obj_get locals "@try_ft"))
+    value124 = true
+  if value124
+    return value123
+  obj_put locals "forced" (call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_THEME")])
+  if truthy (lookup context scopeObject locals "forced")
+    set (lookup context scopeObject locals "Theme") "mode" (lookup context scopeObject locals "forced")
+  call_method (lookup context scopeObject locals "graft") "setIconTheme" [(get (lookup context scopeObject locals "Theme") "dark")]
+  call_method (lookup context scopeObject locals "graft") "start" []
+  mut value126 = (get (lookup context scopeObject locals "st") "log")
+  if not (truthy value126)
+    value126 = (arr [])
+  mut value127 = (get (lookup context scopeObject locals "st") "log")
+  if not (truthy value127)
+    value127 = (arr [])
+  value128 = if truthy (get value127 "length") then (str "\n") else (str "")
+  set (lookup context scopeObject locals "win") "logText" (add (call_method value126 "join" [(str "\n")]) value128)
+  mut value129 = (lookup context scopeObject locals "testing")
+  if not (truthy value129)
+    value129 = (seq (call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_BACKGROUND")]) (str ""))
+  if truthy value129
+    invoke context scopeObject locals "showWindow" []
+  if truthy (sne (call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_SCREENSHOT")]) (str ""))
+    call_method (lookup context scopeObject locals "shotTimer") "start" []
+  undefined
 
-pub def tray_icon_source context:i64 scopeObject:i64 -> dataValue.Value
-  locals = dataValue.rootScope
-  mut _q_t131 = dataValue.undefined
-  if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "win") "icons")
-    mut _q_t132 = dataValue.undefined
-    if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "win") "running")
-      _q_t132 = (dataValue.str "/graft-tray-busy-symbolic.svg")
+pub def tray_icon_source context:i64 scopeObject:i64 -> Value
+  locals = rootScope
+  mut value131 = undefined
+  if truthy (get (lookup context scopeObject locals "win") "icons")
+    mut value132 = undefined
+    if truthy (get (lookup context scopeObject locals "win") "running")
+      value132 = (str "/graft-tray-busy-symbolic.svg")
     else
-      mut _q_t133 = dataValue.undefined
-      if dataValue.truthy (dataValue.get (dataValue.lookup context scopeObject locals "win") "warn")
-        _q_t133 = (dataValue.str "/graft-tray-warning-symbolic.svg")
-      else
-        _q_t133 = (dataValue.str "/graft-tray-symbolic.svg")
-      _q_t132 = _q_t133
-    _q_t131 = (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "win") "icons") _q_t132)
+      value133 = if truthy (get (lookup context scopeObject locals "win") "warn") then (str "/graft-tray-warning-symbolic.svg") else (str "/graft-tray-symbolic.svg")
+      value132 = value133
+    value131 = (add (get (lookup context scopeObject locals "win") "icons") value132)
   else
-    _q_t131 = (dataValue.str "")
-  _q_t131
+    value131 = (str "")
+  value131
 
 pub def build_Main buildRequest:ui_core.BuildReq -> i64
   ui.mount "Main" buildRequest view11
 
 def view11 -> ui.Entry
-  ui.Widget "ApplicationWindow"
-    ui.id "win"
-    ui.component "Group" "Main__Group" buildMain__Group_Group
-    ui.component "Row_" "Main__Row_" buildMain__Row__Row_
-    ui.component "SectionTitle" "Main__SectionTitle" buildMain__SectionTitle_SectionTitle
-    ui.component "Stepper" "Main__Stepper" buildMain__Stepper_Stepper
-    ui.component "Pill" "Main__Pill" buildMain__Pill_Pill
-    ui.readonly "testing" "bool" (dataValue.bool false)
-    ui.property "st" "var" (dataValue.undefined)
-    ui.readonly "phones" "var" (dataValue.undefined)
-    ui.readonly "cfg" "var" (dataValue.undefined)
-    ui.readonly "appName" "string" (dataValue.str "")
-    ui.readonly "running" "bool" (dataValue.bool false)
-    ui.readonly "plugged" "var" (dataValue.undefined)
-    ui.readonly "remindHours" "int" (dataValue.num 0.0)
-    ui.readonly "apps" "var" (dataValue.undefined)
-    ui.readonly "installs" "var" (dataValue.undefined)
-    ui.readonly "activeApps" "var" (dataValue.undefined)
-    ui.readonly "signInNeeded" "bool" (dataValue.bool false)
-    ui.readonly "warn" "bool" (dataValue.bool false)
-    ui.property "logText" "string" (dataValue.str "")
-    ui.property "quitting" "bool" (dataValue.bool false)
-    ui.readonly "caution" "color" (dataValue.color 0)
-    ui.readonly "icons" "string" (dataValue.str "")
+  ApplicationWindow
+    @id win
+    ui.component "Group" "Main.Group" buildMainGroup_Group
+    ui.component "Row_" "Main.Row_" buildMainRow_Row_
+    ui.component "SectionTitle" "Main.SectionTitle" buildMainSectionTitle_SectionTitle
+    ui.component "Stepper" "Main.Stepper" buildMainStepper_Stepper
+    ui.component "Pill" "Main.Pill" buildMainPill_Pill
+    @readonly testing: bool = (bool false)
+    @property st: var = (undefined)
+    @readonly phones: var = (undefined)
+    @readonly cfg: var = (undefined)
+    @readonly appName: string = (str "")
+    @readonly running: bool = (bool false)
+    @readonly plugged: var = (undefined)
+    @readonly remindHours: int = (num 0.0)
+    @readonly apps: var = (undefined)
+    @readonly installs: var = (undefined)
+    @readonly activeApps: var = (undefined)
+    @readonly signInNeeded: bool = (bool false)
+    @readonly warn: bool = (bool false)
+    @property logText: string = (str "")
+    @property quitting: bool = (bool false)
+    @readonly caution: color = (color 0)
+    @readonly icons: string = (str "")
     ui.method "showWindow" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "show" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "raise" [])
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "requestActivate" [])
-      dataValue.undefined
+      locals = rootScope
+      call_method (lookup context scopeObject locals "win") "show" []
+      call_method (lookup context scopeObject locals "win") "raise" []
+      call_method (lookup context scopeObject locals "win") "requestActivate" []
+      undefined
     ui.method "quitApp" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      _ = (dataValue.assign context scopeObject locals "quitting" (dataValue.bool true))
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "quit" [])
-      dataValue.undefined
+      locals = rootScope
+      assign context scopeObject locals "quitting" (bool true)
+      call_method (lookup context scopeObject locals "Qt") "quit" []
+      undefined
     ui.method "summary" summary
     ui.method "saveConfig" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "changes" (dataValue.arg arguments 0)
-      _q_t26 = dataValue.new_obj
-      _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "saveConfig" [(dataValue.call_method (dataValue.lookup context scopeObject locals "JSON") "stringify" [(dataValue.call_method (dataValue.lookup context scopeObject locals "Object") "assign" [(dataValue.object _q_t26), (dataValue.lookup context scopeObject locals "cfg"), (dataValue.lookup context scopeObject locals "changes")])])])
-      dataValue.undefined
-    ui.factoryId "card" "Main__Group" buildMain__Group_delegate
-    ui.live "testing" fn (s:ui.Scope) -> ui.Value
-      mut _q_t106 = (dataValue.sne (dataValue.call_method (ui.lookup s "graft") "env" [(dataValue.str "GRAFT_TEST")]) (dataValue.str ""))
-      if not (dataValue.truthy _q_t106)
-        _q_t106 = (dataValue.sne (dataValue.call_method (ui.lookup s "graft") "env" [(dataValue.str "GRAFT_SCREENSHOT")]) (dataValue.str ""))
-      _q_t106
-    ui.live "st" fn (s:ui.Scope) -> ui.Value
-      _q_t107 = dataValue.new_obj
-      (dataValue.object _q_t107)
-    ui.live "phones" fn (s:ui.Scope) -> ui.Value
-      mut _q_t108 = (dataValue.get (ui.lookup s "st") "phones")
-      if not (dataValue.truthy _q_t108)
-        _q_t108 = (dataValue.arr [])
-      _q_t108
-    ui.live "cfg" fn (s:ui.Scope) -> ui.Value
-      mut _q_t109 = (dataValue.get (ui.lookup s "st") "config")
-      if not (dataValue.truthy _q_t109)
-        _q_t110 = dataValue.new_obj
-        _q_t109 = (dataValue.object _q_t110)
-      _q_t109
-    ui.live "appName" fn (s:ui.Scope) -> ui.Value
-      mut _q_t111 = (dataValue.get (ui.lookup s "st") "app")
-      if not (dataValue.truthy _q_t111)
-        _q_t111 = (dataValue.str "the app")
-      _q_t111
-    ui.live "running" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.lnot (dataValue.get (ui.lookup s "st") "running")))
+      locals = rootScope
+      obj_put locals "changes" (arg arguments 0)
+      value26 = new_obj
+      call_method (lookup context scopeObject locals "graft") "saveConfig" [(call_method (lookup context scopeObject locals "JSON") "stringify" [(call_method (lookup context scopeObject locals "Object") "assign" [(object value26), (lookup context scopeObject locals "cfg"), (lookup context scopeObject locals "changes")])])]
+      undefined
+    ui.factoryId "card" "Main.Group" buildMainGroup_delegate
+    testing:
+      mut value106 = (sne (call_method (ui.lookup s "graft") "env" [(str "GRAFT_TEST")]) (str ""))
+      if not (truthy value106)
+        value106 = (sne (call_method (ui.lookup s "graft") "env" [(str "GRAFT_SCREENSHOT")]) (str ""))
+      value106
+    st:
+      value107 = new_obj
+      (object value107)
+    phones:
+      mut value108 = (get (ui.lookup s "st") "phones")
+      if not (truthy value108)
+        value108 = (arr [])
+      value108
+    cfg:
+      value109 = objectOrEmpty (get (ui.lookup s "st") "config")
+      value109
+    appName:
+      value111 = orDefault (get (ui.lookup s "st") "app") (str "the app")
+      value111
+    running: lnot (lnot (get (ui.lookup s "st") "running"))
     ui.bind "plugged" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.call_method (dataValue.lookup context scopeObject locals "phones") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.get (dataValue.arg invocation.args 0) "attached")))])
-    ui.live "remindHours" fn (s:ui.Scope) -> ui.Value
-      mut _q_t112 = (dataValue.get (ui.lookup s "cfg") "remindHours")
-      if not (dataValue.truthy _q_t112)
-        _q_t112 = (dataValue.num 36.0)
-      _q_t112
-    ui.live "apps" fn (s:ui.Scope) -> ui.Value
-      mut _q_t113 = (dataValue.get (ui.lookup s "st") "apps")
-      if not (dataValue.truthy _q_t113)
-        _q_t113 = (dataValue.arr [])
-      _q_t113
+      locals = rootScope
+      (call_method (lookup context scopeObject locals "phones") "filter" [(fun "" (fn (invocation:Call) -> Value = (get (arg invocation.args 0) "attached")))])
+    remindHours:
+      value112 = orDefault (get (ui.lookup s "cfg") "remindHours") (num 36.0)
+      value112
+    apps:
+      mut value113 = (get (ui.lookup s "st") "apps")
+      if not (truthy value113)
+        value113 = (arr [])
+      value113
     ui.bind "installs" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.call_method (dataValue.lookup context scopeObject locals "phones") "reduce" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = win_installsCallback context scopeObject locals invocation.args)), (dataValue.arr [])])
+      locals = rootScope
+      (call_method (lookup context scopeObject locals "phones") "reduce" [(fun "" (fn (invocation:Call) -> Value = win_installsCallback context scopeObject locals invocation.args)), (arr [])])
     ui.bind "activeApps" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.call_method (dataValue.lookup context scopeObject locals "apps") "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.sne (dataValue.get (dataValue.arg invocation.args 0) "enabled") (dataValue.bool false))))])
+      locals = rootScope
+      (call_method (lookup context scopeObject locals "apps") "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (get (arg invocation.args 0) "enabled") (bool false))))])
     ui.bind "signInNeeded" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      (dataValue.call_method (dataValue.lookup context scopeObject locals "installs") "some" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.seq (dataValue.get (dataValue.arg invocation.args 0) "lastErrorKind") (dataValue.str "signIn"))))])
+      locals = rootScope
+      (call_method (lookup context scopeObject locals "installs") "some" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "lastErrorKind") (str "signIn"))))])
     ui.bind "warn" fn (context:i64, scopeObject:i64) -> ui.Value
-      locals = dataValue.rootScope
-      mut _q_t116 = (dataValue.lookup context scopeObject locals "signInNeeded")
-      if not (dataValue.truthy _q_t116)
-        _q_t116 = (dataValue.call_method (dataValue.lookup context scopeObject locals "installs") "some" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = win_warnCallback context scopeObject locals invocation.args))])
-      _q_t116
-    ui.text "logText" ""
-    ui.flag "quitting" false
-    ui.text "caution" "#ff9f0a"
-    ui.live "icons" fn (s:ui.Scope) -> ui.Value
-      mut _q_t119 = dataValue.undefined
-      if dataValue.truthy (dataValue.call_method (ui.lookup s "graft") "env" [(dataValue.str "GRAFT_ICONS")])
-        _q_t119 = (dataValue.add (dataValue.str "file://") (dataValue.call_method (ui.lookup s "graft") "env" [(dataValue.str "GRAFT_ICONS")]))
-      else
-        _q_t119 = (dataValue.str "")
-      _q_t119
-    ui.explicit "width"
-    ui.num "width" 560.0
-    ui.explicit "height"
-    ui.num "height" 760.0
-    ui.num "minimumWidth" 480.0
-    ui.num "minimumHeight" 560.0
-    ui.text "title" "graft"
-    ui.flag "visible" false
-    ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "window")
-    ui.live "family" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "family") "font"
-    ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "body") "font"
+      locals = rootScope
+      mut value116 = (lookup context scopeObject locals "signInNeeded")
+      if not (truthy value116)
+        value116 = (call_method (lookup context scopeObject locals "installs") "some" [(fun "" (fn (invocation:Call) -> Value = win_warnCallback context scopeObject locals invocation.args))])
+      value116
+    logText: ""
+    quitting: false
+    caution: "#ff9f0a"
+    icons:
+      value119 = if truthy (call_method (ui.lookup s "graft") "env" [(str "GRAFT_ICONS")]) then (add (str "file://") (call_method (ui.lookup s "graft") "env" [(str "GRAFT_ICONS")])) else (str "")
+      value119
+    width: 560.0
+    height: 760.0
+    minimumWidth: 480.0
+    minimumHeight: 560.0
+    title: "graft"
+    visible: false
+    color: get (ui.lookup s "Theme") "window"
+    font.family: get (ui.lookup s "Theme") "family"
+    font.pixelSize: get (ui.lookup s "Theme") "body"
     ui.on "completed" win_completed
     ui.on "closing" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-      locals = dataValue.rootScope
-      dataValue.obj_put locals "close" (dataValue.arg arguments 0)
-      mut _q_t130 = (dataValue.lnot (dataValue.lookup context scopeObject locals "quitting"))
-      if dataValue.truthy _q_t130
-        _q_t130 = (dataValue.lnot (dataValue.lookup context scopeObject locals "testing"))
-      if dataValue.truthy _q_t130
-        _ = (dataValue.set (dataValue.lookup context scopeObject locals "close") "accepted" (dataValue.bool false))
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "hide" [])
-      dataValue.undefined
+      locals = rootScope
+      obj_put locals "close" (arg arguments 0)
+      mut value130 = (lnot (lookup context scopeObject locals "quitting"))
+      if truthy value130
+        value130 = (lnot (lookup context scopeObject locals "testing"))
+      if truthy value130
+        set (lookup context scopeObject locals "close") "accepted" (bool false)
+        call_method (lookup context scopeObject locals "win") "hide" []
+      undefined
     ui.Content "contentItem"
-      ui.Widget "Graft"
-        ui.id "graft"
-        ui.action "stateJsonChanged" (fn (s:ui.Scope) -> ui.Value = (dataValue.set (ui.lookup s "win") "st" (dataValue.call_method (ui.lookup s "JSON") "parse" [(ui.lookup s "stateJson")])))
+      Graft
+        @id graft
+        ui.action "stateJsonChanged" (fn (s:ui.Scope) -> ui.Value = (set (ui.lookup s "win") "st" (call_method (ui.lookup s "JSON") "parse" [(ui.lookup s "stateJson")])))
         ui.on "logLine" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "line" (dataValue.arg arguments 0)
-          _ = (dataValue.set (dataValue.lookup context scopeObject locals "win") "logText" (dataValue.call_method (dataValue.add (dataValue.add (dataValue.get (dataValue.lookup context scopeObject locals "win") "logText") (dataValue.lookup context scopeObject locals "line")) (dataValue.str "\n")) "slice" [(dataValue.neg (dataValue.num 60000.0))]))
-          dataValue.undefined
-        ui.action "showRequested" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "win") "showWindow" []))
-    ui.Widget "Timer"
-      ui.id "shotTimer"
-      ui.num "interval" 900.0
+          locals = rootScope
+          obj_put locals "line" (arg arguments 0)
+          set (lookup context scopeObject locals "win") "logText" (call_method (add (add (get (lookup context scopeObject locals "win") "logText") (lookup context scopeObject locals "line")) (str "\n")) "slice" [(neg (num 60000.0))])
+          undefined
+        ui.action "showRequested" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "win") "showWindow" []))
+    Timer
+      @id shotTimer
+      interval: 900.0
       ui.on "triggered" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-        locals = dataValue.rootScope
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "grabWindows" [(dataValue.call_method (dataValue.lookup context scopeObject locals "graft") "env" [(dataValue.str "GRAFT_SCREENSHOT")])])
-        _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "Qt") "quit" [])
-        dataValue.undefined
+        locals = rootScope
+        call_method (lookup context scopeObject locals "graft") "grabWindows" [(call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_SCREENSHOT")])]
+        call_method (lookup context scopeObject locals "Qt") "quit" []
+        undefined
     ui.Content "contentItem"
-      ui.Widget "Platform.SystemTrayIcon"
-        ui.id "tray"
-        ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.lnot (dataValue.get (ui.lookup s "win") "testing"))
+      Platform.SystemTrayIcon
+        @id tray
+        visible: lnot (get (ui.lookup s "win") "testing")
         ui.bind "source" tray_icon_source "icon"
-        ui.live "tooltip" fn (s:ui.Scope) -> ui.Value
-          (dataValue.add (dataValue.str "graft: ") (dataValue.call_method (ui.lookup s "win") "summary" []))
+        tooltip:
+          (add (str "graft: ") (call_method (ui.lookup s "win") "summary" []))
         ui.reference "menu" 4
         ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "reason" (dataValue.arg arguments 0)
-          if dataValue.truthy (dataValue.seq (dataValue.lookup context scopeObject locals "reason") (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "Platform") "SystemTrayIcon") "Trigger"))
-            mut _q_t137 = (dataValue.get (dataValue.lookup context scopeObject locals "win") "visible")
-            if dataValue.truthy _q_t137
-              _q_t137 = (dataValue.get (dataValue.lookup context scopeObject locals "win") "active")
-            if dataValue.truthy _q_t137
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "hide" [])
+          locals = rootScope
+          obj_put locals "reason" (arg arguments 0)
+          if truthy (seq (lookup context scopeObject locals "reason") (get (get (lookup context scopeObject locals "Platform") "SystemTrayIcon") "Trigger"))
+            mut value137 = (get (lookup context scopeObject locals "win") "visible")
+            if truthy value137
+              value137 = (get (lookup context scopeObject locals "win") "active")
+            if truthy value137
+              call_method (lookup context scopeObject locals "win") "hide" []
             else
-              _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "showWindow" [])
-          dataValue.undefined
-        ui.Widget "Platform.Menu"
-          ui.Widget "Platform.MenuItem"
-            ui.live "text" (fn (s:ui.Scope) -> ui.Value = dataValue.call_method (ui.lookup s "win") "summary" [])
-            ui.flag "enabled" false
+              call_method (lookup context scopeObject locals "win") "showWindow" []
+          undefined
+        Platform.Menu
+          Platform.MenuItem
+            text: call_method (ui.lookup s "win") "summary" []
+            enabled: false
           ui.leaf "Platform.MenuSeparator"
-          ui.Widget "Platform.MenuItem"
-            ui.live "text" fn (s:ui.Scope) -> ui.Value
-              mut _q_t134 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "win") "running")
-                _q_t134 = (dataValue.str "Installing…")
-              else
-                _q_t134 = (dataValue.add (dataValue.add (dataValue.str "Install ") (dataValue.get (ui.lookup s "win") "appName")) (dataValue.str " Now"))
-              _q_t134
-            ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-              mut _q_t136 = (dataValue.lnot (dataValue.get (ui.lookup s "win") "running"))
-              if dataValue.truthy _q_t136
-                _q_t136 = (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "win") "plugged") "length") (dataValue.num 0.0))
-              mut _q_t135 = _q_t136
-              if dataValue.truthy _q_t135
-                _q_t135 = (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "win") "activeApps") "length") (dataValue.num 0.0))
-              _q_t135
-            ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "graft") "installNow" [(dataValue.str "")]))
-          ui.Widget "Platform.MenuItem"
-            ui.text "text" "Open graft"
-            ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "win") "showWindow" []))
-          ui.Widget "Platform.MenuItem"
-            ui.text "text" "Sign In to Apple…"
-            ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "graft") "signIn" []))
+          Platform.MenuItem
+            text:
+              value134 = if truthy (get (ui.lookup s "win") "running") then (str "Installing…") else (add (add (str "Install ") (get (ui.lookup s "win") "appName")) (str " Now"))
+              value134
+            enabled:
+              mut value136 = (lnot (get (ui.lookup s "win") "running"))
+              if truthy value136
+                value136 = (gt (get (get (ui.lookup s "win") "plugged") "length") (num 0.0))
+              mut value135 = value136
+              if truthy value135
+                value135 = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0))
+              value135
+            ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "installNow" [(str "")]))
+          Platform.MenuItem
+            text: "Open graft"
+            ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "win") "showWindow" []))
+          Platform.MenuItem
+            text: "Sign In to Apple…"
+            ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "signIn" []))
           ui.leaf "Platform.MenuSeparator"
-          ui.Widget "Platform.MenuItem"
-            ui.text "text" "Quit graft"
-            ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "win") "quitApp" []))
-      ui.Widget "Flickable"
-        ui.id "page"
-        ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-        ui.live "contentWidth" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "width")
-        ui.live "contentHeight" fn (s:ui.Scope) -> ui.Value
-          (dataValue.add (dataValue.get (ui.lookup s "body") "implicitHeight") (dataValue.num 40.0))
-        ui.live "boundsBehavior" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Flickable") "StopAtBounds")
-        ui.flag "clip" true
-        ui.Attached "ScrollBar"
+          Platform.MenuItem
+            text: "Quit graft"
+            ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "win") "quitApp" []))
+      Flickable
+        @id page
+        anchors.fill: ui.lookup s "parent"
+        contentWidth: ui.lookup s "width"
+        contentHeight:
+          (add (get (ui.lookup s "body") "implicitHeight") (num 40.0))
+        boundsBehavior: get (ui.lookup s "Flickable") "StopAtBounds"
+        clip: true
+        @attached ScrollBar
           ui.reference "vertical" 13
         ui.leaf "GScrollBar"
-        ui.Widget "ColumnLayout"
-          ui.id "body"
-          ui.num "y" 0.001
-          ui.num "x" 24.0
-          ui.explicit "width"
-          ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.sub (dataValue.get (ui.lookup s "page") "width") (dataValue.num 48.0))
-          ui.num "spacing" 10.0
-          ui.Widget "RowLayout"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.Attached "Layout"
-              ui.num "topMargin" 22.0
-            ui.Attached "Layout"
-              ui.num "bottomMargin" 6.0
-            ui.num "spacing" 14.0
-            ui.Widget "Image"
-              ui.live "source" fn (s:ui.Scope) -> ui.Value
-                mut _q_t142 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "win") "icons")
-                  _q_t142 = (dataValue.add (dataValue.get (ui.lookup s "win") "icons") (dataValue.str "/graft.svg"))
+        ColumnLayout
+          @id body
+          y: 0.001
+          x: 24.0
+          width: sub (get (ui.lookup s "page") "width") (num 48.0)
+          spacing: 10.0
+          RowLayout
+            @attached Layout
+              fillWidth: true
+            @attached Layout
+              topMargin: 22.0
+            @attached Layout
+              bottomMargin: 6.0
+            spacing: 14.0
+            Image
+              source:
+                value142 = if truthy (get (ui.lookup s "win") "icons") then (add (get (ui.lookup s "win") "icons") (str "/graft.svg")) else (str "")
+                value142
+              sourceSize:
+                (call_method (ui.lookup s "Qt") "size" [(num 64.0), (num 64.0)])
+              @attached Layout
+                preferredWidth: 64.0
+              @attached Layout
+                preferredHeight: 64.0
+            ColumnLayout
+              @attached Layout
+                fillWidth: true
+              spacing: 3.0
+              GLabel
+                text: "graft"
+                font.pixelSize: get (ui.lookup s "Theme") "large"
+                font.weight: get (ui.lookup s "Font") "Bold"
+              GLabel
+                @attached Layout
+                  fillWidth: true
+                text:
+                  value147 = if truthy (gt (get (get (ui.lookup s "win") "apps") "length") (num 1.0)) then (str "each app") else (str "it")
+                  value148 = if truthy (gt (get (get (ui.lookup s "win") "apps") "length") (num 1.0)) then (str "its project") else (str "the project")
+                  (add (add (add (add (add (add (str "Keeps ") (get (ui.lookup s "win") "appName")) (str " on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls ")) value147) (str " before the free 7-day signing runs out, and whenever ")) value148) (str " changes."))
+                color: get (ui.lookup s "Theme") "fgSecondary"
+                font.pixelSize: get (ui.lookup s "Theme") "small"
+                wrapMode: get (ui.lookup s "Text") "WordWrap"
+                elide: get (ui.lookup s "Text") "ElideNone"
+            GButton
+              @attached Layout
+                alignment: get (ui.lookup s "Qt") "AlignTop"
+              iconName: "help-about-symbolic"
+              capsule: true
+              flat: false
+              tip: "How graft works (F1)"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "helpPopup") "open" []))
+          Shortcut
+            sequence: "F1"
+            ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "helpPopup") "open" []))
+          Main.Group
+            visible:
+              mut value150 = (lnot (get (ui.lookup s "win") "testing"))
+              if truthy value150
+                value150 = (seq (get (get (ui.lookup s "win") "st") "usbmuxd") (bool false))
+              value150
+            Main.Row_
+              last: true
+              title: "Can't see USB devices"
+              detail:
+                value151 = orDefault (get (get (ui.lookup s "win") "st") "socket") (str "")
+                (add (add (str "graft talks to iPhones through usbmuxd (") value151) (str "), which isn't answering. On NixOS turn on services.usbmuxd.enable and rebuild."))
+          Main.Group
+            visible: get (ui.lookup s "win") "signInNeeded"
+            Main.Row_
+              last: true
+              title: "Apple wants you to sign in again"
+              detail:
+                (add (add (str "graft can't sign ") (get (ui.lookup s "win") "appName")) (str " until you sign in with your Apple ID password and the code Apple sends. It retries by itself afterwards."))
+              PushButton
+                primary: true
+                text: "Sign In…"
+                tip: "Opens a terminal running xtool's sign-in"
+                ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "signIn" []))
+          Main.Group
+            visible:
+              (seq (get (get (ui.lookup s "win") "phones") "length") (num 0.0))
+            Main.Row_
+              last: true
+              title: "No iPhone yet"
+              detail:
+                (add (add (str "Plug your iPhone into this computer with a USB cable and unlock it (the first time, tap Trust on the phone). graft then installs ") (get (ui.lookup s "win") "appName")) (str " by itself."))
+          Repeater
+            model: get (ui.lookup s "win") "phones"
+            ui.delegate "delegate" "Main.Group" buildMainGroup_delegate
+          RowLayout
+            @attached Layout
+              fillWidth: true
+            @attached Layout
+              topMargin: 2.0
+            spacing: 8.0
+            PushButton
+              primary: true
+              text:
+                mut value154 = undefined
+                if truthy (get (ui.lookup s "win") "running")
+                  value155 = if truthy (get (get (ui.lookup s "win") "st") "removing") then (str "Removing…") else (str "Installing…")
+                  value154 = value155
                 else
-                  _q_t142 = (dataValue.str "")
-                _q_t142
-              ui.live "sourceSize" fn (s:ui.Scope) -> ui.Value
-                (dataValue.call_method (ui.lookup s "Qt") "size" [(dataValue.num 64.0), (dataValue.num 64.0)])
-              ui.Attached "Layout"
-                ui.num "preferredWidth" 64.0
-              ui.Attached "Layout"
-                ui.num "preferredHeight" 64.0
-            ui.Widget "ColumnLayout"
-              ui.Attached "Layout"
-                ui.flag "fillWidth" true
-              ui.num "spacing" 3.0
-              ui.Widget "GLabel"
-                ui.text "text" "graft"
-                ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "large") "font"
-                ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "Bold") "font"
-              ui.Widget "GLabel"
-                ui.Attached "Layout"
-                  ui.flag "fillWidth" true
-                ui.live "text" fn (s:ui.Scope) -> ui.Value
-                  mut _q_t147 = dataValue.undefined
-                  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "win") "apps") "length") (dataValue.num 1.0))
-                    _q_t147 = (dataValue.str "each app")
-                  else
-                    _q_t147 = (dataValue.str "it")
-                  mut _q_t148 = dataValue.undefined
-                  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "win") "apps") "length") (dataValue.num 1.0))
-                    _q_t148 = (dataValue.str "its project")
-                  else
-                    _q_t148 = (dataValue.str "the project")
-                  (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Keeps ") (dataValue.get (ui.lookup s "win") "appName")) (dataValue.str " on your iPhone. Plug it in (overnight while it charges is ideal) and graft reinstalls ")) _q_t147) (dataValue.str " before the free 7-day signing runs out, and whenever ")) _q_t148) (dataValue.str " changes."))
-                ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "fgSecondary")
-                ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "small") "font"
-                ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-                ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-            ui.Widget "GButton"
-              ui.Attached "Layout"
-                ui.live "alignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "AlignTop")
-              ui.text "iconName" "help-about-symbolic"
-              ui.flag "capsule" true
-              ui.flag "flat" false
-              ui.text "tip" "How graft works (F1)"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "helpPopup") "open" []))
-          ui.Widget "Shortcut"
-            ui.text "sequence" "F1"
-            ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "helpPopup") "open" []))
-          ui.Widget "Main__Group"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              mut _q_t150 = (dataValue.lnot (dataValue.get (ui.lookup s "win") "testing"))
-              if dataValue.truthy _q_t150
-                _q_t150 = (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "win") "st") "usbmuxd") (dataValue.bool false))
-              _q_t150
-            ui.Widget "Main__Row_"
-              ui.flag "last" true
-              ui.text "title" "Can't see USB devices"
-              ui.live "detail" fn (s:ui.Scope) -> ui.Value
-                mut _q_t151 = (dataValue.get (dataValue.get (ui.lookup s "win") "st") "socket")
-                if not (dataValue.truthy _q_t151)
-                  _q_t151 = (dataValue.str "")
-                (dataValue.add (dataValue.add (dataValue.str "graft talks to iPhones through usbmuxd (") _q_t151) (dataValue.str "), which isn't answering. On NixOS turn on services.usbmuxd.enable and rebuild."))
-          ui.Widget "Main__Group"
-            ui.live "visible" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "win") "signInNeeded")
-            ui.Widget "Main__Row_"
-              ui.flag "last" true
-              ui.text "title" "Apple wants you to sign in again"
-              ui.live "detail" fn (s:ui.Scope) -> ui.Value
-                (dataValue.add (dataValue.add (dataValue.str "graft can't sign ") (dataValue.get (ui.lookup s "win") "appName")) (dataValue.str " until you sign in with your Apple ID password and the code Apple sends. It retries by itself afterwards."))
-              ui.Widget "PushButton"
-                ui.flag "primary" true
-                ui.text "text" "Sign In…"
-                ui.text "tip" "Opens a terminal running xtool's sign-in"
-                ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "graft") "signIn" []))
-          ui.Widget "Main__Group"
-            ui.live "visible" fn (s:ui.Scope) -> ui.Value
-              (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "win") "phones") "length") (dataValue.num 0.0))
-            ui.Widget "Main__Row_"
-              ui.flag "last" true
-              ui.text "title" "No iPhone yet"
-              ui.live "detail" fn (s:ui.Scope) -> ui.Value
-                (dataValue.add (dataValue.add (dataValue.str "Plug your iPhone into this computer with a USB cable and unlock it (the first time, tap Trust on the phone). graft then installs ") (dataValue.get (ui.lookup s "win") "appName")) (dataValue.str " by itself."))
-          ui.Widget "Repeater"
-            ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "win") "phones")
-            ui.delegate "delegate" "Main__Group" buildMain__Group_delegate
-          ui.Widget "RowLayout"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.Attached "Layout"
-              ui.num "topMargin" 2.0
-            ui.num "spacing" 8.0
-            ui.Widget "PushButton"
-              ui.flag "primary" true
-              ui.live "text" fn (s:ui.Scope) -> ui.Value
-                mut _q_t154 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (ui.lookup s "win") "running")
-                  mut _q_t155 = dataValue.undefined
-                  if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "win") "st") "removing")
-                    _q_t155 = (dataValue.str "Removing…")
-                  else
-                    _q_t155 = (dataValue.str "Installing…")
-                  _q_t154 = _q_t155
+                  value156 = if truthy (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 1.0)) then (str "Install All Now") else (str "Install Now")
+                  value154 = value156
+                value154
+              enabled:
+                mut value158 = (lnot (get (ui.lookup s "win") "running"))
+                if truthy value158
+                  value158 = (gt (get (get (ui.lookup s "win") "plugged") "length") (num 0.0))
+                mut value157 = value158
+                if truthy value157
+                  value157 = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0))
+                value157
+              tip:
+                mut value159 = undefined
+                if truthy (get (get (ui.lookup s "win") "plugged") "length")
+                  value160 = if truthy (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 1.0)) then (str "them, one after another,") else (str "it")
+                  value159 = (add (add (add (add (str "Build ") (get (ui.lookup s "win") "appName")) (str " and install ")) value160) (str " on the phone now"))
                 else
-                  mut _q_t156 = dataValue.undefined
-                  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "win") "activeApps") "length") (dataValue.num 1.0))
-                    _q_t156 = (dataValue.str "Install All Now")
-                  else
-                    _q_t156 = (dataValue.str "Install Now")
-                  _q_t154 = _q_t156
-                _q_t154
-              ui.live "enabled" fn (s:ui.Scope) -> ui.Value
-                mut _q_t158 = (dataValue.lnot (dataValue.get (ui.lookup s "win") "running"))
-                if dataValue.truthy _q_t158
-                  _q_t158 = (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "win") "plugged") "length") (dataValue.num 0.0))
-                mut _q_t157 = _q_t158
-                if dataValue.truthy _q_t157
-                  _q_t157 = (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "win") "activeApps") "length") (dataValue.num 0.0))
-                _q_t157
-              ui.live "tip" fn (s:ui.Scope) -> ui.Value
-                mut _q_t159 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "win") "plugged") "length")
-                  mut _q_t160 = dataValue.undefined
-                  if dataValue.truthy (dataValue.gt (dataValue.get (dataValue.get (ui.lookup s "win") "activeApps") "length") (dataValue.num 1.0))
-                    _q_t160 = (dataValue.str "them, one after another,")
-                  else
-                    _q_t160 = (dataValue.str "it")
-                  _q_t159 = (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "Build ") (dataValue.get (ui.lookup s "win") "appName")) (dataValue.str " and install ")) _q_t160) (dataValue.str " on the phone now"))
-                else
-                  _q_t159 = (dataValue.str "Plug your iPhone in first")
-                _q_t159
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "graft") "installNow" [(dataValue.str "")]))
-            ui.Widget "PushButton"
-              ui.text "text" "Sign In to Apple…"
-              ui.text "tip" "Sign in with your Apple ID again (when Apple asks for it)"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "graft") "signIn" []))
-            ui.Widget "Item"
-              ui.Attached "Layout"
-                ui.flag "fillWidth" true
-            ui.Widget "PushButton"
-              ui.text "text" "Logs"
-              ui.text "tip" "Open the folder with every install's full output"
-              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "graft") "openLogs" []))
-          ui.Widget "Main__SectionTitle"
-            ui.text "text" "Settings"
-          ui.Widget "Main__Group"
-            ui.Widget "Repeater"
-              ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "win") "apps")
-              ui.delegate "delegate" "Main__Row_" buildMain__Row__delegate
-            ui.Widget "Main__Row_"
-              ui.live "title" fn (s:ui.Scope) -> ui.Value
-                mut _q_t162 = dataValue.undefined
-                if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "win") "apps") "length")
-                  _q_t162 = (dataValue.str "Add another app")
-                else
-                  _q_t162 = (dataValue.str "Project")
-                _q_t162
-              ui.text "detail" "An xtool project folder (it has an xtool.yml). Each is installed on its own, one at a time."
-              ui.Widget "PushButton"
-                ui.text "text" "Add…"
-                ui.text "tip" "Pick an xtool project folder to keep installed too"
-                ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "folderDialog") "open" []))
-            ui.Widget "Main__Row_"
-              ui.text "title" "Install when plugged in"
-              ui.text "detail" "And again whenever the project changes while the phone stays plugged in."
-              ui.Widget "GSwitch"
-                ui.live "checked" fn (s:ui.Scope) -> ui.Value
-                  (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "automatic") (dataValue.bool false))
-                ui.text "tip" "Off: graft only installs when you choose Install Now"
+                  value159 = (str "Plug your iPhone in first")
+                value159
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "installNow" [(str "")]))
+            PushButton
+              text: "Sign In to Apple…"
+              tip: "Sign in with your Apple ID again (when Apple asks for it)"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "signIn" []))
+            Item
+              @attached Layout
+                fillWidth: true
+            PushButton
+              text: "Logs"
+              tip: "Open the folder with every install's full output"
+              ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "openLogs" []))
+          Main.SectionTitle
+            text: "Settings"
+          Main.Group
+            Repeater
+              model: get (ui.lookup s "win") "apps"
+              ui.delegate "delegate" "Main.Row_" buildMainRow_delegate
+            Main.Row_
+              title:
+                value162 = if truthy (get (get (ui.lookup s "win") "apps") "length") then (str "Add another app") else (str "Project")
+                value162
+              detail: "An xtool project folder (it has an xtool.yml). Each is installed on its own, one at a time."
+              PushButton
+                text: "Add…"
+                tip: "Pick an xtool project folder to keep installed too"
+                ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "folderDialog") "open" []))
+            Main.Row_
+              title: "Install when plugged in"
+              detail: "And again whenever the project changes while the phone stays plugged in."
+              GSwitch
+                checked:
+                  (sne (get (get (ui.lookup s "win") "cfg") "automatic") (bool false))
+                tip: "Off: graft only installs when you choose Install Now"
                 ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                  locals = dataValue.rootScope
-                  _q_t163 = dataValue.new_obj
-                  dataValue.obj_put _q_t163 "automatic" (dataValue.lookup context scopeObject locals "checked")
-                  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t163)])
-                  dataValue.undefined
-            ui.Widget "Main__Row_"
-              ui.text "title" "Install over Wi-Fi"
-              ui.live "detail" fn (s:ui.Scope) -> ui.Value
-                mut _q_t164 = (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "win") "st") "netmuxd") (dataValue.bool false))
-                if dataValue.truthy _q_t164
-                  _q_t164 = (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "wifi") (dataValue.bool false))
-                mut _q_t165 = dataValue.undefined
-                if dataValue.truthy _q_t164
-                  _q_t165 = (dataValue.str "netmuxd isn't running, so only USB works right now.")
-                else
-                  _q_t165 = (dataValue.str "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first.")
-                _q_t165
-              ui.Widget "GSwitch"
-                ui.live "checked" fn (s:ui.Scope) -> ui.Value
-                  (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "wifi") (dataValue.bool false))
-                ui.text "tip" "Off: only install over the USB cable"
+                  locals = rootScope
+                  value163 = new_obj
+                  obj_put value163 "automatic" (lookup context scopeObject locals "checked")
+                  call_method (lookup context scopeObject locals "win") "saveConfig" [(object value163)]
+                  undefined
+            Main.Row_
+              title: "Install over Wi-Fi"
+              detail:
+                mut value164 = (seq (get (get (ui.lookup s "win") "st") "netmuxd") (bool false))
+                if truthy value164
+                  value164 = (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false))
+                value165 = if truthy value164 then (str "netmuxd isn't running, so only USB works right now.") else (str "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first.")
+                value165
+              GSwitch
+                checked:
+                  (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false))
+                tip: "Off: only install over the USB cable"
                 ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                  locals = dataValue.rootScope
-                  _q_t166 = dataValue.new_obj
-                  dataValue.obj_put _q_t166 "wifi" (dataValue.lookup context scopeObject locals "checked")
-                  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t166)])
-                  dataValue.undefined
-            ui.Widget "Main__Row_"
-              ui.text "title" "Home Screen web apps"
-              ui.text "detail" "Icons for each app's web version (listed in the project's .graft-webclips), in one Home Screen folder. graft sends them when the phone connects; install them once in the phone's Settings."
-              ui.Widget "GSwitch"
-                ui.live "checked" fn (s:ui.Scope) -> ui.Value
-                  (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "webclips") (dataValue.bool false))
-                ui.text "tip" "Off: graft doesn't send the web app icons"
+                  locals = rootScope
+                  value166 = new_obj
+                  obj_put value166 "wifi" (lookup context scopeObject locals "checked")
+                  call_method (lookup context scopeObject locals "win") "saveConfig" [(object value166)]
+                  undefined
+            Main.Row_
+              title: "Home Screen web apps"
+              detail: "Icons for each app's web version (listed in the project's .graft-webclips), in one Home Screen folder. graft sends them when the phone connects; install them once in the phone's Settings."
+              GSwitch
+                checked:
+                  (sne (get (get (ui.lookup s "win") "cfg") "webclips") (bool false))
+                tip: "Off: graft doesn't send the web app icons"
                 ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                  locals = dataValue.rootScope
-                  _q_t167 = dataValue.new_obj
-                  dataValue.obj_put _q_t167 "webclips" (dataValue.lookup context scopeObject locals "checked")
-                  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t167)])
-                  dataValue.undefined
-            ui.Widget "Main__Row_"
-              ui.live "visible" fn (s:ui.Scope) -> ui.Value
-                (dataValue.sne (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "webclips") (dataValue.bool false))
-              ui.text "title" "Web apps folder"
-              ui.text "detail" "The Home Screen folder's name."
-              ui.Widget "GField"
-                ui.explicit "width"
-                ui.live "width" fn (s:ui.Scope) -> ui.Value
-                  (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 200.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-                ui.live "text" fn (s:ui.Scope) -> ui.Value
-                  mut _q_t168 = (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "webclipFolder")
-                  if not (dataValue.truthy _q_t168)
-                    _q_t168 = (dataValue.str "Web Apps")
-                  _q_t168
-                ui.text "tip" "Name of the Home Screen folder for the web app icons"
+                  locals = rootScope
+                  value167 = new_obj
+                  obj_put value167 "webclips" (lookup context scopeObject locals "checked")
+                  call_method (lookup context scopeObject locals "win") "saveConfig" [(object value167)]
+                  undefined
+            Main.Row_
+              visible:
+                (sne (get (get (ui.lookup s "win") "cfg") "webclips") (bool false))
+              title: "Web apps folder"
+              detail: "The Home Screen folder's name."
+              GField
+                width:
+                  (call_method (ui.lookup s "Math") "round" [(mul (num 200.0) (get (ui.lookup s "Theme") "pt"))])
+                text:
+                  value168 = orDefault (get (get (ui.lookup s "win") "cfg") "webclipFolder") (str "Web Apps")
+                  value168
+                tip: "Name of the Home Screen folder for the web app icons"
                 ui.on "editingFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                  locals = dataValue.rootScope
-                  mut _q_t169 = (dataValue.sne (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" []) (dataValue.str ""))
-                  if dataValue.truthy _q_t169
-                    _q_t169 = (dataValue.sne (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" []) (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "win") "cfg") "webclipFolder"))
-                  if dataValue.truthy _q_t169
-                    _q_t170 = dataValue.new_obj
-                    dataValue.obj_put _q_t170 "webclipFolder" (dataValue.call_method (dataValue.lookup context scopeObject locals "text") "trim" [])
-                    _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t170)])
-                  dataValue.undefined
-            ui.Widget "Main__Row_"
-              ui.text "title" "Reinstall after"
-              ui.text "detail" "Signing lasts 7 days; reinstalling daily keeps a full week ahead."
-              ui.Widget "Main__Stepper"
-                ui.live "value" fn (s:ui.Scope) -> ui.Value
-                  mut _q_t171 = (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "refreshAfterHours")
-                  if not (dataValue.truthy _q_t171)
-                    _q_t171 = (dataValue.num 20.0)
-                  _q_t171
-                ui.num "from" 1.0
-                ui.num "to" 160.0
-                ui.num "step" 1.0
-                ui.text "unit" "hours"
-                ui.text "tip" "How old the last install must be before plugging in reinstalls it"
+                  locals = rootScope
+                  mut value169 = (sne (call_method (lookup context scopeObject locals "text") "trim" []) (str ""))
+                  if truthy value169
+                    value169 = (sne (call_method (lookup context scopeObject locals "text") "trim" []) (get (get (lookup context scopeObject locals "win") "cfg") "webclipFolder"))
+                  if truthy value169
+                    value170 = new_obj
+                    obj_put value170 "webclipFolder" (call_method (lookup context scopeObject locals "text") "trim" [])
+                    call_method (lookup context scopeObject locals "win") "saveConfig" [(object value170)]
+                  undefined
+            Main.Row_
+              title: "Reinstall after"
+              detail: "Signing lasts 7 days; reinstalling daily keeps a full week ahead."
+              Main.Stepper
+                value:
+                  value171 = orDefault (get (get (ui.lookup s "win") "cfg") "refreshAfterHours") (num 20.0)
+                  value171
+                from: 1.0
+                to: 160.0
+                step: 1.0
+                unit: "hours"
+                tip: "How old the last install must be before plugging in reinstalls it"
                 ui.on "changed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                  locals = dataValue.rootScope
-                  dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-                  _q_t172 = dataValue.new_obj
-                  dataValue.obj_put _q_t172 "refreshAfterHours" (dataValue.lookup context scopeObject locals "v")
-                  (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t172)])
-            ui.Widget "Main__Row_"
-              ui.text "title" "Remind me"
-              ui.text "detail" "When the app is this close to expiring and the phone isn't plugged in."
-              ui.Widget "Main__Stepper"
-                ui.live "value" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "win") "remindHours")
-                ui.num "from" 1.0
-                ui.num "to" 160.0
-                ui.num "step" 1.0
-                ui.text "unit" "hours"
-                ui.text "tip" "Hours before the app stops opening"
+                  locals = rootScope
+                  obj_put locals "v" (arg arguments 0)
+                  value172 = new_obj
+                  obj_put value172 "refreshAfterHours" (lookup context scopeObject locals "v")
+                  (call_method (lookup context scopeObject locals "win") "saveConfig" [(object value172)])
+            Main.Row_
+              title: "Remind me"
+              detail: "When the app is this close to expiring and the phone isn't plugged in."
+              Main.Stepper
+                value: get (ui.lookup s "win") "remindHours"
+                from: 1.0
+                to: 160.0
+                step: 1.0
+                unit: "hours"
+                tip: "Hours before the app stops opening"
                 ui.on "changed" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                  locals = dataValue.rootScope
-                  dataValue.obj_put locals "v" (dataValue.arg arguments 0)
-                  _q_t173 = dataValue.new_obj
-                  dataValue.obj_put _q_t173 "remindHours" (dataValue.lookup context scopeObject locals "v")
-                  (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t173)])
-            ui.Widget "Main__Row_"
-              ui.flag "last" true
-              ui.text "title" "Build"
-              ui.text "detail" "Release runs faster on the phone; debug builds faster here."
-              ui.Widget "GCombo"
-                ui.explicit "width"
-                ui.live "width" fn (s:ui.Scope) -> ui.Value
-                  (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 110.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-                ui.live "model" (fn (s:ui.Scope) -> ui.Value = dataValue.arr [(dataValue.str "release"), (dataValue.str "debug")])
-                ui.live "currentIndex" fn (s:ui.Scope) -> ui.Value
-                  mut _q_t174 = dataValue.undefined
-                  if dataValue.truthy (dataValue.seq (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "configuration") (dataValue.str "debug"))
-                    _q_t174 = (dataValue.num 1.0)
-                  else
-                    _q_t174 = (dataValue.num 0.0)
-                  _q_t174
-                ui.text "tip" "xtool's build configuration"
+                  locals = rootScope
+                  obj_put locals "v" (arg arguments 0)
+                  value173 = new_obj
+                  obj_put value173 "remindHours" (lookup context scopeObject locals "v")
+                  (call_method (lookup context scopeObject locals "win") "saveConfig" [(object value173)])
+            Main.Row_
+              last: true
+              title: "Build"
+              detail: "Release runs faster on the phone; debug builds faster here."
+              GCombo
+                width:
+                  (call_method (ui.lookup s "Math") "round" [(mul (num 110.0) (get (ui.lookup s "Theme") "pt"))])
+                model: arr [(str "release"), (str "debug")]
+                currentIndex:
+                  value174 = if truthy (seq (get (get (ui.lookup s "win") "cfg") "configuration") (str "debug")) then (num 1.0) else (num 0.0)
+                  value174
+                tip: "xtool's build configuration"
                 ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                  locals = dataValue.rootScope
-                  _q_t175 = dataValue.new_obj
-                  dataValue.obj_put _q_t175 "configuration" (dataValue.lookup context scopeObject locals "currentText")
-                  _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t175)])
-                  dataValue.undefined
-          ui.Widget "Main__SectionTitle"
-            ui.text "text" "Activity"
-          ui.Widget "Rectangle"
-            ui.Attached "Layout"
-              ui.flag "fillWidth" true
-            ui.Attached "Layout"
-              ui.live "preferredHeight" fn (s:ui.Scope) -> ui.Value
-                (dataValue.call_method (ui.lookup s "Math") "round" [(dataValue.mul (dataValue.num 170.0) (dataValue.get (ui.lookup s "Theme") "pt"))])
-            ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassRadius")
-            ui.live "color" fn (s:ui.Scope) -> ui.Value
-              mut _q_t178 = dataValue.undefined
-              if dataValue.truthy (dataValue.get (ui.lookup s "Theme") "dark")
-                _q_t178 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.22)])
-              else
-                _q_t178 = (dataValue.call_method (ui.lookup s "Qt") "rgba" [(dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.0), (dataValue.num 0.035)])
-              _q_t178
-            ui.value "width" (dataValue.num 1.0) "border"
-            ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "separator") "border"
-            ui.Widget "Flickable"
-              ui.id "logView"
-              ui.live "fill" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "parent") "anchors"
-              ui.value "margins" (dataValue.num 10.0) "anchors"
-              ui.live "contentWidth" (fn (s:ui.Scope) -> ui.Value = ui.lookup s "width")
-              ui.live "contentHeight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "logLabel") "implicitHeight")
-              ui.flag "clip" true
-              ui.live "boundsBehavior" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Flickable") "StopAtBounds")
-              ui.Attached "ScrollBar"
+                  locals = rootScope
+                  value175 = new_obj
+                  obj_put value175 "configuration" (lookup context scopeObject locals "currentText")
+                  call_method (lookup context scopeObject locals "win") "saveConfig" [(object value175)]
+                  undefined
+          Main.SectionTitle
+            text: "Activity"
+          Rectangle
+            @attached Layout
+              fillWidth: true
+            @attached Layout
+              preferredHeight:
+                (call_method (ui.lookup s "Math") "round" [(mul (num 170.0) (get (ui.lookup s "Theme") "pt"))])
+            radius: get (ui.lookup s "Theme") "glassRadius"
+            color:
+              value178 = if truthy (get (ui.lookup s "Theme") "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.22)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.035)])
+              value178
+            ui.value "width" (num 1.0) "border"
+            border.color: get (ui.lookup s "Theme") "separator"
+            Flickable
+              @id logView
+              anchors.fill: ui.lookup s "parent"
+              ui.value "margins" (num 10.0) "anchors"
+              contentWidth: ui.lookup s "width"
+              contentHeight: get (ui.lookup s "logLabel") "implicitHeight"
+              clip: true
+              boundsBehavior: get (ui.lookup s "Flickable") "StopAtBounds"
+              @attached ScrollBar
                 ui.reference "vertical" 57
               ui.on "contentHeightChanged" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-                locals = dataValue.rootScope
-                _ = (dataValue.assign context scopeObject locals "contentY" (dataValue.call_method (dataValue.lookup context scopeObject locals "Math") "max" [(dataValue.num 0.0), (dataValue.sub (dataValue.lookup context scopeObject locals "contentHeight") (dataValue.lookup context scopeObject locals "height"))]))
-                dataValue.undefined
+                locals = rootScope
+                assign context scopeObject locals "contentY" (call_method (lookup context scopeObject locals "Math") "max" [(num 0.0), (sub (lookup context scopeObject locals "contentHeight") (lookup context scopeObject locals "height"))])
+                undefined
               ui.leaf "GScrollBar"
-              ui.Widget "TextEdit"
-                ui.id "logLabel"
-                ui.explicit "width"
-                ui.live "width" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "logView") "width")
-                ui.flag "readOnly" true
-                ui.flag "selectByMouse" true
-                ui.live "text" fn (s:ui.Scope) -> ui.Value
-                  mut _q_t180 = dataValue.undefined
-                  if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "win") "logText") "length")
-                    _q_t180 = (dataValue.call_method (dataValue.get (ui.lookup s "win") "logText") "trim" [])
-                  else
-                    _q_t180 = (dataValue.str "Nothing yet.")
-                  _q_t180
-                ui.live "color" fn (s:ui.Scope) -> ui.Value
-                  mut _q_t181 = dataValue.undefined
-                  if dataValue.truthy (dataValue.get (dataValue.get (ui.lookup s "win") "logText") "length")
-                    _q_t181 = (dataValue.get (ui.lookup s "Theme") "fg")
-                  else
-                    _q_t181 = (dataValue.get (ui.lookup s "Theme") "fgTertiary")
-                  _q_t181
-                ui.live "family" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "mono") "font"
-                ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "caption") "font"
-                ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "TextEdit") "Wrap")
-                ui.live "renderType" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "NativeRendering")
-                ui.live "selectionColor" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "accent")
-      ui.Widget "Platform.FolderDialog"
-        ui.id "folderDialog"
-        ui.text "title" "Add an xtool project"
+              TextEdit
+                @id logLabel
+                width: get (ui.lookup s "logView") "width"
+                readOnly: true
+                selectByMouse: true
+                text:
+                  value180 = if truthy (get (get (ui.lookup s "win") "logText") "length") then (call_method (get (ui.lookup s "win") "logText") "trim" []) else (str "Nothing yet.")
+                  value180
+                color:
+                  value181 = if truthy (get (get (ui.lookup s "win") "logText") "length") then (get (ui.lookup s "Theme") "fg") else (get (ui.lookup s "Theme") "fgTertiary")
+                  value181
+                font.family: get (ui.lookup s "Theme") "mono"
+                font.pixelSize: get (ui.lookup s "Theme") "caption"
+                wrapMode: get (ui.lookup s "TextEdit") "Wrap"
+                renderType: get (ui.lookup s "Text") "NativeRendering"
+                selectionColor: get (ui.lookup s "Theme") "accent"
+      Platform.FolderDialog
+        @id folderDialog
+        title: "Add an xtool project"
         ui.on "accepted" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
-          locals = dataValue.rootScope
-          dataValue.obj_put locals "path" (dataValue.invoke context scopeObject locals "decodeURIComponent" [(dataValue.call_method (dataValue.call_method (dataValue.lookup context scopeObject locals "folder") "toString" []) "replace" [(dataValue.new_regexp "^file:\\/\\/" ""), (dataValue.str "")])])
-          mut _q_t182 = (dataValue.get (dataValue.get (dataValue.lookup context scopeObject locals "win") "cfg") "projects")
-          if not (dataValue.truthy _q_t182)
-            _q_t182 = (dataValue.arr [])
-          dataValue.obj_put locals "list" (dataValue.call_method _q_t182 "filter" [(dataValue.fun "" (fn (invocation:dataValue.Call) -> dataValue.Value = (dataValue.sne (dataValue.arg invocation.args 0) (dataValue.lookup context scopeObject locals "path"))))])
-          _q_t183 = dataValue.new_obj
-          dataValue.obj_put _q_t183 "projects" (dataValue.call_method (dataValue.lookup context scopeObject locals "list") "concat" [(dataValue.arr [(dataValue.lookup context scopeObject locals "path")])])
-          _ = (dataValue.call_method (dataValue.lookup context scopeObject locals "win") "saveConfig" [(dataValue.object _q_t183)])
-          dataValue.undefined
-    ui.Widget "Popup"
-      ui.id "helpPopup"
-      ui.live "centerIn" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Overlay") "overlay") "anchors"
-      ui.explicit "width"
-      ui.live "width" fn (s:ui.Scope) -> ui.Value
-        (dataValue.call_method (ui.lookup s "Math") "min" [(dataValue.sub (dataValue.get (ui.lookup s "win") "width") (dataValue.num 48.0)), (dataValue.num 460.0)])
-      ui.flag "modal" true
-      ui.num "padding" 20.0
-      ui.Attached "Overlay"
+          locals = rootScope
+          obj_put locals "path" (invoke context scopeObject locals "decodeURIComponent" [(call_method (call_method (lookup context scopeObject locals "folder") "toString" []) "replace" [(new_regexp "^file:\\/\\/" ""), (str "")])])
+          mut value182 = (get (get (lookup context scopeObject locals "win") "cfg") "projects")
+          if not (truthy value182)
+            value182 = (arr [])
+          obj_put locals "list" (call_method value182 "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (arg invocation.args 0) (lookup context scopeObject locals "path"))))])
+          value183 = new_obj
+          obj_put value183 "projects" (call_method (lookup context scopeObject locals "list") "concat" [(arr [(lookup context scopeObject locals "path")])])
+          call_method (lookup context scopeObject locals "win") "saveConfig" [(object value183)]
+          undefined
+    Popup
+      @id helpPopup
+      anchors.centerIn: get (ui.lookup s "Overlay") "overlay"
+      width:
+        (call_method (ui.lookup s "Math") "min" [(sub (get (ui.lookup s "win") "width") (num 48.0)), (num 460.0)])
+      modal: true
+      padding: 20.0
+      @attached Overlay
         ui.delegate "modal" "Rectangle" buildRectangle_modal
       ui.reference "background" 61
       ui.reference "contentItem" 62
-      ui.Widget "Rectangle"
-        ui.live "radius" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "windowRadius")
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassMenu")
-        ui.live "color" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "glassEdge") "border"
-        ui.value "width" (dataValue.num 1.0) "border"
-      ui.Widget "ColumnLayout"
-        ui.num "spacing" 12.0
-        ui.Widget "GLabel"
-          ui.text "text" "How graft works"
-          ui.live "pixelSize" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Theme") "title") "font"
-          ui.live "weight" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Font") "DemiBold") "font"
-        ui.Widget "GLabel"
-          ui.Attached "Layout"
-            ui.flag "fillWidth" true
-          ui.live "wrapMode" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "WordWrap")
-          ui.live "elide" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "ElideNone")
-          ui.live "textFormat" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Text") "StyledText")
-          ui.num "lineHeight" 1.15
-          ui.live "text" fn (s:ui.Scope) -> ui.Value
-            mut _q_t186 = (dataValue.get (dataValue.get (ui.lookup s "win") "cfg") "refreshAfterHours")
-            if not (dataValue.truthy _q_t186)
-              _q_t186 = (dataValue.num 20.0)
-            (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.add (dataValue.str "A free Apple ID signs apps for <b>7 days</b>; after that the app won't open until it's installed again.<br><br>") (dataValue.str "graft watches for your iPhone on USB and on Wi-Fi. When it's plugged in (or on this network, once it has been plugged in once), every app (")) (dataValue.get (ui.lookup s "win") "appName")) (dataValue.str ") installed more than ")) _q_t186) (dataValue.str " hours ago is built with xtool and installed again, one at a time.<br><br>")) (dataValue.str "While the phone is plugged in, any change to a project (a saved edit or a commit) installs that app a few seconds later.<br><br>")) (dataValue.str "Each app has a switch in Settings. Turn it off and graft takes the app off your iPhone (right away if it's plugged in, else next time); turn it on and graft installs it right away.<br><br>")) (dataValue.str "If the phone hasn't been plugged in and the app is about to expire, graft reminds you. When Apple asks for your password again, graft tells you and <b>Sign In to Apple…</b> opens a terminal for it.<br><br>")) (dataValue.str "Closing the window keeps graft running in the tray."))
-        ui.Widget "PushButton"
-          ui.flag "primary" true
-          ui.text "text" "Done"
-          ui.Attached "Layout"
-            ui.live "alignment" (fn (s:ui.Scope) -> ui.Value = dataValue.get (ui.lookup s "Qt") "AlignRight")
-          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (dataValue.call_method (ui.lookup s "helpPopup") "close" []))
+      Rectangle
+        radius: get (ui.lookup s "Theme") "windowRadius"
+        color: get (ui.lookup s "Theme") "glassMenu"
+        border.color: get (ui.lookup s "Theme") "glassEdge"
+        ui.value "width" (num 1.0) "border"
+      ColumnLayout
+        spacing: 12.0
+        GLabel
+          text: "How graft works"
+          font.pixelSize: get (ui.lookup s "Theme") "title"
+          font.weight: get (ui.lookup s "Font") "DemiBold"
+        GLabel
+          @attached Layout
+            fillWidth: true
+          wrapMode: get (ui.lookup s "Text") "WordWrap"
+          elide: get (ui.lookup s "Text") "ElideNone"
+          textFormat: get (ui.lookup s "Text") "StyledText"
+          lineHeight: 1.15
+          text:
+            value186 = orDefault (get (get (ui.lookup s "win") "cfg") "refreshAfterHours") (num 20.0)
+            (add (add (add (add (add (add (add (add (add (str "A free Apple ID signs apps for <b>7 days</b>; after that the app won't open until it's installed again.<br><br>") (str "graft watches for your iPhone on USB and on Wi-Fi. When it's plugged in (or on this network, once it has been plugged in once), every app (")) (get (ui.lookup s "win") "appName")) (str ") installed more than ")) value186) (str " hours ago is built with xtool and installed again, one at a time.<br><br>")) (str "While the phone is plugged in, any change to a project (a saved edit or a commit) installs that app a few seconds later.<br><br>")) (str "Each app has a switch in Settings. Turn it off and graft takes the app off your iPhone (right away if it's plugged in, else next time); turn it on and graft installs it right away.<br><br>")) (str "If the phone hasn't been plugged in and the app is about to expire, graft reminds you. When Apple asks for your password again, graft tells you and <b>Sign In to Apple…</b> opens a terminal for it.<br><br>")) (str "Closing the window keeps graft running in the tray."))
+        PushButton
+          primary: true
+          text: "Done"
+          @attached Layout
+            alignment: get (ui.lookup s "Qt") "AlignRight"
+          ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "helpPopup") "close" []))
 
 pub def register -> ()
   ui_items.init
   ui_core.register_namespace "Platform" "Qt.labs.platform"
-  ui_core.register_component "Main__Group" "Rectangle" buildMain__Group_Group
-  ui_core.register_component "Main__Row_" "Item" buildMain__Row__Row_
-  ui_core.register_component "Main__SectionTitle" "GLabel" buildMain__SectionTitle_SectionTitle
-  ui_core.register_component "Main__Stepper" "Rectangle" buildMain__Stepper_Stepper
-  ui_core.register_component "Main__Pill" "Rectangle" buildMain__Pill_Pill
+  ui_core.register_component "Main.Group" "Rectangle" buildMainGroup_Group
+  ui_core.register_component "Main.Row_" "Item" buildMainRow_Row_
+  ui_core.register_component "Main.SectionTitle" "GLabel" buildMainSectionTitle_SectionTitle
+  ui_core.register_component "Main.Stepper" "Rectangle" buildMainStepper_Stepper
+  ui_core.register_component "Main.Pill" "Rectangle" buildMainPill_Pill
   ui_core.register_component "Main" "ApplicationWindow" build_Main
