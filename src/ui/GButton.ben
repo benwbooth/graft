@@ -27,11 +27,7 @@ def view1 -> ui.Entry
     implicitWidth:
       mut value0 = undefined
       if truthy (ui.lookup s "text")
-        mut value1 = undefined
-        if truthy (ui.lookup s "iconName")
-          value1 = (add (ui.lookup s "iconSize") (num 6.0))
-        else
-          value1 = (num 0.0)
+        value1 = if truthy (ui.lookup s "iconName") then (add (ui.lookup s "iconSize") (num 6.0)) else (num 0.0)
         value0 = (add (add (get (ui.lookup s "label") "implicitWidth") (num 20.0)) value1)
       else
         value0 = (add (ui.lookup s "implicitHeight") (num 4.0))
@@ -39,22 +35,14 @@ def view1 -> ui.Entry
     hoverEnabled: true
     focusPolicy: get (ui.lookup s "Qt") "NoFocus"
     opacity:
-      mut value2 = undefined
-      if truthy (ui.lookup s "enabled")
-        value2 = (num 1.0)
-      else
-        value2 = (num 0.35)
-      value2
+      value2 = if truthy (ui.lookup s "enabled") then (num 1.0) else (num 0.35)
+      if truthy (ui.lookup s "enabled") then (num 1.0) else (num 0.35)
     ui.reference "background" 1
     ui.reference "contentItem" 4
     Rectangle
       radius:
-        mut value3 = undefined
-        if truthy (get (ui.lookup s "b") "capsule")
-          value3 = (div (ui.lookup s "height") (num 2.0))
-        else
-          value3 = (get (ui.lookup s "Theme") "radius")
-        value3
+        value3 = if truthy (get (ui.lookup s "b") "capsule") then (div (ui.lookup s "height") (num 2.0)) else (get (ui.lookup s "Theme") "radius")
+        if truthy (get (ui.lookup s "b") "capsule") then (div (ui.lookup s "height") (num 2.0)) else (get (ui.lookup s "Theme") "radius")
       color:
         mut value4 = (get (ui.lookup s "b") "down")
         if not (truthy value4)
@@ -67,11 +55,7 @@ def view1 -> ui.Entry
           if truthy (get (ui.lookup s "b") "hovered")
             value6 = (get (ui.lookup s "Theme") "hover")
           else
-            mut value7 = undefined
-            if truthy (get (ui.lookup s "b") "flat")
-              value7 = (str "transparent")
-            else
-              value7 = (get (ui.lookup s "Theme") "field")
+            value7 = if truthy (get (ui.lookup s "b") "flat") then (str "transparent") else (get (ui.lookup s "Theme") "field")
             value6 = value7
           value5 = value6
         value5
