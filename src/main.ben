@@ -15,7 +15,7 @@ import ui_core
 import ui_js
 import ui_scene
 
-def _print_help -> ()
+pub def _print_help -> ()
   print "graft"
   print ""
   print "Keeps an xtool-built iOS app installed on your iPhone: plug it in and graft"
@@ -30,7 +30,7 @@ def _print_help -> ()
   print "  graft-cli export-pairing [udid] [out]         export .mobiledevicepairing for on-device auto-refresh"
   print "  graft-cli loopback-rules [lan_if] [vpn_if]    print ldprobe nftables router rules (frees iOS VPN slot)"
 
-def _resolve_icons_dir -> String
+pub def _resolve_icons_dir -> String
   existing = (env.get "GRAFT_ICONS") ?? ""
   if (not existing.is_empty) and ((Path existing).join "graft.svg").is_file
     return existing

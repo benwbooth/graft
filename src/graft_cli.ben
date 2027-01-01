@@ -18,7 +18,7 @@ from webclips import Gathered
 pub def is_cli_cmd cmd:String -> bool
   cmd == "status" or cmd == "watch" or cmd == "install" or cmd == "webclips-profile" or cmd == "webclips-folder" or cmd == "build-ipa" or cmd == "serve" or cmd == "export-pairing" or cmd == "loopback-rules" or cmd == "sync-phone"
 
-def _realpath_or_self p:String -> Path
+pub def _realpath_or_self p:String -> Path
   rp = fs.realpath p
   if rp.is_empty
     return Path p
@@ -266,7 +266,7 @@ pub def run args:Array[String] -> i32
       print "graft-cli status | watch | install [project] | build-ipa [--rebuild] [project] | serve [--port 8787] [--serve-pairing] | export-pairing [udid] [out] | loopback-rules [lan] [vpn]"
       0
 
-def _run_watch_or_install once:bool only:Option[Path] -> i32
+pub def _run_watch_or_install once:bool only:Option[Path] -> i32
   ch: Channel[Update] = channel
   engine = Engine.new fn (u) -> ()
     ch.send u

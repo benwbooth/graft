@@ -15,13 +15,13 @@ import ui_scene
 from controller import Graft
 from lib import Update
 
-static mut G_CTRLS: Array[Graft] = []
-static mut G_OBJS: Array[i64] = []
-static mut G_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
-static mut G_TRAY_CHS: Array[Option[Channel[String]]] = []
-static mut G_REGISTERED: bool = false
+pub static mut G_CTRLS: Array[Graft] = []
+pub static mut G_OBJS: Array[i64] = []
+pub static mut G_OBJ_TO_IDX: Dict[i64, i64] = Dict.new
+pub static mut G_TRAY_CHS: Array[Option[Channel[String]]] = []
+pub static mut G_REGISTERED: bool = false
 
-def ensure_ctrl obj:i64 -> i64
+pub def ensure_ctrl obj:i64 -> i64
   if G_OBJ_TO_IDX.contains obj
     return G_OBJ_TO_IDX[obj]
   idx = G_CTRLS.length
@@ -32,7 +32,7 @@ def ensure_ctrl obj:i64 -> i64
   G_OBJ_TO_IDX[obj] = idx
   idx
 
-def _push_tray_state snap:json.Json tray_upd_tx:Channel[String] -> ()
+pub def _push_tray_state snap:json.Json tray_upd_tx:Channel[String] -> ()
   running = not (snap.get "running").is_null
   remind_h = if (snap.get "config").is_object and ((snap.get "config").get "remindHours").to_i64 > 0 then ((snap.get "config").get "remindHours").to_i64 else 36
   mut sign_in = false
@@ -60,11 +60,11 @@ def _push_tray_state snap:json.Json tray_upd_tx:Channel[String] -> ()
   sum_clean = sum_raw.replace "|" " "
   tray_upd_tx.send "$sum_clean|$icon|$run_f|$can_i"
 
-def init_graft obj:i64 -> ()
+pub def init_graft obj:i64 -> ()
   _ = ensure_ctrl obj
   ui_core.write_raw obj "stateJson" (ui_js.str "{}")
 
-def g_start r:ui_js.HostReq -> ui_js.Val
+pub def g_start r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   is_shot = (not (env.get "BENUI_SCREENSHOT" ?? "").is_empty) or (not (env.get "GRAFT_SCREENSHOT" ?? "").is_empty)
   is_test = (not (env.get "GRAFT_TEST" ?? "").is_empty) or (not (env.get "UIPROBE_SCRIPT" ?? "").is_empty)
@@ -83,18 +83,18 @@ def g_start r:ui_js.HostReq -> ui_js.Val
     source.start_server_thread src_port serve_pair
   ui_js.Val.Undef
 
-def g_install_now r:ui_js.HostReq -> ui_js.Val
+pub def g_install_now r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   proj = ui_js.to_str (ui_js.arg r.args 0)
   ui_js.bool (G_CTRLS[idx].install_now proj)
 
-def g_install_on r:ui_js.HostReq -> ui_js.Val
+pub def g_install_on r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   udid = ui_js.to_str (ui_js.arg r.args 0)
   proj = ui_js.to_str (ui_js.arg r.args 1)
   ui_js.bool (G_CTRLS[idx].install_on udid proj)
 
-def g_set_phone_app r:ui_js.HostReq -> ui_js.Val
+pub def g_set_phone_app r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   udid = ui_js.to_str (ui_js.arg r.args 0)
   proj = ui_js.to_str (ui_js.arg r.args 1)
@@ -102,7 +102,7 @@ def g_set_phone_app r:ui_js.HostReq -> ui_js.Val
   G_CTRLS[idx].set_phone_app udid proj on
   ui_js.Val.Undef
 
-def g_set_phone_webclip r:ui_js.HostReq -> ui_js.Val
+pub def g_set_phone_webclip r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   udid = ui_js.to_str (ui_js.arg r.args 0)
   lbl = ui_js.to_str (ui_js.arg r.args 1)
@@ -110,30 +110,30 @@ def g_set_phone_webclip r:ui_js.HostReq -> ui_js.Val
   G_CTRLS[idx].set_phone_webclip udid lbl on
   ui_js.Val.Undef
 
-def g_set_enabled r:ui_js.HostReq -> ui_js.Val
+pub def g_set_enabled r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   proj = ui_js.to_str (ui_js.arg r.args 0)
   on = ui_js.truthy (ui_js.arg r.args 1)
   G_CTRLS[idx].set_enabled proj on
   ui_js.Val.Undef
 
-def g_save_config r:ui_js.HostReq -> ui_js.Val
+pub def g_save_config r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   raw_json = ui_js.to_str (ui_js.arg r.args 0)
   G_CTRLS[idx].save_config raw_json
   ui_js.Val.Undef
 
-def g_sign_in r:ui_js.HostReq -> ui_js.Val
+pub def g_sign_in r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   G_CTRLS[idx].sign_in
   ui_js.Val.Undef
 
-def g_open_logs r:ui_js.HostReq -> ui_js.Val
+pub def g_open_logs r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   G_CTRLS[idx].open_logs
   ui_js.Val.Undef
 
-def g_set_icon_theme r:ui_js.HostReq -> ui_js.Val
+pub def g_set_icon_theme r:ui_js.HostReq -> ui_js.Val
   arg0 = ui_js.arg r.args 0
   is_dark = match arg0
     ui_js.Val.Str s ->
@@ -144,12 +144,12 @@ def g_set_icon_theme r:ui_js.HostReq -> ui_js.Val
     ui_core.mark_dirty
   ui_js.Val.Undef
 
-def g_env r:ui_js.HostReq -> ui_js.Val
+pub def g_env r:ui_js.HostReq -> ui_js.Val
   idx = ensure_ctrl r.h
   name = ui_js.to_str (ui_js.arg r.args 0)
   ui_js.str (G_CTRLS[idx].env name)
 
-def g_grab_windows r:ui_js.HostReq -> ui_js.Val
+pub def g_grab_windows r:ui_js.HostReq -> ui_js.Val
   out_path = ui_js.to_str (ui_js.arg r.args 0)
   if out_path.is_empty
     return ui_js.Val.Undef

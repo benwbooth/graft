@@ -47,20 +47,20 @@ pub enum Installed
 
 @derive(Debug)
 pub struct Failure
-  kind: FailureKind
-  message: String
+  pub kind: FailureKind
+  pub message: String
 
 ## Seconds without any output before an install counts as stuck.
-const STALL_SECS: i64 = 300
+pub const STALL_SECS: i64 = 300
 ## Once the copy to the phone is past 90%: quiet this long means iOS staged the update.
-const STAGED_SECS: i64 = 45
+pub const STAGED_SECS: i64 = 45
 ## How long xtool may sit at "Waiting for device to be connected".
-const DEVICE_WAIT_SECS: i64 = 30
+pub const DEVICE_WAIT_SECS: i64 = 30
 
-def _now_secs -> i64
+pub def _now_secs -> i64
   datetime.now_utc.timestamp_millis / 1000
 
-def _sleep_ms ms:i64 -> ()
+pub def _sleep_ms ms:i64 -> ()
   if ms <= 0
     return ()
   unsafe
@@ -69,7 +69,7 @@ def _sleep_ms ms:i64 -> ()
     if fn_us != 0
       _ = ffi.call1 fn_us (ms * 1000)
 
-def _fmt_dec val:i64 width:i64 -> String
+pub def _fmt_dec val:i64 width:i64 -> String
   mut neg = false
   mut v = val
   if v < 0
@@ -83,7 +83,7 @@ def _fmt_dec val:i64 width:i64 -> String
     return "-$s"
   s
 
-def _fmt_hex64_lower h:i64 -> String
+pub def _fmt_hex64_lower h:i64 -> String
   digits = "0123456789abcdef"
   mut out = ""
   mut k: i64 = 0
@@ -94,7 +94,7 @@ def _fmt_hex64_lower h:i64 -> String
     k += 1
   out
 
-def _realpath_c p:String -> Option[String]
+pub def _realpath_c p:String -> Option[String]
   if p.is_empty
     return None
   mut out = ""
@@ -125,7 +125,7 @@ pub def shell_quote s:String -> String
   "'$escaped'"
 
 ## Strips terminal colour codes.
-def plain s:String -> String
+pub def plain s:String -> String
   mut out = ""
   n = s.length
   mut i: i64 = 0
@@ -172,7 +172,7 @@ pub def parse_line raw:String -> Option[Line]
   Some (Line.Text s)
 
 ## What a failed run's output says went wrong.
-def _condense_error msg:String -> String
+pub def _condense_error msg:String -> String
   mut s = msg.trim
   u_idx = str_index_of s "underlying error: "
   if u_idx >= 0
@@ -208,7 +208,7 @@ pub def classify output:Array[String] asked:Option[String] -> Failure
     kind
     message: _condense_error last_error
 
-def _first_newline_pos s:String -> i64
+pub def _first_newline_pos s:String -> i64
   n = s.length
   mut i: i64 = 0
   while i < n
@@ -367,7 +367,7 @@ pub def matching ids:Array[String] bundle:String -> Array[String]
     i += 1
   m
 
-def _last_line t:String -> Option[String]
+pub def _last_line t:String -> Option[String]
   mut last = ""
   for ln in t.split "\n"
     tr = ln.trim
@@ -377,7 +377,7 @@ def _last_line t:String -> Option[String]
     return None
   Some last
 
-def _unreachable_msg detail:String -> String
+pub def _unreachable_msg detail:String -> String
   if detail.is_empty
     "couldn't reach the phone; unlock it and keep it plugged in"
   else
@@ -425,7 +425,7 @@ pub def sources project:Path -> Array[Path]
   out
 
 ## Cached libgit2 handle & symbols (`ffi.global_get 42`).
-def _git2_handle -> i64
+pub def _git2_handle -> i64
   mut h: i64 = 0
   unsafe
     h = ffi.global_get 42
@@ -462,7 +462,7 @@ pub def git_init_repo dir:Path -> Result[(), String]
     return Err "git_repository_init failed ($rc)"
   Ok ()
 
-def _strip_path_prefix full:String base:String -> Option[String]
+pub def _strip_path_prefix full:String base:String -> Option[String]
   mut b = base
   while (b.length > 1) and (b.ends_with "/")
     b = b[0:(b.length - 1)]

@@ -14,8 +14,8 @@ from lib import Engine
 from lib import Update
 
 pub struct GraftRust
-  state_json: String
-  engine: Option[Engine]
+  pub state_json: String
+  pub engine: Option[Engine]
 
 impl GraftRust
   pub def default -> GraftRust
@@ -44,7 +44,7 @@ pub def hand_over -> bool
   net.unix_close fd
   nw >= 0
 
-def _spawn_detached prog:String args:Array[String] -> bool
+pub def _spawn_detached prog:String args:Array[String] -> bool
   mut ok = false
   unsafe
     h = ffi.dlopen ""
@@ -79,9 +79,9 @@ def _spawn_detached prog:String args:Array[String] -> bool
   ok
 
 pub struct Graft
-  mut inner: GraftRust
-  updates: Channel[Update]
-  ipc_cmds: Channel[String]
+  pub mut inner: GraftRust
+  pub updates: Channel[Update]
+  pub ipc_cmds: Channel[String]
 
 impl Graft
   pub def new -> Graft

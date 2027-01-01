@@ -14,36 +14,36 @@ import json
 import process
 import string
 
-struct CmdResult
-  rc: i64
-  stdout: String
-  stderr: String
+pub struct CmdResult
+  pub rc: i64
+  pub stdout: String
+  pub stderr: String
 
-struct Fixture
-  base: String
-  cfg_root: String
-  data_root: String
-  cache_root: String
-  state_root: String
-  run_root: String
-  crash_root: String
-  projects: Array[String]
+pub struct Fixture
+  pub base: String
+  pub cfg_root: String
+  pub data_root: String
+  pub cache_root: String
+  pub state_root: String
+  pub run_root: String
+  pub crash_root: String
+  pub projects: Array[String]
 
-def fail_msg msg:String base:String -> ()
+pub def fail_msg msg:String base:String -> ()
   print "[FAIL] $msg"
   if not base.is_empty
     _ = fs.remove_tree base
   process.exit 1
 
-def ok_msg msg:String -> ()
+pub def ok_msg msg:String -> ()
   print "[PASS] $msg"
 
-def abs_f64 v:f64 -> f64
+pub def abs_f64 v:f64 -> f64
   if v < 0.0
     return -v
   v
 
-def walk_collect_texts node:json.Json inout out:Array[String] -> ()
+pub def walk_collect_texts node:json.Json inout out:Array[String] -> ()
   t_j = node.g "text"
   if let Some(t) = t_j.as_str
     if not t.is_empty
@@ -51,7 +51,7 @@ def walk_collect_texts node:json.Json inout out:Array[String] -> ()
   for child in (node.arr "c")
     walk_collect_texts child out
 
-def collect_texts dump:json.Json -> Array[String]
+pub def collect_texts dump:json.Json -> Array[String]
   mut out: Array[String] = []
   for win in dump.items
     root = win.g "root"
@@ -59,7 +59,7 @@ def collect_texts dump:json.Json -> Array[String]
       walk_collect_texts root out
   out
 
-def walk_find_type node:json.Json node_type:String id_filter:String inout out:Array[json.Json] -> ()
+pub def walk_find_type node:json.Json node_type:String id_filter:String inout out:Array[json.Json] -> ()
   t_match = (node.s "t") == node_type
   id_match = id_filter.is_empty or (node.s "id") == id_filter
   if t_match and id_match
@@ -67,7 +67,7 @@ def walk_find_type node:json.Json node_type:String id_filter:String inout out:Ar
   for child in (node.arr "c")
     walk_find_type child node_type id_filter out
 
-def find_nodes dump:json.Json node_type:String id_filter:String = "" -> Array[json.Json]
+pub def find_nodes dump:json.Json node_type:String id_filter:String = "" -> Array[json.Json]
   mut out: Array[json.Json] = []
   for win in dump.items
     root = win.g "root"
@@ -75,7 +75,7 @@ def find_nodes dump:json.Json node_type:String id_filter:String = "" -> Array[js
       walk_find_type root node_type id_filter out
   out
 
-def find_node_near dump:json.Json node_type:String target_x:f64 target_y:f64 -> Option[json.Json]
+pub def find_node_near dump:json.Json node_type:String target_x:f64 target_y:f64 -> Option[json.Json]
   nodes = find_nodes dump node_type
   mut best: Option[json.Json] = None
   mut best_dist: f64 = 1000000000.0
@@ -88,7 +88,7 @@ def find_node_near dump:json.Json node_type:String target_x:f64 target_y:f64 -> 
       best = Some node
   best
 
-def seed_fixture base:String -> Fixture
+pub def seed_fixture base:String -> Fixture
   cfg_root = "$base/cfg"
   data_root = "$base/data"
   cache_root = "$base/cache"
@@ -197,7 +197,7 @@ def seed_fixture base:String -> Fixture
     crash_root
     projects
 
-def build_cmd bin:String args:Array[String] fx:Fixture timeout_sec:i64 -> process.Command
+pub def build_cmd bin:String args:Array[String] fx:Fixture timeout_sec:i64 -> process.Command
   mut c = process.Command.new "timeout"
   _ = c.arg "$timeout_sec"
   _ = c.arg bin
@@ -213,7 +213,7 @@ def build_cmd bin:String args:Array[String] fx:Fixture timeout_sec:i64 -> proces
   _ = c.env "GRAFT_TEST" "1"
   c
 
-def exec_cmd c:process.Command -> CmdResult
+pub def exec_cmd c:process.Command -> CmdResult
   res = c.output
   match res
     Ok(o) ->
@@ -222,11 +222,11 @@ def exec_cmd c:process.Command -> CmdResult
     Err(e) ->
       CmdResult { rc: -1, stdout: "", stderr: e }
 
-def run_cli bin:String args:Array[String] fx:Fixture -> CmdResult
+pub def run_cli bin:String args:Array[String] fx:Fixture -> CmdResult
   c = build_cmd bin args fx 30
   exec_cmd c
 
-def run_uiprobe bin:String script_lines:Array[String] fx:Fixture out_dir:String -> CmdResult
+pub def run_uiprobe bin:String script_lines:Array[String] fx:Fixture out_dir:String -> CmdResult
   _ = fs.mkdir_p out_dir
   script_path = "$out_dir/probe.txt"
   _ = fs.write_text script_path ((script_lines.join "\n") + "\n")
@@ -235,7 +235,7 @@ def run_uiprobe bin:String script_lines:Array[String] fx:Fixture out_dir:String 
   _ = c.env "UIPROBE_OUT" out_dir
   exec_cmd c
 
-def load_dump dir:String name:String base:String -> json.Json
+pub def load_dump dir:String name:String base:String -> json.Json
   p = "$dir/$name.json"
   raw = (fs.read_text p) ?? ""
   if raw.is_empty
@@ -245,13 +245,13 @@ def load_dump dir:String name:String base:String -> json.Json
     fail_msg "Failed to parse JSON dump: $p" base
   j
 
-def page_content_y dump:json.Json base:String -> f64
+pub def page_content_y dump:json.Json base:String -> f64
   pages = find_nodes dump "Flickable" "page"
   if pages.is_empty
     fail_msg "Flickable#page not found in dump" base
   pages[0].f "contentY"
 
-def scrollbar_active dump:json.Json -> bool
+pub def scrollbar_active dump:json.Json -> bool
   for sb in (find_nodes dump "GScrollBar")
     mut op: f64 = 1.0
     if sb.has "op"
@@ -260,7 +260,7 @@ def scrollbar_active dump:json.Json -> bool
       return true
   false
 
-def array_contains_str xs:Array[String] target:String -> bool
+pub def array_contains_str xs:Array[String] target:String -> bool
   for x in xs
     if x == target
       return true

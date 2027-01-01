@@ -22,19 +22,19 @@ from lib import Config
 from lib import Saved
 
 pub const DEFAULT_PORT: i64 = 8787
-const LOCKDOWN_DIR: String = "/var/lib/lockdown"
+pub const LOCKDOWN_DIR: String = "/var/lib/lockdown"
 
 pub struct IpaInfo
-  name: String
-  bundle_id: String
-  version: String
-  build_version: String
-  date: String
-  size: i64
-  sha256: String
-  ipa_path: String
-  icon_path: String
-  project: String
+  pub name: String
+  pub bundle_id: String
+  pub version: String
+  pub build_version: String
+  pub date: String
+  pub size: i64
+  pub sha256: String
+  pub ipa_path: String
+  pub icon_path: String
+  pub project: String
 
 impl IpaInfo
   pub def to_json_val self -> json.Json
@@ -82,7 +82,7 @@ pub def meta_path bundle_id:String -> Path
   ipa_dir.join "$bundle_id.json"
 
 ## Reads a top-level `key: value` scalar from `xtool.yml`.
-def _xtool_yml_val project:Path key:String -> Option[String]
+pub def _xtool_yml_val project:Path key:String -> Option[String]
   yml = project.join "xtool.yml"
   match fs.read_text yml.to_string_lossy
     Err(_) -> None
@@ -99,7 +99,7 @@ def _xtool_yml_val project:Path key:String -> Option[String]
       None
 
 ## Extracts `<key>K</key> ... <string>V</string>` from an XML Info.plist.
-def _plist_string xml:String key:String -> Option[String]
+pub def _plist_string xml:String key:String -> Option[String]
   needle = "<key>$key</key>"
   pos = str_index_of xml needle
   if pos < 0
@@ -117,20 +117,20 @@ def _plist_string xml:String key:String -> Option[String]
     return None
   Some val
 
-def _iso8601_now -> String
+pub def _iso8601_now -> String
   match process.run_sh "date -u +%Y-%m-%dT%H:%M:%SZ"
     Ok(s) ->
       t = s.trim
       if t.is_empty then "2026-01-01T00:00:00Z" else t
     Err(_) -> "2026-01-01T00:00:00Z"
 
-def _sha256_file file_path:String -> String
+pub def _sha256_file file_path:String -> String
   cmd = "sha256sum ${xtool.shell_quote file_path} | cut -d' ' -f1"
   match process.run_sh cmd
     Ok(s) -> s.trim
     Err(_) -> ""
 
-def _find_app_bundle project:Path -> Option[Path]
+pub def _find_app_bundle project:Path -> Option[Path]
   xdir = project.join "xtool"
   cmd = "ls -1d ${xtool.shell_quote xdir.to_string_lossy}/*.app 2>/dev/null | head -1"
   match process.run_sh cmd
@@ -381,18 +381,18 @@ pub def detect_host_ip -> String
       return lan.trim
   "127.0.0.1"
 
-def _is_safe_filename name:String suffix:String -> bool
+pub def _is_safe_filename name:String suffix:String -> bool
   if name.is_empty or (name.contains "/") or (name.contains "\\") or (name.contains "..")
     return false
   name.ends_with suffix
 
-def _send_http_text fd:i64 status:String ctype:String body:String -> ()
+pub def _send_http_text fd:i64 status:String ctype:String body:String -> ()
   hdr = "HTTP/1.1 $status\r\nContent-Type: $ctype\r\nContent-Length: ${body.length}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
   _ = libc.write_bytes fd (libc.string_to_bytes hdr)
   if not body.is_empty
     _ = libc.write_bytes fd (libc.string_to_bytes body)
 
-def _send_http_file fd:i64 file_path:String ctype:String -> ()
+pub def _send_http_file fd:i64 file_path:String ctype:String -> ()
   sz = fs.file_size file_path
   if sz < 0
     _send_http_text fd "404 Not Found" "text/plain; charset=utf-8" "not found\n"
@@ -418,7 +418,7 @@ def _send_http_file fd:i64 file_path:String ctype:String -> ()
       break
   _ = libc.close ffd
 
-def _setup_html cfg:Config base_url:String serve_pairing:bool -> String
+pub def _setup_html cfg:Config base_url:String serve_pairing:bool -> String
   src_url = "$base_url/source.json"
   mut app_rows = ""
   for proj in cfg.projects
@@ -448,7 +448,7 @@ def _setup_html cfg:Config base_url:String serve_pairing:bool -> String
     _ = fs.remove_file tmp_p12_web
   "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>graft — On-Device Sideloading</title><style>body{font-family:-apple-system,system-ui,sans-serif;background:#0e0f12;color:#f3f4f6;max-width:640px;margin:0 auto;padding:20px;line-height:1.5}a{color:#818cf8}code{background:#1f2937;padding:2px 6px;border-radius:4px;font-size:0.9em}.btn{display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;padding:10px 14px;border-radius:8px;margin:6px 6px 6px 0;font-weight:600}ul{padding-left:20px}li{margin:8px 0}</style></head><body><h1>graft Source</h1><p>Source URL: <code>$src_url</code></p><p>$lc_cert_btn<a class=\"btn\" href=\"sidestore://source?url=$src_url\">Add to SideStore</a><a class=\"btn\" href=\"altstore://source?url=$src_url\">Add to AltStore</a><a class=\"btn\" href=\"/source.json\">View source.json</a></p><h2>Packaged Apps</h2><ul>$app_rows</ul>$pair_section<h2>Remove 3-App Limit &amp; PC Tether</h2><ul><li><strong>Bypass 3-app limit:</strong> Install <strong>LiveContainer</strong> (1 slot) and add these apps inside it, or use <strong>BariStore</strong> inside <code>a-Shell</code> (0 extra slots).</li><li><strong>PC-free 7-day auto-refresh:</strong> Use <strong>SideStore</strong>, <strong>BariStore</strong>, <strong>iLoaderX</strong>, or <strong>AltLoad</strong> with an Apple Shortcut automation to refresh every few days directly on your iPhone.</li><li><strong>Free your iOS VPN slot at home:</strong> Run <code>graft-cli loopback-rules</code> on your PC to get OpenWrt/nftables reflection rules (<code>ldprobe</code>).</li></ul></body></html>"
 
-def _handle_client cfg:Config fd:i64 fallback_host:String port:i64 serve_pairing:bool -> ()
+pub def _handle_client cfg:Config fd:i64 fallback_host:String port:i64 serve_pairing:bool -> ()
   raw_bytes = libc.read_bytes fd 8192
   if raw_bytes.is_empty
     return ()
@@ -540,7 +540,7 @@ pub def serve cfg:Config bind_host:String port:i64 serve_pairing:bool -> i32
   0
 
 ## Locates `afcclient` on PATH or in `/nix/store/*libimobiledevice*/bin`.
-def _find_afcclient -> Option[String]
+pub def _find_afcclient -> Option[String]
   w = process.which "afcclient"
   if not w.is_empty
     return Some w
@@ -604,7 +604,7 @@ pub def xtool_team_id -> String
         return name
   ""
 
-def _find_ideviceinfo -> Option[String]
+pub def _find_ideviceinfo -> Option[String]
   if let Ok(p) = process.run_sh "command -v ideviceinfo 2>/dev/null || ls /nix/store/*-libimobiledevice-*/bin/ideviceinfo 2>/dev/null | head -1"
     s = p.trim
     if not s.is_empty

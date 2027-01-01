@@ -7,8 +7,8 @@ import net
 import path
 import string
 
-const DOMAIN: String = "com.apple.mobile.wireless_lockdown"
-const KEY: String = "EnableWifiConnections"
+pub const DOMAIN: String = "com.apple.mobile.wireless_lockdown"
+pub const KEY: String = "EnableWifiConnections"
 
 ## The system usbmuxd (where USB phones are).
 pub const SYSTEM_SOCKET: String = "/var/run/usbmuxd"
@@ -32,8 +32,8 @@ pub def netmuxd -> Option[Path]
   None
 
 pub struct NetmuxdChild
-  pid: i64
-  stderr_fd: i64
+  pub pid: i64
+  pub stderr_fd: i64
 
 ## Starts netmuxd on `socket` in front of the system usbmuxd.
 ## Dies automatically with graft via `prctl(PR_SET_PDEATHSIG, SIGKILL)`.

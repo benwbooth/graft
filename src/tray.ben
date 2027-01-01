@@ -4,12 +4,12 @@ import ffi
 import fs
 import string
 
-def _libc sym:String -> i64
+pub def _libc sym:String -> i64
   unsafe
     h = ffi.dlopen ""
     ffi.dlsym h sym
 
-def _i32_sext v:i64 -> i64
+pub def _i32_sext v:i64 -> i64
   m = v & 4294967295
   if m >= 2147483648
     return m - 4294967296
@@ -18,8 +18,8 @@ def _i32_sext v:i64 -> i64
 ## ---- Single-Instance Unix Socket Server (graft.sock) ----
 
 pub struct IpcHandle
-  ok: bool
-  task: Task[()]
+  pub ok: bool
+  pub task: Task[()]
 
 pub def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[String] max_requests:i64=0 -> IpcHandle
   mut listen_fd: i64 = -1
@@ -110,39 +110,39 @@ pub def start_ipc_server sock_path:String live_state_path:String cmd_tx:Channel[
 
 ## ---- StatusNotifierItem + DBusMenu System Tray via libdbus-1.so.3 ----
 
-struct TrayMenuItem
-  id: i64
-  is_sep: bool
-  enabled: bool
-  action: String
-  label: String
+pub struct TrayMenuItem
+  pub id: i64
+  pub is_sep: bool
+  pub enabled: bool
+  pub action: String
+  pub label: String
 
-struct DBusSyms
-  lib: i64
-  bus_get: i64
-  bus_get_unique_name: i64
-  conn_read_write: i64
-  conn_pop_message: i64
-  conn_send: i64
-  conn_flush: i64
-  msg_get_type: i64
-  msg_get_path: i64
-  msg_get_interface: i64
-  msg_get_member: i64
-  msg_new_return: i64
-  msg_new_signal: i64
-  msg_new_call: i64
-  msg_unref: i64
-  iter_init: i64
-  iter_get_arg_type: i64
-  iter_get_basic: i64
-  iter_next: i64
-  iter_init_append: i64
-  iter_append_basic: i64
-  iter_open_container: i64
-  iter_close_container: i64
+pub struct DBusSyms
+  pub lib: i64
+  pub bus_get: i64
+  pub bus_get_unique_name: i64
+  pub conn_read_write: i64
+  pub conn_pop_message: i64
+  pub conn_send: i64
+  pub conn_flush: i64
+  pub msg_get_type: i64
+  pub msg_get_path: i64
+  pub msg_get_interface: i64
+  pub msg_get_member: i64
+  pub msg_new_return: i64
+  pub msg_new_signal: i64
+  pub msg_new_call: i64
+  pub msg_unref: i64
+  pub iter_init: i64
+  pub iter_get_arg_type: i64
+  pub iter_get_basic: i64
+  pub iter_next: i64
+  pub iter_init_append: i64
+  pub iter_append_basic: i64
+  pub iter_open_container: i64
+  pub iter_close_container: i64
 
-def _load_dbus_syms -> DBusSyms
+pub def _load_dbus_syms -> DBusSyms
   h = unsafe
     ffi.dlopen "libdbus-1.so.3"
   if h == 0
@@ -181,7 +181,7 @@ def _load_dbus_syms -> DBusSyms
       iter_close_container: ffi.dlsym h "dbus_message_iter_close_container",
     }
 
-def _append_variant_str syms:DBusSyms it:i64 val:String -> ()
+pub def _append_variant_str syms:DBusSyms it:i64 val:String -> ()
   unsafe
     vit = ffi.alloc 128
     sbox = ffi.alloc 8
@@ -192,7 +192,7 @@ def _append_variant_str syms:DBusSyms it:i64 val:String -> ()
     ffi.free sbox
     ffi.free vit
 
-def _append_variant_objpath syms:DBusSyms it:i64 val:String -> ()
+pub def _append_variant_objpath syms:DBusSyms it:i64 val:String -> ()
   unsafe
     vit = ffi.alloc 128
     sbox = ffi.alloc 8
@@ -203,7 +203,7 @@ def _append_variant_objpath syms:DBusSyms it:i64 val:String -> ()
     ffi.free sbox
     ffi.free vit
 
-def _append_variant_bool syms:DBusSyms it:i64 val:bool -> ()
+pub def _append_variant_bool syms:DBusSyms it:i64 val:bool -> ()
   unsafe
     vit = ffi.alloc 128
     bbox = ffi.alloc 8
@@ -217,7 +217,7 @@ def _append_variant_bool syms:DBusSyms it:i64 val:bool -> ()
     ffi.free bbox
     ffi.free vit
 
-def _append_prop_str syms:DBusSyms dict_it:i64 key:String val:String -> ()
+pub def _append_prop_str syms:DBusSyms dict_it:i64 key:String val:String -> ()
   unsafe
     eit = ffi.alloc 128
     kbox = ffi.alloc 8
@@ -229,7 +229,7 @@ def _append_prop_str syms:DBusSyms dict_it:i64 key:String val:String -> ()
     ffi.free kbox
     ffi.free eit
 
-def _append_prop_bool syms:DBusSyms dict_it:i64 key:String val:bool -> ()
+pub def _append_prop_bool syms:DBusSyms dict_it:i64 key:String val:bool -> ()
   unsafe
     eit = ffi.alloc 128
     kbox = ffi.alloc 8
@@ -241,7 +241,7 @@ def _append_prop_bool syms:DBusSyms dict_it:i64 key:String val:bool -> ()
     ffi.free kbox
     ffi.free eit
 
-def _append_prop_objpath syms:DBusSyms dict_it:i64 key:String val:String -> ()
+pub def _append_prop_objpath syms:DBusSyms dict_it:i64 key:String val:String -> ()
   unsafe
     eit = ffi.alloc 128
     kbox = ffi.alloc 8
@@ -253,7 +253,7 @@ def _append_prop_objpath syms:DBusSyms dict_it:i64 key:String val:String -> ()
     ffi.free kbox
     ffi.free eit
 
-def _build_tray_items summary:String running:bool can_install:bool -> Array[TrayMenuItem]
+pub def _build_tray_items summary:String running:bool can_install:bool -> Array[TrayMenuItem]
   mut inst_lbl = "Install Now"
   if running
     inst_lbl = "Installing…"
@@ -267,7 +267,7 @@ def _build_tray_items summary:String running:bool can_install:bool -> Array[Tray
     TrayMenuItem { id: 8, is_sep: false, enabled: true, action: "action:quit", label: "Quit graft" },
   ]
 
-def _append_menu_layout syms:DBusSyms parent_it:i64 items:Array[TrayMenuItem] -> ()
+pub def _append_menu_layout syms:DBusSyms parent_it:i64 items:Array[TrayMenuItem] -> ()
   unsafe
     st_it = ffi.alloc 128
     pr_it = ffi.alloc 128
@@ -314,8 +314,8 @@ def _append_menu_layout syms:DBusSyms parent_it:i64 items:Array[TrayMenuItem] ->
     ffi.free st_it
 
 pub struct TrayHandle
-  ok: bool
-  task: Task[()]
+  pub ok: bool
+  pub task: Task[()]
 
 pub def start_sni_tray icons_dir:String summary_init:String cmd_tx:Channel[String] update_rx:Channel[String] -> TrayHandle
   ready_ch: Channel[bool] = channel

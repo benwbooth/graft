@@ -10,9 +10,9 @@ pub const PROFILE_ID: String = "io.github.benwbooth.graft.webapps"
 
 @derive(Debug, Eq)
 pub struct WebClip
-  label: String
-  url: String
-  icon: Option[Path]
+  pub label: String
+  pub url: String
+  pub icon: Option[Path]
 
 @derive(Debug, Eq)
 pub enum Gathered
@@ -21,11 +21,11 @@ pub enum Gathered
   ## Fewer than two of the icons are on the Home Screen yet.
   NotFound
 
-def _sync_usbmux_env -> ()
+pub def _sync_usbmux_env -> ()
   if let Some(kv) = usbmux.set_env_vars
     env.set_var kv.0 kv.1
 
-def _fmt_hex_byte b:i64 -> String
+pub def _fmt_hex_byte b:i64 -> String
   digits = "0123456789ABCDEF"
   hi = (b >> 4) & 15
   lo = b & 15
@@ -120,11 +120,11 @@ pub def parse text:String project:Path -> Array[WebClip]
           icon
   out
 
-def _b64_char idx:i64 -> String
+pub def _b64_char idx:i64 -> String
   tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
   tbl[idx:(idx + 1)]
 
-def _b64_encode_str s:String -> String
+pub def _b64_encode_str s:String -> String
   mut out = ""
   n_len = s.length
   mut i: i64 = 0
@@ -148,7 +148,7 @@ def _b64_encode_str s:String -> String
     i += 3
   out
 
-def _read_file_base64 file_path:String -> Result[String, String]
+pub def _read_file_base64 file_path:String -> Result[String, String]
   mut out = ""
   mut ok = false
   unsafe
@@ -200,12 +200,12 @@ def _read_file_base64 file_path:String -> Result[String, String]
     return Err "icon $file_path: could not read file"
   Ok out
 
-def _xml_escape s:String -> String
+pub def _xml_escape s:String -> String
   r1 = s.replace "&" "&amp;"
   r2 = r1.replace "<" "&lt;"
   r2.replace ">" "&gt;"
 
-def _xml_unescape s:String -> String
+pub def _xml_unescape s:String -> String
   r1 = s.replace "&lt;" "<"
   r2 = r1.replace "&gt;" ">"
   r3 = r2.replace "&quot;" "\""
@@ -282,7 +282,7 @@ pub def profile name:String clips:Array[WebClip] -> Result[String, String]
   ]
   Ok ((doc_lines.string.join "\n") + "\n")
 
-def _mcinstall_error xml:String -> Option[String]
+pub def _mcinstall_error xml:String -> Option[String]
   if xml.is_empty
     return Some "empty response from MCInstall"
   status = usbmux.extract_plist_tag xml "Status" "string"
@@ -297,7 +297,7 @@ def _mcinstall_error xml:String -> Option[String]
   None
 
 ## Talks directly to com.apple.mobile.MCInstall over lockdown via libimobiledevice + libplist FFI.
-def _mcinstall_call udid:String usb:bool req_xml:String -> Result[String, String]
+pub def _mcinstall_call udid:String usb:bool req_xml:String -> Result[String, String]
   if udid.is_empty
     return Err "no phone udid"
   _sync_usbmux_env
@@ -569,7 +569,7 @@ pub def icon_state udid:String usb:bool -> Result[String, String]
     return Err err_msg
   Ok out_xml
 
-def _set_icon_state_xml udid:String usb:bool xml_str:String -> Result[(), String]
+pub def _set_icon_state_xml udid:String usb:bool xml_str:String -> Result[(), String]
   _sync_usbmux_env
   mut err_msg = ""
   unsafe
@@ -632,7 +632,7 @@ def _set_icon_state_xml udid:String usb:bool xml_str:String -> Result[(), String
     return Err err_msg
   Ok ()
 
-def _find_from s:String needle:String start:i64 -> i64
+pub def _find_from s:String needle:String start:i64 -> i64
   nlen = needle.length
   slen = s.length
   if nlen == 0 or start < 0 or start + nlen > slen
@@ -646,13 +646,13 @@ def _find_from s:String needle:String start:i64 -> i64
     i += 1
   -1
 
-def _starts_at s:String pos:i64 needle:String -> bool
+pub def _starts_at s:String pos:i64 needle:String -> bool
   nlen = needle.length
   if pos < 0 or pos + nlen > s.length
     return false
   s[pos:(pos + nlen)] == needle
 
-def _find_matching_end s:String start:i64 open_t:String close_t:String -> i64
+pub def _find_matching_end s:String start:i64 open_t:String close_t:String -> i64
   mut depth: i64 = 1
   mut i = start + open_t.length
   slen = s.length
@@ -671,7 +671,7 @@ def _find_matching_end s:String start:i64 open_t:String close_t:String -> i64
     i += 1
   -1
 
-def _extract_direct_children inner:String target_tag:String -> Array[String]
+pub def _extract_direct_children inner:String target_tag:String -> Array[String]
   mut out: Array[String] = []
   open_t = "<$target_tag>"
   close_t = "</$target_tag>"
@@ -718,7 +718,7 @@ def _extract_direct_children inner:String target_tag:String -> Array[String]
     i += 1
   out
 
-def _strip_outer_tag elem:String open_t:String close_t:String -> String
+pub def _strip_outer_tag elem:String open_t:String close_t:String -> String
   st = _find_from elem open_t 0
   if st < 0
     return ""
@@ -727,7 +727,7 @@ def _strip_outer_tag elem:String open_t:String close_t:String -> String
     return ""
   elem[(st + open_t.length):en]
 
-def _xml_dict_has_key dict_xml:String key:String -> bool
+pub def _xml_dict_has_key dict_xml:String key:String -> bool
   inner = _strip_outer_tag dict_xml "<dict>" "</dict>"
   if inner.is_empty
     return false
@@ -765,7 +765,7 @@ def _xml_dict_has_key dict_xml:String key:String -> bool
     i += 1
   false
 
-def _xml_dict_value dict_xml:String key:String -> String
+pub def _xml_dict_value dict_xml:String key:String -> String
   inner = _strip_outer_tag dict_xml "<dict>" "</dict>"
   if inner.is_empty
     return ""
@@ -819,15 +819,15 @@ def _xml_dict_value dict_xml:String key:String -> String
     i += 1
   ""
 
-def _clip_name item_xml:String -> String
+pub def _clip_name item_xml:String -> String
   if (_xml_dict_has_key item_xml "bundleIdentifier") or (_xml_dict_has_key item_xml "listType")
     return ""
   _xml_dict_value item_xml "displayName"
 
-def _clip_date item_xml:String -> String
+pub def _clip_date item_xml:String -> String
   _xml_dict_value item_xml "iconModDate"
 
-def _ours_indices items:Array[String] clips:Array[WebClip] -> Array[i64]
+pub def _ours_indices items:Array[String] clips:Array[WebClip] -> Array[i64]
   mut out: Array[i64] = []
   for c in clips
     mut best_idx: i64 = -1

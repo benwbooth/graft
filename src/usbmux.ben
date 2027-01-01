@@ -11,10 +11,10 @@ pub enum Event
   Listening
 
 pub struct AttachedDevice
-  udid: String
-  usb: bool
+  pub udid: String
+  pub usb: bool
 
-static NETMUXD_LOCK: Mutex[String] = Mutex.new ""
+pub static NETMUXD_LOCK: Mutex[String] = Mutex.new ""
 
 ## Points graft (and the tools it runs) at netmuxd's socket, which also has
 ## the phones on Wi-Fi; None goes back to the system usbmuxd.
@@ -46,7 +46,7 @@ pub def set_env_vars -> Option[(String, String)]
     return None
   Some ("USBMUXD_SOCKET_ADDRESS", "UNIX:$nm")
 
-def _send_plist fd:i64 body:String tag:i64 -> Result[(), String]
+pub def _send_plist fd:i64 body:String tag:i64 -> Result[(), String]
   total_len = 16 + body.length
   ok1 = net.unix_write_u32_le fd total_len
   ok2 = net.unix_write_u32_le fd 1
@@ -57,7 +57,7 @@ def _send_plist fd:i64 body:String tag:i64 -> Result[(), String]
     return Ok ()
   Err "failed to write plist message to usbmuxd"
 
-def _receive_plist fd:i64 -> Result[String, String]
+pub def _receive_plist fd:i64 -> Result[String, String]
   rlen = net.unix_read_u32_le fd
   if rlen < 16 or rlen > 1048576
     return Err "usbmuxd sent invalid message length ($rlen)"

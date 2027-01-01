@@ -4,7 +4,7 @@ import ffi
 import string
 import usbmux
 
-def _sync_usbmux_env -> ()
+pub def _sync_usbmux_env -> ()
   if let Some(kv) = usbmux.set_env_vars
     env.set_var kv.0 kv.1
 
