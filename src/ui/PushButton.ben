@@ -1,3 +1,4 @@
+from ui_values import andThen
 import ui_component as ui
 import ui_core
 import ui_items
@@ -7,10 +8,9 @@ from ui_values import mul, bool, str, add, invoke, div, sne
 
 pub def Rectangle_value_color context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value1 = undefined
   if truthy (get (lookup context scopeObject locals "b") "primary")
     value2 = if truthy (get (lookup context scopeObject locals "b") "down") then (call_method (lookup context scopeObject locals "Qt") "darker" [(get (lookup context scopeObject locals "Theme") "accent"), (num 1.15)]) else (get (lookup context scopeObject locals "Theme") "accent")
-    value1 = value2
+    value2
   else
     mut value3 = undefined
     if truthy (get (lookup context scopeObject locals "b") "down")
@@ -18,8 +18,7 @@ pub def Rectangle_value_color context:i64 scopeObject:i64 -> Value
     else
       value4 = if truthy (get (lookup context scopeObject locals "b") "hovered") then (call_method (lookup context scopeObject locals "Qt") "rgba" [(get (get (lookup context scopeObject locals "Theme") "field") "r"), (get (get (lookup context scopeObject locals "Theme") "field") "g"), (get (get (lookup context scopeObject locals "Theme") "field") "b"), (mul (get (get (lookup context scopeObject locals "Theme") "field") "a") (num 1.8))]) else (get (lookup context scopeObject locals "Theme") "field")
       value3 = value4
-    value1 = value3
-  value1
+    value3
 
 pub def Rectangle_border_width context:i64 scopeObject:i64 -> Value
   locals = rootScope
@@ -72,19 +71,15 @@ def view1 -> ui.Entry
       text: get (ui.lookup s "b") "text"
       horizontalAlignment: get (ui.lookup s "Text") "AlignHCenter"
       color:
-        mut value6 = undefined
         if truthy (get (ui.lookup s "b") "primary")
-          value6 = (get (ui.lookup s "Theme") "accentText")
+          (get (ui.lookup s "Theme") "accentText")
         else
           value7 = if truthy (get (ui.lookup s "b") "destructive") then (get (ui.lookup s "Theme") "danger") else (get (ui.lookup s "Theme") "fg")
-          value6 = value7
-        value6
+          value7
     GTip
       visible:
-        mut value10 = (get (ui.lookup s "b") "hovered")
-        if truthy value10
-          value10 = (sne (get (ui.lookup s "b") "tip") (str ""))
-        value10
+        value10 = andThen (get (ui.lookup s "b") "hovered") (fn () -> Value = (sne (get (ui.lookup s "b") "tip") (str "")))
+        andThen (get (ui.lookup s "b") "hovered") (fn () -> Value = (sne (get (ui.lookup s "b") "tip") (str "")))
       text: get (ui.lookup s "b") "tip"
 
 pub def register -> ()

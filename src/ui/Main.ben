@@ -1,3 +1,4 @@
+from ui_values import andThen, orElse
 from ui_values import objectOrEmpty
 from ui_values import orDefault
 import ui_component as ui
@@ -174,13 +175,9 @@ def view4 -> ui.Entry
       @id spHover
     GTip
       visible:
-        mut value12 = (get (ui.lookup s "spHover") "hovered")
-        if truthy value12
-          value12 = (sne (get (ui.lookup s "sp") "tip") (str ""))
-        mut value11 = value12
-        if truthy value11
-          value11 = (lnot (get (ui.lookup s "minus") "hovered"))
-        value11
+        value12 = andThen (get (ui.lookup s "spHover") "hovered") (fn () -> Value = (sne (get (ui.lookup s "sp") "tip") (str "")))
+        value11 = andThen (value12) (fn () -> Value = (lnot (get (ui.lookup s "minus") "hovered")))
+        andThen (value12) (fn () -> Value = (lnot (get (ui.lookup s "minus") "hovered")))
       text: get (ui.lookup s "sp") "tip"
 
 pub def buildMainPill_Pill buildRequest:ui_core.BuildReq -> i64
@@ -205,10 +202,8 @@ def view5 -> ui.Entry
       @id pillHover
     GTip
       visible:
-        mut value14 = (get (ui.lookup s "pillHover") "hovered")
-        if truthy value14
-          value14 = (sne (get (ui.lookup s "pill") "tip") (str ""))
-        value14
+        value14 = andThen (get (ui.lookup s "pillHover") "hovered") (fn () -> Value = (sne (get (ui.lookup s "pill") "tip") (str "")))
+        andThen (get (ui.lookup s "pillHover") "hovered") (fn () -> Value = (sne (get (ui.lookup s "pill") "tip") (str "")))
       text: get (ui.lookup s "pill") "tip"
     GLabel
       @id pillLabel
@@ -219,17 +214,13 @@ def view5 -> ui.Entry
 
 pub def summary context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   locals = rootScope
-  mut value15 = (lookup context scopeObject locals "running")
-  if truthy value15
-    value15 = (get (lookup context scopeObject locals "st") "removing")
+  value15 = andThen (lookup context scopeObject locals "running") (fn () -> Value = (get (lookup context scopeObject locals "st") "removing"))
   if truthy value15
     value16 = orDefault (get (lookup context scopeObject locals "st") "runningApp") (str "the app")
     value17 = if truthy (get (lookup context scopeObject locals "st") "queued") then (add (add (str " (") (get (lookup context scopeObject locals "st") "queued")) (str " more waiting)")) else (str "")
     return (add (add (add (str "Removing ") value16) (str "…")) value17)
   if truthy (lookup context scopeObject locals "running")
-    mut value18 = (get (lookup context scopeObject locals "st") "runningApp")
-    if not (truthy value18)
-      value18 = (lookup context scopeObject locals "appName")
+    value18 = orElse (get (lookup context scopeObject locals "st") "runningApp") (fn () -> Value = (lookup context scopeObject locals "appName"))
     value19 = orDefault (get (lookup context scopeObject locals "st") "stage") (str "")
     value20 = if truthy (get (lookup context scopeObject locals "st") "percent") then (add (add (str " ") (get (lookup context scopeObject locals "st") "percent")) (str "%")) else (str "")
     value21 = if truthy (get (lookup context scopeObject locals "st") "queued") then (add (add (str " (") (get (lookup context scopeObject locals "st") "queued")) (str " more waiting)")) else (str "")
@@ -242,9 +233,7 @@ pub def summary context:i64 scopeObject:i64 arguments:Array[Value] -> Value
     return (str "Every app is switched off in Settings")
   value22 = if truthy (get (lookup context scopeObject locals "plugged") "length") then (get_idx (lookup context scopeObject locals "plugged") (num 0.0)) else (get_idx (lookup context scopeObject locals "phones") (num 0.0))
   obj_put locals "p" value22
-  mut value23 = (get (lookup context scopeObject locals "p") "apps")
-  if not (truthy value23)
-    value23 = (arr [])
+  value23 = orElse (get (lookup context scopeObject locals "p") "apps") (fn () -> Value = (arr []))
   onResult1 = fn (inputs1:Call) -> Value
     callbackScope1 = childScope locals
     obj_put callbackScope1 "a" (arg inputs1.args 0)
@@ -291,9 +280,8 @@ pub def summary context:i64 scopeObject:i64 arguments:Array[Value] -> Value
 
 pub def GLabel_value_text context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value37 = undefined
   if truthy (get (lookup context scopeObject locals "a") "removing")
-    value37 = (add (add (str "Removing ") (get (lookup context scopeObject locals "a") "app")) (str "…"))
+    (add (add (str "Removing ") (get (lookup context scopeObject locals "a") "app")) (str "…"))
   else
     mut value38 = undefined
     if truthy (lookup context scopeObject locals "off")
@@ -311,14 +299,12 @@ pub def GLabel_value_text context:i64 scopeObject:i64 -> Value
           value40 = value41
         value39 = value40
       value38 = value39
-    value37 = value38
-  value37
+    value38
 
 pub def GLabel_value_text2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value58 = undefined
   if truthy (get (lookup context scopeObject locals "a") "removing")
-    value58 = (add (add (str "Taking it off ") (get (lookup context scopeObject locals "p") "name")) (str " · keep the phone plugged in"))
+    (add (add (str "Taking it off ") (get (lookup context scopeObject locals "p") "name")) (str " · keep the phone plugged in"))
   else
     mut value59 = undefined
     if truthy (lookup context scopeObject locals "off")
@@ -362,8 +348,7 @@ pub def GLabel_value_text2 context:i64 scopeObject:i64 -> Value
           value66 = (add (add (add (add value69 (str "installed ")) (get (lookup context scopeObject locals "a") "installedText")) value70) value72)
         value63 = value66
       value59 = value63
-    value58 = value59
-  value58
+    value59
 
 pub def buildColumnLayout_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view6
@@ -379,14 +364,11 @@ def view6 -> ui.Entry
     @readonly off: bool = (bool false)
     a: ui.lookup s "modelData"
     soon:
-      mut value28 = (ge (get (ui.lookup s "a") "hoursLeft") (num 0.0))
-      if truthy value28
-        value28 = (lt (get (ui.lookup s "a") "hoursLeft") (get (ui.lookup s "win") "remindHours"))
-      value28
+      value28 = andThen (ge (get (ui.lookup s "a") "hoursLeft") (num 0.0)) (fn () -> Value = (lt (get (ui.lookup s "a") "hoursLeft") (get (ui.lookup s "win") "remindHours")))
+      andThen (ge (get (ui.lookup s "a") "hoursLeft") (num 0.0)) (fn () -> Value = (lt (get (ui.lookup s "a") "hoursLeft") (get (ui.lookup s "win") "remindHours")))
     tone:
-      mut value29 = undefined
       if truthy (get (ui.lookup s "a") "expired")
-        value29 = (get (ui.lookup s "Theme") "danger")
+        (get (ui.lookup s "Theme") "danger")
       else
         mut value30 = undefined
         if truthy (ui.lookup s "soon")
@@ -394,8 +376,7 @@ def view6 -> ui.Entry
         else
           value31 = if truthy (get (ui.lookup s "Theme") "dark") then (get (ui.lookup s "Theme") "good") else (str "#248a3d")
           value30 = value31
-        value29 = value30
-      value29
+        value30
     ui.bind "info" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
       value32 = objectOrEmpty (call_method (get (lookup context scopeObject locals "win") "apps") "find" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "project") (get (lookup context scopeObject locals "a") "project"))))])
@@ -414,12 +395,9 @@ def view6 -> ui.Entry
         ui.bind "text" GLabel_value_text
         font.weight: get (ui.lookup s "Font") "Medium"
         color:
-          mut value42 = (get (ui.lookup s "a") "installing")
-          if not (truthy value42)
-            value42 = (get (ui.lookup s "a") "removing")
-          mut value43 = undefined
+          value42 = orElse (get (ui.lookup s "a") "installing") (fn () -> Value = (get (ui.lookup s "a") "removing"))
           if truthy value42
-            value43 = (get (ui.lookup s "Theme") "fg")
+            (get (ui.lookup s "Theme") "fg")
           else
             mut value44 = undefined
             if truthy (ui.lookup s "off")
@@ -427,24 +405,19 @@ def view6 -> ui.Entry
             else
               value45 = if truthy (get (ui.lookup s "a") "installedAt") then (get (ui.lookup s "appRow") "tone") else (get (ui.lookup s "Theme") "fgSecondary")
               value44 = value45
-            value43 = value44
-          value43
+            value44
       GButton
         visible:
-          mut value46 = (get (ui.lookup s "p") "attached")
-          if truthy value46
-            value46 = (lnot (ui.lookup s "off"))
-          value46
+          value46 = andThen (get (ui.lookup s "p") "attached") (fn () -> Value = (lnot (ui.lookup s "off")))
+          andThen (get (ui.lookup s "p") "attached") (fn () -> Value = (lnot (ui.lookup s "off")))
         text:
           value47 = if truthy (get (ui.lookup s "a") "queued") then (str "Waiting") else (str "Install")
           value47
         capsule: true
         flat: false
         enabled:
-          mut value48 = (lnot (get (ui.lookup s "a") "installing"))
-          if truthy value48
-            value48 = (lnot (get (ui.lookup s "a") "queued"))
-          value48
+          value48 = andThen (lnot (get (ui.lookup s "a") "installing")) (fn () -> Value = (lnot (get (ui.lookup s "a") "queued")))
+          andThen (lnot (get (ui.lookup s "a") "installing")) (fn () -> Value = (lnot (get (ui.lookup s "a") "queued")))
         tip:
           value49 = if truthy (get (ui.lookup s "a") "queued") then (add (get (ui.lookup s "a") "app") (str " installs after the one running now")) else (add (add (add (add (str "Build ") (get (ui.lookup s "a") "app")) (str " and install it on ")) (get (ui.lookup s "p") "name")) (str " now"))
           value49
@@ -470,13 +443,8 @@ def view6 -> ui.Entry
       radius: 3.0
       color: get (ui.lookup s "Theme") "field"
       visible:
-        mut value52 = (lnot (ui.lookup s "off"))
-        if truthy value52
-          mut value53 = (get (ui.lookup s "a") "installing")
-          if not (truthy value53)
-            value53 = (gt (get (ui.lookup s "a") "installedAt") (num 0.0))
-          value52 = value53
-        value52
+        value52 = andThen (lnot (ui.lookup s "off")) (fn () -> Value = orElse (get (ui.lookup s "a") "installing") (fn () -> Value = (gt (get (ui.lookup s "a") "installedAt") (num 0.0))))
+        andThen (lnot (ui.lookup s "off")) (fn () -> Value = orElse (get (ui.lookup s "a") "installing") (fn () -> Value = (gt (get (ui.lookup s "a") "installedAt") (num 0.0))))
       Rectangle
         height: get (ui.lookup s "parent") "height"
         radius: 3.0
@@ -484,12 +452,11 @@ def view6 -> ui.Entry
           value54 = if truthy (get (ui.lookup s "a") "installing") then (get (ui.lookup s "Theme") "accent") else (get (ui.lookup s "appRow") "tone")
           value54
         width:
-          mut value55 = undefined
-          if truthy (get (ui.lookup s "a") "installing")
+          value55 = if truthy (get (ui.lookup s "a") "installing")
             value56 = orDefault (get (get (ui.lookup s "win") "st") "percent") (num 0.0)
-            value55 = (div value56 (num 100.0))
+            (div value56 (num 100.0))
           else
-            value55 = (call_method (ui.lookup s "Math") "max" [(num 0.0), (call_method (ui.lookup s "Math") "min" [(num 1.0), (div (get (ui.lookup s "a") "hoursLeft") (num 168.0))])])
+            (call_method (ui.lookup s "Math") "max" [(num 0.0), (call_method (ui.lookup s "Math") "min" [(num 1.0), (div (get (ui.lookup s "a") "hoursLeft") (num 168.0))])])
           (mul (get (ui.lookup s "parent") "width") value55)
         Behavior
           ui.reference "animation" 8
@@ -507,19 +474,11 @@ def view6 -> ui.Entry
       ui.bind "text" GLabel_value_text2
     GLabel
       visible:
-        mut value76 = (sne (get (ui.lookup s "a") "lastError") (str ""))
-        if truthy value76
-          value76 = (sne (get (ui.lookup s "a") "lastErrorKind") (str "signIn"))
-        mut value75 = value76
-        if truthy value75
-          value75 = (lnot (get (ui.lookup s "a") "installing"))
-        mut value74 = value75
-        if truthy value74
-          value74 = (lnot (get (ui.lookup s "a") "removing"))
-        mut value73 = value74
-        if truthy value73
-          value73 = (seq (ui.lookup s "off") (seq (get (ui.lookup s "a") "lastErrorKind") (str "remove")))
-        value73
+        value76 = andThen (sne (get (ui.lookup s "a") "lastError") (str "")) (fn () -> Value = (sne (get (ui.lookup s "a") "lastErrorKind") (str "signIn")))
+        value75 = andThen (value76) (fn () -> Value = (lnot (get (ui.lookup s "a") "installing")))
+        value74 = andThen (value75) (fn () -> Value = (lnot (get (ui.lookup s "a") "removing")))
+        value73 = andThen (value74) (fn () -> Value = (seq (ui.lookup s "off") (seq (get (ui.lookup s "a") "lastErrorKind") (str "remove"))))
+        andThen (value74) (fn () -> Value = (seq (ui.lookup s "off") (seq (get (ui.lookup s "a") "lastErrorKind") (str "remove"))))
       @attached Layout
         fillWidth: true
       font.pixelSize: get (ui.lookup s "Theme") "small"
@@ -580,37 +539,29 @@ def view8 -> ui.Entry
             fillWidth: true
         Main.Pill
           text:
-            mut value83 = undefined
             if truthy (seq (get (ui.lookup s "p") "via") (str "usb"))
-              value83 = (str "Plugged in")
+              (str "Plugged in")
             else
               value84 = if truthy (seq (get (ui.lookup s "p") "via") (str "wifi")) then (str "On Wi-Fi") else (str "Not connected")
-              value83 = value84
-            value83
+              value84
           tone:
             value85 = if truthy (get (ui.lookup s "p") "attached") then (get (ui.lookup s "Theme") "good") else (get (ui.lookup s "Theme") "fgSecondary")
             value85
           tip:
-            mut value86 = undefined
             if truthy (seq (get (ui.lookup s "p") "via") (str "wifi"))
-              value86 = (str "Not plugged in, but on this network: graft installs over Wi-Fi")
+              (str "Not plugged in, but on this network: graft installs over Wi-Fi")
             else
               mut value87 = undefined
               if truthy (get (ui.lookup s "p") "attached")
                 value87 = (str "Connected by USB cable")
               else
-                mut value88 = (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false))
-                if truthy value88
-                  value88 = (lnot (get (ui.lookup s "p") "wifiEnabled"))
+                value88 = andThen (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false)) (fn () -> Value = (lnot (get (ui.lookup s "p") "wifiEnabled")))
                 value89 = if truthy value88 then (str "Plug it in once and graft can also install over Wi-Fi from then on") else (str "Plug it in, or bring it onto this Wi-Fi")
                 value87 = value89
-              value86 = value87
-            value86
+              value87
       GLabel
         visible:
-          mut value90 = (get (ui.lookup s "p") "apps")
-          if not (truthy value90)
-            value90 = (arr [])
+          value90 = orElse (get (ui.lookup s "p") "apps") (fn () -> Value = (arr []))
           (lnot (get value90 "length"))
         text: "No projects yet: add one in Settings."
         color: get (ui.lookup s "Theme") "fgSecondary"
@@ -618,9 +569,7 @@ def view8 -> ui.Entry
       Repeater
         ui.bind "model" fn (context:i64, scopeObject:i64) -> ui.Value
           locals = rootScope
-          mut value91 = (get (lookup context scopeObject locals "p") "apps")
-          if not (truthy value91)
-            value91 = (arr [])
+          value91 = orElse (get (lookup context scopeObject locals "p") "apps") (fn () -> Value = (arr []))
           (call_method value91 "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (get (arg invocation.args 0) "allowed") (bool false))))])
         ui.delegate "delegate" "ColumnLayout" buildColumnLayout_delegate
       ColumnLayout
@@ -629,9 +578,7 @@ def view8 -> ui.Entry
         visible:
           mut value93 = (sne (get (get (ui.lookup s "win") "cfg") "webclips") (bool false))
           if truthy value93
-            mut value94 = (get (ui.lookup s "p") "webclips")
-            if not (truthy value94)
-              value94 = (arr [])
+            value94 = orElse (get (ui.lookup s "p") "webclips") (fn () -> Value = (arr []))
             value93 = (gt (get value94 "length") (num 0.0))
           value93
         spacing: 4.0
@@ -648,24 +595,20 @@ def view8 -> ui.Entry
           wrapMode: get (ui.lookup s "Text") "WordWrap"
           elide: get (ui.lookup s "Text") "ElideNone"
           text:
-            mut value97 = undefined
             if truthy (get (ui.lookup s "p") "webclipsInstalled")
               value98 = orDefault (get (get (ui.lookup s "win") "cfg") "webclipFolder") (str "Web Apps")
-              value97 = (add (add (add (add (str "In the \"") value98) (str "\" folder on ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen."))
+              (add (add (add (add (str "In the \"") value98) (str "\" folder on ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen."))
             else
               value99 = if truthy (get (ui.lookup s "p") "webclipsSent") then (add (add (str "Sent: on ") (get (ui.lookup s "p") "name")) (str " open Settings › Profile Downloaded › Install.")) else (add (add (str "Sent when ") (get (ui.lookup s "p") "name")) (str " is connected."))
-              value97 = value99
-            value97
+              value99
         Flow
           @attached Layout
             fillWidth: true
           spacing: 14.0
           Repeater
             model:
-              mut value101 = (get (ui.lookup s "p") "webclips")
-              if not (truthy value101)
-                value101 = (arr [])
-              value101
+              value101 = orElse (get (ui.lookup s "p") "webclips") (fn () -> Value = (arr []))
+              orElse (get (ui.lookup s "p") "webclips") (fn () -> Value = (arr []))
             ui.delegate "delegate" "RowLayout" buildRowLayout_delegate
 
 pub def buildMainRow_delegate buildRequest:ui_core.BuildReq -> i64
@@ -693,9 +636,7 @@ def view9 -> ui.Entry
       ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
         value104 = new_obj
-        mut value105 = (get (get (lookup context scopeObject locals "win") "cfg") "projects")
-        if not (truthy value105)
-          value105 = (arr [])
+        value105 = orElse (get (get (lookup context scopeObject locals "win") "cfg") "projects") (fn () -> Value = (arr []))
         obj_put value104 "projects" (call_method value105 "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (arg invocation.args 0) (get (lookup context scopeObject locals "modelData") "project"))))])
         call_method (lookup context scopeObject locals "win") "saveConfig" [(object value104)]
         undefined
@@ -712,9 +653,7 @@ pub def win_installsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] a
   locals = childScope parentEnv
   obj_put locals "all" (arg arguments 0)
   obj_put locals "p" (arg arguments 1)
-  mut value114 = (get (lookup context scopeObject locals "p") "apps")
-  if not (truthy value114)
-    value114 = (arr [])
+  value114 = orElse (get (lookup context scopeObject locals "p") "apps") (fn () -> Value = (arr []))
   onResult8 = fn (inputs8:Call) -> Value
     callbackScope8 = childScope locals
     obj_put callbackScope8 "a" (arg inputs8.args 0)
@@ -730,13 +669,8 @@ pub def win_installsCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] a
 pub def win_warnCallback context:i64 scopeObject:i64 parentEnv:Arc[Object] arguments:Array[Value] -> Value
   locals = childScope parentEnv
   obj_put locals "a" (arg arguments 0)
-  mut value117 = (get (lookup context scopeObject locals "a") "expired")
-  if not (truthy value117)
-    mut value118 = (ge (get (lookup context scopeObject locals "a") "hoursLeft") (num 0.0))
-    if truthy value118
-      value118 = (lt (get (lookup context scopeObject locals "a") "hoursLeft") (lookup context scopeObject locals "remindHours"))
-    value117 = value118
-  value117
+  value117 = orElse (get (lookup context scopeObject locals "a") "expired") (fn () -> Value = andThen (ge (get (lookup context scopeObject locals "a") "hoursLeft") (num 0.0)) (fn () -> Value = (lt (get (lookup context scopeObject locals "a") "hoursLeft") (lookup context scopeObject locals "remindHours"))))
+  orElse (get (lookup context scopeObject locals "a") "expired") (fn () -> Value = andThen (ge (get (lookup context scopeObject locals "a") "hoursLeft") (num 0.0)) (fn () -> Value = (lt (get (lookup context scopeObject locals "a") "hoursLeft") (lookup context scopeObject locals "remindHours"))))
 
 pub def handle_completed_171Attempt context:i64 scopeObject:i64 locals:Arc[Object] -> Value
   value121 = orDefault (call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_HEARTH")]) (str "{}")
@@ -762,17 +696,11 @@ pub def win_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
     set (lookup context scopeObject locals "Theme") "mode" (lookup context scopeObject locals "forced")
   call_method (lookup context scopeObject locals "graft") "setIconTheme" [(get (lookup context scopeObject locals "Theme") "dark")]
   call_method (lookup context scopeObject locals "graft") "start" []
-  mut value126 = (get (lookup context scopeObject locals "st") "log")
-  if not (truthy value126)
-    value126 = (arr [])
-  mut value127 = (get (lookup context scopeObject locals "st") "log")
-  if not (truthy value127)
-    value127 = (arr [])
+  value126 = orElse (get (lookup context scopeObject locals "st") "log") (fn () -> Value = (arr []))
+  value127 = orElse (get (lookup context scopeObject locals "st") "log") (fn () -> Value = (arr []))
   value128 = if truthy (get value127 "length") then (str "\n") else (str "")
   set (lookup context scopeObject locals "win") "logText" (add (call_method value126 "join" [(str "\n")]) value128)
-  mut value129 = (lookup context scopeObject locals "testing")
-  if not (truthy value129)
-    value129 = (seq (call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_BACKGROUND")]) (str ""))
+  value129 = orElse (lookup context scopeObject locals "testing") (fn () -> Value = (seq (call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_BACKGROUND")]) (str "")))
   if truthy value129
     invoke context scopeObject locals "showWindow" []
   if truthy (sne (call_method (lookup context scopeObject locals "graft") "env" [(str "GRAFT_SCREENSHOT")]) (str ""))
@@ -781,7 +709,6 @@ pub def win_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
 
 pub def tray_icon_source context:i64 scopeObject:i64 -> Value
   locals = rootScope
-  mut value131 = undefined
   if truthy (get (lookup context scopeObject locals "win") "icons")
     mut value132 = undefined
     if truthy (get (lookup context scopeObject locals "win") "running")
@@ -789,10 +716,9 @@ pub def tray_icon_source context:i64 scopeObject:i64 -> Value
     else
       value133 = if truthy (get (lookup context scopeObject locals "win") "warn") then (str "/graft-tray-warning-symbolic.svg") else (str "/graft-tray-symbolic.svg")
       value132 = value133
-    value131 = (add (get (lookup context scopeObject locals "win") "icons") value132)
+    (add (get (lookup context scopeObject locals "win") "icons") value132)
   else
-    value131 = (str "")
-  value131
+    (str "")
 
 pub def build_Main buildRequest:ui_core.BuildReq -> i64
   ui.mount "Main" buildRequest view11
@@ -842,18 +768,14 @@ def view11 -> ui.Entry
       undefined
     ui.factoryId "card" "Main.Group" buildMainGroup_delegate
     testing:
-      mut value106 = (sne (call_method (ui.lookup s "graft") "env" [(str "GRAFT_TEST")]) (str ""))
-      if not (truthy value106)
-        value106 = (sne (call_method (ui.lookup s "graft") "env" [(str "GRAFT_SCREENSHOT")]) (str ""))
-      value106
+      value106 = orElse (sne (call_method (ui.lookup s "graft") "env" [(str "GRAFT_TEST")]) (str "")) (fn () -> Value = (sne (call_method (ui.lookup s "graft") "env" [(str "GRAFT_SCREENSHOT")]) (str "")))
+      orElse (sne (call_method (ui.lookup s "graft") "env" [(str "GRAFT_TEST")]) (str "")) (fn () -> Value = (sne (call_method (ui.lookup s "graft") "env" [(str "GRAFT_SCREENSHOT")]) (str "")))
     st:
       value107 = new_obj
       (object value107)
     phones:
-      mut value108 = (get (ui.lookup s "st") "phones")
-      if not (truthy value108)
-        value108 = (arr [])
-      value108
+      value108 = orElse (get (ui.lookup s "st") "phones") (fn () -> Value = (arr []))
+      orElse (get (ui.lookup s "st") "phones") (fn () -> Value = (arr []))
     cfg:
       value109 = objectOrEmpty (get (ui.lookup s "st") "config")
       value109
@@ -868,10 +790,8 @@ def view11 -> ui.Entry
       value112 = orDefault (get (ui.lookup s "cfg") "remindHours") (num 36.0)
       value112
     apps:
-      mut value113 = (get (ui.lookup s "st") "apps")
-      if not (truthy value113)
-        value113 = (arr [])
-      value113
+      value113 = orElse (get (ui.lookup s "st") "apps") (fn () -> Value = (arr []))
+      orElse (get (ui.lookup s "st") "apps") (fn () -> Value = (arr []))
     ui.bind "installs" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
       (call_method (lookup context scopeObject locals "phones") "reduce" [(fun "" (fn (invocation:Call) -> Value = win_installsCallback context scopeObject locals invocation.args)), (arr [])])
@@ -883,10 +803,8 @@ def view11 -> ui.Entry
       (call_method (lookup context scopeObject locals "installs") "some" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "lastErrorKind") (str "signIn"))))])
     ui.bind "warn" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
-      mut value116 = (lookup context scopeObject locals "signInNeeded")
-      if not (truthy value116)
-        value116 = (call_method (lookup context scopeObject locals "installs") "some" [(fun "" (fn (invocation:Call) -> Value = win_warnCallback context scopeObject locals invocation.args))])
-      value116
+      value116 = orElse (lookup context scopeObject locals "signInNeeded") (fn () -> Value = (call_method (lookup context scopeObject locals "installs") "some" [(fun "" (fn (invocation:Call) -> Value = win_warnCallback context scopeObject locals invocation.args))]))
+      orElse (lookup context scopeObject locals "signInNeeded") (fn () -> Value = (call_method (lookup context scopeObject locals "installs") "some" [(fun "" (fn (invocation:Call) -> Value = win_warnCallback context scopeObject locals invocation.args))]))
     logText: ""
     quitting: false
     caution: "#ff9f0a"
@@ -906,9 +824,7 @@ def view11 -> ui.Entry
     ui.on "closing" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
       locals = rootScope
       obj_put locals "close" (arg arguments 0)
-      mut value130 = (lnot (lookup context scopeObject locals "quitting"))
-      if truthy value130
-        value130 = (lnot (lookup context scopeObject locals "testing"))
+      value130 = andThen (lnot (lookup context scopeObject locals "quitting")) (fn () -> Value = (lnot (lookup context scopeObject locals "testing")))
       if truthy value130
         set (lookup context scopeObject locals "close") "accepted" (bool false)
         call_method (lookup context scopeObject locals "win") "hide" []
@@ -943,9 +859,7 @@ def view11 -> ui.Entry
           locals = rootScope
           obj_put locals "reason" (arg arguments 0)
           if truthy (seq (lookup context scopeObject locals "reason") (get (get (lookup context scopeObject locals "Platform") "SystemTrayIcon") "Trigger"))
-            mut value137 = (get (lookup context scopeObject locals "win") "visible")
-            if truthy value137
-              value137 = (get (lookup context scopeObject locals "win") "active")
+            value137 = andThen (get (lookup context scopeObject locals "win") "visible") (fn () -> Value = (get (lookup context scopeObject locals "win") "active"))
             if truthy value137
               call_method (lookup context scopeObject locals "win") "hide" []
             else
@@ -961,13 +875,9 @@ def view11 -> ui.Entry
               value134 = if truthy (get (ui.lookup s "win") "running") then (str "Installing…") else (add (add (str "Install ") (get (ui.lookup s "win") "appName")) (str " Now"))
               value134
             enabled:
-              mut value136 = (lnot (get (ui.lookup s "win") "running"))
-              if truthy value136
-                value136 = (gt (get (get (ui.lookup s "win") "plugged") "length") (num 0.0))
-              mut value135 = value136
-              if truthy value135
-                value135 = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0))
-              value135
+              value136 = andThen (lnot (get (ui.lookup s "win") "running")) (fn () -> Value = (gt (get (get (ui.lookup s "win") "plugged") "length") (num 0.0)))
+              value135 = andThen (value136) (fn () -> Value = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0)))
+              andThen (value136) (fn () -> Value = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0)))
             ui.action "triggered" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "installNow" [(str "")]))
           Platform.MenuItem
             text: "Open graft"
@@ -1046,10 +956,8 @@ def view11 -> ui.Entry
             ui.action "activated" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "helpPopup") "open" []))
           Main.Group
             visible:
-              mut value150 = (lnot (get (ui.lookup s "win") "testing"))
-              if truthy value150
-                value150 = (seq (get (get (ui.lookup s "win") "st") "usbmuxd") (bool false))
-              value150
+              value150 = andThen (lnot (get (ui.lookup s "win") "testing")) (fn () -> Value = (seq (get (get (ui.lookup s "win") "st") "usbmuxd") (bool false)))
+              andThen (lnot (get (ui.lookup s "win") "testing")) (fn () -> Value = (seq (get (get (ui.lookup s "win") "st") "usbmuxd") (bool false)))
             Main.Row_
               last: true
               title: "Can't see USB devices"
@@ -1088,30 +996,22 @@ def view11 -> ui.Entry
             PushButton
               primary: true
               text:
-                mut value154 = undefined
                 if truthy (get (ui.lookup s "win") "running")
                   value155 = if truthy (get (get (ui.lookup s "win") "st") "removing") then (str "Removing…") else (str "Installing…")
-                  value154 = value155
+                  value155
                 else
                   value156 = if truthy (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 1.0)) then (str "Install All Now") else (str "Install Now")
-                  value154 = value156
-                value154
+                  value156
               enabled:
-                mut value158 = (lnot (get (ui.lookup s "win") "running"))
-                if truthy value158
-                  value158 = (gt (get (get (ui.lookup s "win") "plugged") "length") (num 0.0))
-                mut value157 = value158
-                if truthy value157
-                  value157 = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0))
-                value157
+                value158 = andThen (lnot (get (ui.lookup s "win") "running")) (fn () -> Value = (gt (get (get (ui.lookup s "win") "plugged") "length") (num 0.0)))
+                value157 = andThen (value158) (fn () -> Value = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0)))
+                andThen (value158) (fn () -> Value = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0)))
               tip:
-                mut value159 = undefined
                 if truthy (get (get (ui.lookup s "win") "plugged") "length")
                   value160 = if truthy (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 1.0)) then (str "them, one after another,") else (str "it")
-                  value159 = (add (add (add (add (str "Build ") (get (ui.lookup s "win") "appName")) (str " and install ")) value160) (str " on the phone now"))
+                  (add (add (add (add (str "Build ") (get (ui.lookup s "win") "appName")) (str " and install ")) value160) (str " on the phone now"))
                 else
-                  value159 = (str "Plug your iPhone in first")
-                value159
+                  (str "Plug your iPhone in first")
               ui.action "clicked" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "installNow" [(str "")]))
             PushButton
               text: "Sign In to Apple…"
@@ -1155,9 +1055,7 @@ def view11 -> ui.Entry
             Main.Row_
               title: "Install over Wi-Fi"
               detail:
-                mut value164 = (seq (get (get (ui.lookup s "win") "st") "netmuxd") (bool false))
-                if truthy value164
-                  value164 = (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false))
+                value164 = andThen (seq (get (get (ui.lookup s "win") "st") "netmuxd") (bool false)) (fn () -> Value = (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false)))
                 value165 = if truthy value164 then (str "netmuxd isn't running, so only USB works right now.") else (str "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first.")
                 value165
               GSwitch
@@ -1197,9 +1095,7 @@ def view11 -> ui.Entry
                 tip: "Name of the Home Screen folder for the web app icons"
                 ui.on "editingFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
                   locals = rootScope
-                  mut value169 = (sne (call_method (lookup context scopeObject locals "text") "trim" []) (str ""))
-                  if truthy value169
-                    value169 = (sne (call_method (lookup context scopeObject locals "text") "trim" []) (get (get (lookup context scopeObject locals "win") "cfg") "webclipFolder"))
+                  value169 = andThen (sne (call_method (lookup context scopeObject locals "text") "trim" []) (str "")) (fn () -> Value = (sne (call_method (lookup context scopeObject locals "text") "trim" []) (get (get (lookup context scopeObject locals "win") "cfg") "webclipFolder")))
                   if truthy value169
                     value170 = new_obj
                     obj_put value170 "webclipFolder" (call_method (lookup context scopeObject locals "text") "trim" [])
@@ -1308,9 +1204,7 @@ def view11 -> ui.Entry
         ui.on "accepted" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
           obj_put locals "path" (invoke context scopeObject locals "decodeURIComponent" [(call_method (call_method (lookup context scopeObject locals "folder") "toString" []) "replace" [(new_regexp "^file:\\/\\/" ""), (str "")])])
-          mut value182 = (get (get (lookup context scopeObject locals "win") "cfg") "projects")
-          if not (truthy value182)
-            value182 = (arr [])
+          value182 = orElse (get (get (lookup context scopeObject locals "win") "cfg") "projects") (fn () -> Value = (arr []))
           obj_put locals "list" (call_method value182 "filter" [(fun "" (fn (invocation:Call) -> Value = (sne (arg invocation.args 0) (lookup context scopeObject locals "path"))))])
           value183 = new_obj
           obj_put value183 "projects" (call_method (lookup context scopeObject locals "list") "concat" [(arr [(lookup context scopeObject locals "path")])])

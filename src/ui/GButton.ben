@@ -1,3 +1,4 @@
+from ui_values import Value, andThen, orElse
 import ui_component as ui
 import ui_core
 import ui_items
@@ -25,13 +26,11 @@ def view1 -> ui.Entry
     tint: get (ui.lookup s "Theme") "fg"
     implicitHeight: get (ui.lookup s "Theme") "controlHeight"
     implicitWidth:
-      mut value0 = undefined
       if truthy (ui.lookup s "text")
         value1 = if truthy (ui.lookup s "iconName") then (add (ui.lookup s "iconSize") (num 6.0)) else (num 0.0)
-        value0 = (add (add (get (ui.lookup s "label") "implicitWidth") (num 20.0)) value1)
+        (add (add (get (ui.lookup s "label") "implicitWidth") (num 20.0)) value1)
       else
-        value0 = (add (ui.lookup s "implicitHeight") (num 4.0))
-      value0
+        (add (ui.lookup s "implicitHeight") (num 4.0))
     hoverEnabled: true
     focusPolicy: get (ui.lookup s "Qt") "NoFocus"
     opacity:
@@ -44,12 +43,9 @@ def view1 -> ui.Entry
         value3 = if truthy (get (ui.lookup s "b") "capsule") then (div (ui.lookup s "height") (num 2.0)) else (get (ui.lookup s "Theme") "radius")
         if truthy (get (ui.lookup s "b") "capsule") then (div (ui.lookup s "height") (num 2.0)) else (get (ui.lookup s "Theme") "radius")
       color:
-        mut value4 = (get (ui.lookup s "b") "down")
-        if not (truthy value4)
-          value4 = (get (ui.lookup s "b") "checked")
-        mut value5 = undefined
+        value4 = orElse (get (ui.lookup s "b") "down") (fn () -> Value = (get (ui.lookup s "b") "checked"))
         if truthy value4
-          value5 = (get (ui.lookup s "Theme") "pressed")
+          (get (ui.lookup s "Theme") "pressed")
         else
           mut value6 = undefined
           if truthy (get (ui.lookup s "b") "hovered")
@@ -57,8 +53,7 @@ def view1 -> ui.Entry
           else
             value7 = if truthy (get (ui.lookup s "b") "flat") then (str "transparent") else (get (ui.lookup s "Theme") "field")
             value6 = value7
-          value5 = value6
-        value5
+          value6
       Behavior
         ui.reference "animation" 3
         ColorAnimation
@@ -84,10 +79,8 @@ def view1 -> ui.Entry
           anchors.verticalCenter: get (ui.lookup s "parent") "verticalCenter"
     GTip
       visible:
-        mut value8 = (get (ui.lookup s "b") "hovered")
-        if truthy value8
-          value8 = (sne (get (ui.lookup s "b") "tip") (str ""))
-        value8
+        value8 = andThen (get (ui.lookup s "b") "hovered") (fn () -> Value = (sne (get (ui.lookup s "b") "tip") (str "")))
+        andThen (get (ui.lookup s "b") "hovered") (fn () -> Value = (sne (get (ui.lookup s "b") "tip") (str "")))
       text: get (ui.lookup s "b") "tip"
 
 pub def register -> ()
