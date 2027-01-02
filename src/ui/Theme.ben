@@ -19,8 +19,7 @@ pub def glyph context:i64 scopeObject:i64 arguments:Array[Value] -> Value
   onResult1 = fn (inputs1:Call) -> Value
     callbackScope1 = childScope locals
     obj_put callbackScope1 "n" (arg inputs1.args 0)
-    value0 = if truthy (call_method (lookup context scopeObject callbackScope1 "n") "endsWith" [(str "-symbolic")]) then (lookup context scopeObject callbackScope1 "n") else (add (lookup context scopeObject callbackScope1 "n") (str "-symbolic"))
-    value0
+    if truthy (call_method (lookup context scopeObject callbackScope1 "n") "endsWith" [(str "-symbolic")]) then (lookup context scopeObject callbackScope1 "n") else (add (lookup context scopeObject callbackScope1 "n") (str "-symbolic"))
   return (call_method (call_method (call_method (lookup context scopeObject locals "ns") "map" [(fun "" onResult1)]) "concat" [(lookup context scopeObject locals "ns")]) "join" [(str "|")])
   undefined
 
@@ -134,8 +133,7 @@ def view1 -> ui.Entry
       if truthy (seq (ui.lookup s "mode") (str "dark"))
         (bool true)
       else
-        value12 = if truthy (seq (ui.lookup s "mode") (str "light")) then (bool false) else (ui.lookup s "hearthDark")
-        value12
+        if truthy (seq (ui.lookup s "mode") (str "light")) then (bool false) else (ui.lookup s "hearthDark")
     pt: 1.125
     accent:
       value14 = objectOrEmpty (ui.lookup s "hearth")
@@ -143,57 +141,40 @@ def view1 -> ui.Entry
       orElse (get value14 "accent") (fn () -> Value = (if truthy (ui.lookup s "dark") then (str "#0a84ff") else (str "#007aff")))
     accentText: "#ffffff"
     window:
-      value17 = if truthy (ui.lookup s "dark") then (str "#1e1e20") else (str "#ffffff")
-      value17
+      if truthy (ui.lookup s "dark") then (str "#1e1e20") else (str "#ffffff")
     content:
-      value18 = if truthy (ui.lookup s "dark") then (str "#1e1e20") else (str "#ffffff")
-      value18
+      if truthy (ui.lookup s "dark") then (str "#1e1e20") else (str "#ffffff")
     sidebar:
-      value19 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.20), (num 0.205), (num 0.22), (num 0.97)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.955), (num 0.955), (num 0.965), (num 0.98)])
-      value19
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.20), (num 0.205), (num 0.22), (num 0.97)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.955), (num 0.955), (num 0.965), (num 0.98)])
     toolbar: ui.lookup s "window"
     glass:
-      value20 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.24), (num 0.245), (num 0.26), (num 0.92)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.985), (num 0.985), (num 0.99), (num 0.94)])
-      value20
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.24), (num 0.245), (num 0.26), (num 0.92)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.985), (num 0.985), (num 0.99), (num 0.94)])
     glassMenu:
-      value21 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.17), (num 0.175), (num 0.19), (num 0.995)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.975), (num 0.975), (num 0.98), (num 0.995)])
-      value21
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.17), (num 0.175), (num 0.19), (num 0.995)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.975), (num 0.975), (num 0.98), (num 0.995)])
     glassRim:
-      value22 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.14)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.85)])
-      value22
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.14)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.85)])
     glassEdge:
-      value23 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.6)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.13)])
-      value23
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.6)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.13)])
     fg:
-      value24 = if truthy (ui.lookup s "dark") then (str "#f5f5f7") else (str "#1d1d1f")
-      value24
+      if truthy (ui.lookup s "dark") then (str "#f5f5f7") else (str "#1d1d1f")
     fgSecondary:
-      value25 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.55)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.5)])
-      value25
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.55)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.5)])
     fgTertiary:
-      value26 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.32)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.28)])
-      value26
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.32)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.28)])
     fgDisabled:
-      value27 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.28)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.26)])
-      value27
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.28)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.26)])
     separator:
-      value28 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.10)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.09)])
-      value28
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.10)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.09)])
     hover:
-      value29 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.07)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.05)])
-      value29
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.07)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.05)])
     pressed:
-      value30 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.14)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.10)])
-      value30
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.14)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.10)])
     selectedInactive:
-      value31 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.13)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.08)])
-      value31
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.13)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.08)])
     rowAlt:
-      value32 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.035)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.028)])
-      value32
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.035)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.028)])
     field:
-      value33 = if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.08)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.05)])
-      value33
+      if truthy (ui.lookup s "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.08)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.05)])
     danger: "#ff453a"
     good: "#30d158"
     shadow:
@@ -207,26 +188,18 @@ def view1 -> ui.Entry
       if truthy (invoke context scopeObject locals "has" [(str "SF Pro")])
         (str "SF Pro")
       else
-        mut value36 = undefined
         if truthy (invoke context scopeObject locals "has" [(str "SF Pro Text")])
-          value36 = (str "SF Pro Text")
+          (str "SF Pro Text")
         else
-          mut value37 = undefined
           if truthy (invoke context scopeObject locals "has" [(str "Inter")])
-            value37 = (str "Inter")
+            (str "Inter")
           else
-            mut value38 = undefined
             if truthy (invoke context scopeObject locals "has" [(str "Inter Variable")])
-              value38 = (str "Inter Variable")
+              (str "Inter Variable")
             else
-              value39 = if truthy (invoke context scopeObject locals "has" [(str "Noto Sans")]) then (str "Noto Sans") else (str "sans-serif")
-              value38 = value39
-            value37 = value38
-          value36 = value37
-        value36
+              if truthy (invoke context scopeObject locals "has" [(str "Noto Sans")]) then (str "Noto Sans") else (str "sans-serif")
     fontScale:
-      value40 = if truthy (seq (call_method (ui.lookup s "family") "indexOf" [(str "Inter")]) (num 0.0)) then (num 0.962) else (num 1.0)
-      value40
+      if truthy (seq (call_method (ui.lookup s "family") "indexOf" [(str "Inter")]) (num 0.0)) then (num 0.962) else (num 1.0)
     body:
       (div (call_method (ui.lookup s "Math") "round" [(mul (mul (mul (num 13.0) (ui.lookup s "pt")) (ui.lookup s "fontScale")) (num 10.0))]) (num 10.0))
     small:
@@ -242,8 +215,7 @@ def view1 -> ui.Entry
       if truthy (invoke context scopeObject locals "has" [(str "JetBrains Mono")])
         (str "JetBrains Mono")
       else
-        value42 = if truthy (invoke context scopeObject locals "has" [(str "SF Mono")]) then (str "SF Mono") else (str "monospace")
-        value42
+        if truthy (invoke context scopeObject locals "has" [(str "SF Mono")]) then (str "SF Mono") else (str "monospace")
     toolbarHeight:
       (call_method (ui.lookup s "Math") "round" [(mul (num 52.0) (ui.lookup s "pt"))])
     controlHeight:

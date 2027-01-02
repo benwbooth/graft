@@ -23,8 +23,7 @@ def view1 -> ui.Entry
     implicitHeight: get (ui.lookup s "col") "implicitHeight"
     radius: get (ui.lookup s "Theme") "glassRadius"
     color:
-      value2 = if truthy (get (ui.lookup s "Theme") "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.05)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.035)])
-      value2
+      if truthy (get (ui.lookup s "Theme") "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 1.0), (num 1.0), (num 1.0), (num 0.05)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.035)])
     ui.value "width" (num 1.0) "border"
     border.color: get (ui.lookup s "Theme") "separator"
     ColumnLayout
@@ -283,72 +282,49 @@ pub def GLabel_value_text context:i64 scopeObject:i64 -> Value
   if truthy (get (lookup context scopeObject locals "a") "removing")
     (add (add (str "Removing ") (get (lookup context scopeObject locals "a") "app")) (str "…"))
   else
-    mut value38 = undefined
     if truthy (lookup context scopeObject locals "off")
-      value38 = (add (get (lookup context scopeObject locals "a") "app") (str " is switched off"))
+      (add (get (lookup context scopeObject locals "a") "app") (str " is switched off"))
     else
-      mut value39 = undefined
       if truthy (get (lookup context scopeObject locals "a") "installing")
-        value39 = (add (add (str "Installing ") (get (lookup context scopeObject locals "a") "app")) (str "…"))
+        (add (add (str "Installing ") (get (lookup context scopeObject locals "a") "app")) (str "…"))
       else
-        mut value40 = undefined
         if truthy (lnot (get (lookup context scopeObject locals "a") "installedAt"))
-          value40 = (add (get (lookup context scopeObject locals "a") "app") (str " isn't installed yet"))
+          (add (get (lookup context scopeObject locals "a") "app") (str " isn't installed yet"))
         else
-          value41 = if truthy (get (lookup context scopeObject locals "a") "expired") then (add (add (get (lookup context scopeObject locals "a") "app") (str " expired ")) (get (lookup context scopeObject locals "a") "expiresText")) else (add (add (get (lookup context scopeObject locals "a") "app") (str " works until ")) (get (lookup context scopeObject locals "a") "expiresDate"))
-          value40 = value41
-        value39 = value40
-      value38 = value39
-    value38
+          if truthy (get (lookup context scopeObject locals "a") "expired") then (add (add (get (lookup context scopeObject locals "a") "app") (str " expired ")) (get (lookup context scopeObject locals "a") "expiresText")) else (add (add (get (lookup context scopeObject locals "a") "app") (str " works until ")) (get (lookup context scopeObject locals "a") "expiresDate"))
 
 pub def GLabel_value_text2 context:i64 scopeObject:i64 -> Value
   locals = rootScope
   if truthy (get (lookup context scopeObject locals "a") "removing")
     (add (add (str "Taking it off ") (get (lookup context scopeObject locals "p") "name")) (str " · keep the phone plugged in"))
   else
-    mut value59 = undefined
     if truthy (lookup context scopeObject locals "off")
-      mut value60 = undefined
       if truthy (get (lookup context scopeObject locals "a") "queued")
-        value60 = (str "Removed after the job running now.")
+        (str "Removed after the job running now.")
       else
-        mut value61 = undefined
         if truthy (get (lookup context scopeObject locals "a") "installedAt")
-          value61 = (add (add (str "Removed from ") (get (lookup context scopeObject locals "p") "name")) (str " when it's connected."))
+          (add (add (str "Removed from ") (get (lookup context scopeObject locals "p") "name")) (str " when it's connected."))
         else
-          value62 = if truthy (seq (get (lookup context scopeObject locals "a") "globallyEnabled") (bool false)) then (add (add (str "Not on ") (get (lookup context scopeObject locals "p") "name")) (str ". Switch it on in Settings to install it.")) else (add (add (str "Switched off for ") (get (lookup context scopeObject locals "p") "name")) (str "."))
-          value61 = value62
-        value60 = value61
-      value59 = value60
+          if truthy (seq (get (lookup context scopeObject locals "a") "globallyEnabled") (bool false)) then (add (add (str "Not on ") (get (lookup context scopeObject locals "p") "name")) (str ". Switch it on in Settings to install it.")) else (add (add (str "Switched off for ") (get (lookup context scopeObject locals "p") "name")) (str "."))
     else
-      mut value63 = undefined
       if truthy (get (lookup context scopeObject locals "a") "installing")
         value64 = orDefault (get (get (lookup context scopeObject locals "win") "st") "stage") (str "Starting")
         value65 = if truthy (get (get (lookup context scopeObject locals "win") "st") "percent") then (add (add (str " · ") (get (get (lookup context scopeObject locals "win") "st") "percent")) (str "%")) else (str "")
-        value63 = (add (add value64 value65) (str " · keep the phone plugged in"))
+        (add (add value64 value65) (str " · keep the phone plugged in"))
       else
-        mut value66 = undefined
         if truthy (lnot (get (lookup context scopeObject locals "a") "installedAt"))
-          mut value67 = undefined
           if truthy (get (lookup context scopeObject locals "a") "queued")
-            value67 = (str "Installs after the one running now.")
+            (str "Installs after the one running now.")
           else
-            value68 = if truthy (get (lookup context scopeObject locals "p") "attached") then (str "Choose Install, or wait: graft installs by itself.") else (str "Plug it in to install.")
-            value67 = value68
-          value66 = value67
+            if truthy (get (lookup context scopeObject locals "p") "attached") then (str "Choose Install, or wait: graft installs by itself.") else (str "Plug it in to install.")
         else
           value69 = if truthy (get (lookup context scopeObject locals "a") "expired") then (str "Plug it in to reinstall. ") else (add (add (call_method (call_method (get (lookup context scopeObject locals "a") "expiresText") "charAt" [(num 0.0)]) "toUpperCase" []) (call_method (get (lookup context scopeObject locals "a") "expiresText") "slice" [(num 1.0)])) (str " · "))
-          mut value70 = undefined
-          if truthy (lnot (get (lookup context scopeObject locals "a") "buildId"))
-            value70 = (str "")
+          value70 = if truthy (lnot (get (lookup context scopeObject locals "a") "buildId"))
+            (str "")
           else
-            value71 = if truthy (get (lookup context scopeObject locals "a") "upToDate") then (str " · up to date") else (str " · the project has changed since")
-            value70 = value71
+            if truthy (get (lookup context scopeObject locals "a") "upToDate") then (str " · up to date") else (str " · the project has changed since")
           value72 = if truthy (get (lookup context scopeObject locals "a") "queued") then (str " · install waiting") else (str "")
-          value66 = (add (add (add (add value69 (str "installed ")) (get (lookup context scopeObject locals "a") "installedText")) value70) value72)
-        value63 = value66
-      value59 = value63
-    value59
+          (add (add (add (add value69 (str "installed ")) (get (lookup context scopeObject locals "a") "installedText")) value70) value72)
 
 pub def buildColumnLayout_delegate buildRequest:ui_core.BuildReq -> i64
   ui.mount "" buildRequest view6
@@ -370,17 +346,13 @@ def view6 -> ui.Entry
       if truthy (get (ui.lookup s "a") "expired")
         (get (ui.lookup s "Theme") "danger")
       else
-        mut value30 = undefined
         if truthy (ui.lookup s "soon")
-          value30 = (get (ui.lookup s "win") "caution")
+          (get (ui.lookup s "win") "caution")
         else
-          value31 = if truthy (get (ui.lookup s "Theme") "dark") then (get (ui.lookup s "Theme") "good") else (str "#248a3d")
-          value30 = value31
-        value30
+          if truthy (get (ui.lookup s "Theme") "dark") then (get (ui.lookup s "Theme") "good") else (str "#248a3d")
     ui.bind "info" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
-      value32 = objectOrEmpty (call_method (get (lookup context scopeObject locals "win") "apps") "find" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "project") (get (lookup context scopeObject locals "a") "project"))))])
-      value32
+      objectOrEmpty (call_method (get (lookup context scopeObject locals "win") "apps") "find" [(fun "" (fn (invocation:Call) -> Value = (seq (get (arg invocation.args 0) "project") (get (lookup context scopeObject locals "a") "project"))))])
     off: seq (get (ui.lookup s "a") "enabled") (bool false)
     @attached Layout
       fillWidth: true
@@ -399,28 +371,23 @@ def view6 -> ui.Entry
           if truthy value42
             (get (ui.lookup s "Theme") "fg")
           else
-            mut value44 = undefined
             if truthy (ui.lookup s "off")
-              value44 = (get (ui.lookup s "Theme") "fgSecondary")
+              (get (ui.lookup s "Theme") "fgSecondary")
             else
-              value45 = if truthy (get (ui.lookup s "a") "installedAt") then (get (ui.lookup s "appRow") "tone") else (get (ui.lookup s "Theme") "fgSecondary")
-              value44 = value45
-            value44
+              if truthy (get (ui.lookup s "a") "installedAt") then (get (ui.lookup s "appRow") "tone") else (get (ui.lookup s "Theme") "fgSecondary")
       GButton
         visible:
           value46 = andThen (get (ui.lookup s "p") "attached") (fn () -> Value = (lnot (ui.lookup s "off")))
           andThen (get (ui.lookup s "p") "attached") (fn () -> Value = (lnot (ui.lookup s "off")))
         text:
-          value47 = if truthy (get (ui.lookup s "a") "queued") then (str "Waiting") else (str "Install")
-          value47
+          if truthy (get (ui.lookup s "a") "queued") then (str "Waiting") else (str "Install")
         capsule: true
         flat: false
         enabled:
           value48 = andThen (lnot (get (ui.lookup s "a") "installing")) (fn () -> Value = (lnot (get (ui.lookup s "a") "queued")))
           andThen (lnot (get (ui.lookup s "a") "installing")) (fn () -> Value = (lnot (get (ui.lookup s "a") "queued")))
         tip:
-          value49 = if truthy (get (ui.lookup s "a") "queued") then (add (get (ui.lookup s "a") "app") (str " installs after the one running now")) else (add (add (add (add (str "Build ") (get (ui.lookup s "a") "app")) (str " and install it on ")) (get (ui.lookup s "p") "name")) (str " now"))
-          value49
+          if truthy (get (ui.lookup s "a") "queued") then (add (get (ui.lookup s "a") "app") (str " installs after the one running now")) else (add (add (add (add (str "Build ") (get (ui.lookup s "a") "app")) (str " and install it on ")) (get (ui.lookup s "p") "name")) (str " now"))
         ui.on "clicked" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
           call_method (lookup context scopeObject locals "graft") "installOn" [(get (lookup context scopeObject locals "p") "udid"), (get (lookup context scopeObject locals "a") "project")]
@@ -430,8 +397,7 @@ def view6 -> ui.Entry
           (sne (get (ui.lookup s "a") "globallyEnabled") (bool false))
         checked: sne (get (ui.lookup s "a") "phoneOn") (bool false)
         tip:
-          value50 = if truthy (ui.lookup s "checked") then (add (add (add (add (add (add (str "On: kept on ") (get (ui.lookup s "p") "name")) (str ". Turn off to remove ")) (get (ui.lookup s "a") "app")) (str " from ")) (get (ui.lookup s "p") "name")) (str " only")) else (add (add (add (add (str "Off for ") (get (ui.lookup s "p") "name")) (str ". Turn on to install ")) (get (ui.lookup s "a") "app")) (str " there"))
-          value50
+          if truthy (ui.lookup s "checked") then (add (add (add (add (add (add (str "On: kept on ") (get (ui.lookup s "p") "name")) (str ". Turn off to remove ")) (get (ui.lookup s "a") "app")) (str " from ")) (get (ui.lookup s "p") "name")) (str " only")) else (add (add (add (add (str "Off for ") (get (ui.lookup s "p") "name")) (str ". Turn on to install ")) (get (ui.lookup s "a") "app")) (str " there"))
         ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
           locals = rootScope
           call_method (lookup context scopeObject locals "graft") "setPhoneApp" [(get (lookup context scopeObject locals "p") "udid"), (get (lookup context scopeObject locals "a") "project"), (lookup context scopeObject locals "checked")]
@@ -449,8 +415,7 @@ def view6 -> ui.Entry
         height: get (ui.lookup s "parent") "height"
         radius: 3.0
         color:
-          value54 = if truthy (get (ui.lookup s "a") "installing") then (get (ui.lookup s "Theme") "accent") else (get (ui.lookup s "appRow") "tone")
-          value54
+          if truthy (get (ui.lookup s "a") "installing") then (get (ui.lookup s "Theme") "accent") else (get (ui.lookup s "appRow") "tone")
         width:
           value55 = if truthy (get (ui.lookup s "a") "installing")
             value56 = orDefault (get (get (ui.lookup s "win") "st") "percent") (num 0.0)
@@ -498,8 +463,7 @@ def view7 -> ui.Entry
     GSwitch
       checked: get (ui.lookup s "modelData") "on"
       tip:
-        value78 = if truthy (ui.lookup s "checked") then (add (add (add (add (add (get (ui.lookup s "modelData") "label") (str " is on ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen. Turn off to leave it off (")) (get (ui.lookup s "p") "name")) (str " then installs the changed profile in Settings)")) else (add (add (add (add (str "Turn on to add ") (get (ui.lookup s "modelData") "label")) (str " to ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen"))
-        value78
+        if truthy (ui.lookup s "checked") then (add (add (add (add (add (get (ui.lookup s "modelData") "label") (str " is on ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen. Turn off to leave it off (")) (get (ui.lookup s "p") "name")) (str " then installs the changed profile in Settings)")) else (add (add (add (add (str "Turn on to add ") (get (ui.lookup s "modelData") "label")) (str " to ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen"))
       ui.on "toggled" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
         locals = rootScope
         call_method (lookup context scopeObject locals "graft") "setPhoneWebclip" [(get (lookup context scopeObject locals "p") "udid"), (get (lookup context scopeObject locals "modelData") "label"), (lookup context scopeObject locals "checked")]
@@ -542,23 +506,18 @@ def view8 -> ui.Entry
             if truthy (seq (get (ui.lookup s "p") "via") (str "usb"))
               (str "Plugged in")
             else
-              value84 = if truthy (seq (get (ui.lookup s "p") "via") (str "wifi")) then (str "On Wi-Fi") else (str "Not connected")
-              value84
+              if truthy (seq (get (ui.lookup s "p") "via") (str "wifi")) then (str "On Wi-Fi") else (str "Not connected")
           tone:
-            value85 = if truthy (get (ui.lookup s "p") "attached") then (get (ui.lookup s "Theme") "good") else (get (ui.lookup s "Theme") "fgSecondary")
-            value85
+            if truthy (get (ui.lookup s "p") "attached") then (get (ui.lookup s "Theme") "good") else (get (ui.lookup s "Theme") "fgSecondary")
           tip:
             if truthy (seq (get (ui.lookup s "p") "via") (str "wifi"))
               (str "Not plugged in, but on this network: graft installs over Wi-Fi")
             else
-              mut value87 = undefined
               if truthy (get (ui.lookup s "p") "attached")
-                value87 = (str "Connected by USB cable")
+                (str "Connected by USB cable")
               else
                 value88 = andThen (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false)) (fn () -> Value = (lnot (get (ui.lookup s "p") "wifiEnabled")))
-                value89 = if truthy value88 then (str "Plug it in once and graft can also install over Wi-Fi from then on") else (str "Plug it in, or bring it onto this Wi-Fi")
-                value87 = value89
-              value87
+                if truthy value88 then (str "Plug it in once and graft can also install over Wi-Fi from then on") else (str "Plug it in, or bring it onto this Wi-Fi")
       GLabel
         visible:
           value90 = orElse (get (ui.lookup s "p") "apps") (fn () -> Value = (arr []))
@@ -599,8 +558,7 @@ def view8 -> ui.Entry
               value98 = orDefault (get (get (ui.lookup s "win") "cfg") "webclipFolder") (str "Web Apps")
               (add (add (add (add (str "In the \"") value98) (str "\" folder on ")) (get (ui.lookup s "p") "name")) (str "'s Home Screen."))
             else
-              value99 = if truthy (get (ui.lookup s "p") "webclipsSent") then (add (add (str "Sent: on ") (get (ui.lookup s "p") "name")) (str " open Settings › Profile Downloaded › Install.")) else (add (add (str "Sent when ") (get (ui.lookup s "p") "name")) (str " is connected."))
-              value99
+              if truthy (get (ui.lookup s "p") "webclipsSent") then (add (add (str "Sent: on ") (get (ui.lookup s "p") "name")) (str " open Settings › Profile Downloaded › Install.")) else (add (add (str "Sent when ") (get (ui.lookup s "p") "name")) (str " is connected."))
         Flow
           @attached Layout
             fillWidth: true
@@ -626,8 +584,7 @@ def view9 -> ui.Entry
       checked:
         (sne (get (ui.lookup s "modelData") "enabled") (bool false))
       tip:
-        value103 = if truthy (ui.lookup s "checked") then (add (add (str "On: kept installed. Turn off to remove ") (get (ui.lookup s "modelData") "name")) (str " from your iPhone (now if it's plugged in, else next time)")) else (add (add (str "Off: not installed. Turn on to install ") (get (ui.lookup s "modelData") "name")) (str " on your iPhone now"))
-        value103
+        if truthy (ui.lookup s "checked") then (add (add (str "On: kept installed. Turn off to remove ") (get (ui.lookup s "modelData") "name")) (str " from your iPhone (now if it's plugged in, else next time)")) else (add (add (str "Off: not installed. Turn on to install ") (get (ui.lookup s "modelData") "name")) (str " on your iPhone now"))
       ui.action "toggled" (fn (s:ui.Scope) -> ui.Value = (call_method (ui.lookup s "graft") "setEnabled" [(get (ui.lookup s "modelData") "project"), (ui.lookup s "checked")]))
     PushButton
       text: "Remove"
@@ -710,12 +667,10 @@ pub def win_completed context:i64 scopeObject:i64 arguments:Array[Value] -> Valu
 pub def tray_icon_source context:i64 scopeObject:i64 -> Value
   locals = rootScope
   if truthy (get (lookup context scopeObject locals "win") "icons")
-    mut value132 = undefined
-    if truthy (get (lookup context scopeObject locals "win") "running")
-      value132 = (str "/graft-tray-busy-symbolic.svg")
+    value132 = if truthy (get (lookup context scopeObject locals "win") "running")
+      (str "/graft-tray-busy-symbolic.svg")
     else
-      value133 = if truthy (get (lookup context scopeObject locals "win") "warn") then (str "/graft-tray-warning-symbolic.svg") else (str "/graft-tray-symbolic.svg")
-      value132 = value133
+      if truthy (get (lookup context scopeObject locals "win") "warn") then (str "/graft-tray-warning-symbolic.svg") else (str "/graft-tray-symbolic.svg")
     (add (get (lookup context scopeObject locals "win") "icons") value132)
   else
     (str "")
@@ -777,18 +732,15 @@ def view11 -> ui.Entry
       value108 = orElse (get (ui.lookup s "st") "phones") (fn () -> Value = (arr []))
       orElse (get (ui.lookup s "st") "phones") (fn () -> Value = (arr []))
     cfg:
-      value109 = objectOrEmpty (get (ui.lookup s "st") "config")
-      value109
+      objectOrEmpty (get (ui.lookup s "st") "config")
     appName:
-      value111 = orDefault (get (ui.lookup s "st") "app") (str "the app")
-      value111
+      orDefault (get (ui.lookup s "st") "app") (str "the app")
     running: lnot (lnot (get (ui.lookup s "st") "running"))
     ui.bind "plugged" fn (context:i64, scopeObject:i64) -> ui.Value
       locals = rootScope
       (call_method (lookup context scopeObject locals "phones") "filter" [(fun "" (fn (invocation:Call) -> Value = (get (arg invocation.args 0) "attached")))])
     remindHours:
-      value112 = orDefault (get (ui.lookup s "cfg") "remindHours") (num 36.0)
-      value112
+      orDefault (get (ui.lookup s "cfg") "remindHours") (num 36.0)
     apps:
       value113 = orElse (get (ui.lookup s "st") "apps") (fn () -> Value = (arr []))
       orElse (get (ui.lookup s "st") "apps") (fn () -> Value = (arr []))
@@ -809,8 +761,7 @@ def view11 -> ui.Entry
     quitting: false
     caution: "#ff9f0a"
     icons:
-      value119 = if truthy (call_method (ui.lookup s "graft") "env" [(str "GRAFT_ICONS")]) then (add (str "file://") (call_method (ui.lookup s "graft") "env" [(str "GRAFT_ICONS")])) else (str "")
-      value119
+      if truthy (call_method (ui.lookup s "graft") "env" [(str "GRAFT_ICONS")]) then (add (str "file://") (call_method (ui.lookup s "graft") "env" [(str "GRAFT_ICONS")])) else (str "")
     width: 560.0
     height: 760.0
     minimumWidth: 480.0
@@ -872,8 +823,7 @@ def view11 -> ui.Entry
           ui.leaf "Platform.MenuSeparator"
           Platform.MenuItem
             text:
-              value134 = if truthy (get (ui.lookup s "win") "running") then (str "Installing…") else (add (add (str "Install ") (get (ui.lookup s "win") "appName")) (str " Now"))
-              value134
+              if truthy (get (ui.lookup s "win") "running") then (str "Installing…") else (add (add (str "Install ") (get (ui.lookup s "win") "appName")) (str " Now"))
             enabled:
               value136 = andThen (lnot (get (ui.lookup s "win") "running")) (fn () -> Value = (gt (get (get (ui.lookup s "win") "plugged") "length") (num 0.0)))
               value135 = andThen (value136) (fn () -> Value = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0)))
@@ -916,8 +866,7 @@ def view11 -> ui.Entry
             spacing: 14.0
             Image
               source:
-                value142 = if truthy (get (ui.lookup s "win") "icons") then (add (get (ui.lookup s "win") "icons") (str "/graft.svg")) else (str "")
-                value142
+                if truthy (get (ui.lookup s "win") "icons") then (add (get (ui.lookup s "win") "icons") (str "/graft.svg")) else (str "")
               sourceSize:
                 (call_method (ui.lookup s "Qt") "size" [(num 64.0), (num 64.0)])
               @attached Layout
@@ -997,11 +946,9 @@ def view11 -> ui.Entry
               primary: true
               text:
                 if truthy (get (ui.lookup s "win") "running")
-                  value155 = if truthy (get (get (ui.lookup s "win") "st") "removing") then (str "Removing…") else (str "Installing…")
-                  value155
+                  if truthy (get (get (ui.lookup s "win") "st") "removing") then (str "Removing…") else (str "Installing…")
                 else
-                  value156 = if truthy (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 1.0)) then (str "Install All Now") else (str "Install Now")
-                  value156
+                  if truthy (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 1.0)) then (str "Install All Now") else (str "Install Now")
               enabled:
                 value158 = andThen (lnot (get (ui.lookup s "win") "running")) (fn () -> Value = (gt (get (get (ui.lookup s "win") "plugged") "length") (num 0.0)))
                 value157 = andThen (value158) (fn () -> Value = (gt (get (get (ui.lookup s "win") "activeApps") "length") (num 0.0)))
@@ -1032,8 +979,7 @@ def view11 -> ui.Entry
               ui.delegate "delegate" "Main.Row_" buildMainRow_delegate
             Main.Row_
               title:
-                value162 = if truthy (get (get (ui.lookup s "win") "apps") "length") then (str "Add another app") else (str "Project")
-                value162
+                if truthy (get (get (ui.lookup s "win") "apps") "length") then (str "Add another app") else (str "Project")
               detail: "An xtool project folder (it has an xtool.yml). Each is installed on its own, one at a time."
               PushButton
                 text: "Add…"
@@ -1056,8 +1002,7 @@ def view11 -> ui.Entry
               title: "Install over Wi-Fi"
               detail:
                 value164 = andThen (seq (get (get (ui.lookup s "win") "st") "netmuxd") (bool false)) (fn () -> Value = (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false)))
-                value165 = if truthy value164 then (str "netmuxd isn't running, so only USB works right now.") else (str "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first.")
-                value165
+                if truthy value164 then (str "netmuxd isn't running, so only USB works right now.") else (str "When the phone isn't plugged in but is on the same network. It needs to be plugged in once first.")
               GSwitch
                 checked:
                   (sne (get (get (ui.lookup s "win") "cfg") "wifi") (bool false))
@@ -1090,8 +1035,7 @@ def view11 -> ui.Entry
                 width:
                   (call_method (ui.lookup s "Math") "round" [(mul (num 200.0) (get (ui.lookup s "Theme") "pt"))])
                 text:
-                  value168 = orDefault (get (get (ui.lookup s "win") "cfg") "webclipFolder") (str "Web Apps")
-                  value168
+                  orDefault (get (get (ui.lookup s "win") "cfg") "webclipFolder") (str "Web Apps")
                 tip: "Name of the Home Screen folder for the web app icons"
                 ui.on "editingFinished" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
                   locals = rootScope
@@ -1106,8 +1050,7 @@ def view11 -> ui.Entry
               detail: "Signing lasts 7 days; reinstalling daily keeps a full week ahead."
               Main.Stepper
                 value:
-                  value171 = orDefault (get (get (ui.lookup s "win") "cfg") "refreshAfterHours") (num 20.0)
-                  value171
+                  orDefault (get (get (ui.lookup s "win") "cfg") "refreshAfterHours") (num 20.0)
                 from: 1.0
                 to: 160.0
                 step: 1.0
@@ -1144,8 +1087,7 @@ def view11 -> ui.Entry
                   (call_method (ui.lookup s "Math") "round" [(mul (num 110.0) (get (ui.lookup s "Theme") "pt"))])
                 model: arr [(str "release"), (str "debug")]
                 currentIndex:
-                  value174 = if truthy (seq (get (get (ui.lookup s "win") "cfg") "configuration") (str "debug")) then (num 1.0) else (num 0.0)
-                  value174
+                  if truthy (seq (get (get (ui.lookup s "win") "cfg") "configuration") (str "debug")) then (num 1.0) else (num 0.0)
                 tip: "xtool's build configuration"
                 ui.on "activated" fn (context:i64, scopeObject:i64, arguments:Array[ui.Value]) -> ui.Value
                   locals = rootScope
@@ -1163,8 +1105,7 @@ def view11 -> ui.Entry
                 (call_method (ui.lookup s "Math") "round" [(mul (num 170.0) (get (ui.lookup s "Theme") "pt"))])
             radius: get (ui.lookup s "Theme") "glassRadius"
             color:
-              value178 = if truthy (get (ui.lookup s "Theme") "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.22)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.035)])
-              value178
+              if truthy (get (ui.lookup s "Theme") "dark") then (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.22)]) else (call_method (ui.lookup s "Qt") "rgba" [(num 0.0), (num 0.0), (num 0.0), (num 0.035)])
             ui.value "width" (num 1.0) "border"
             border.color: get (ui.lookup s "Theme") "separator"
             Flickable
@@ -1188,11 +1129,9 @@ def view11 -> ui.Entry
                 readOnly: true
                 selectByMouse: true
                 text:
-                  value180 = if truthy (get (get (ui.lookup s "win") "logText") "length") then (call_method (get (ui.lookup s "win") "logText") "trim" []) else (str "Nothing yet.")
-                  value180
+                  if truthy (get (get (ui.lookup s "win") "logText") "length") then (call_method (get (ui.lookup s "win") "logText") "trim" []) else (str "Nothing yet.")
                 color:
-                  value181 = if truthy (get (get (ui.lookup s "win") "logText") "length") then (get (ui.lookup s "Theme") "fg") else (get (ui.lookup s "Theme") "fgTertiary")
-                  value181
+                  if truthy (get (get (ui.lookup s "win") "logText") "length") then (get (ui.lookup s "Theme") "fg") else (get (ui.lookup s "Theme") "fgTertiary")
                 font.family: get (ui.lookup s "Theme") "mono"
                 font.pixelSize: get (ui.lookup s "Theme") "caption"
                 wrapMode: get (ui.lookup s "TextEdit") "Wrap"
